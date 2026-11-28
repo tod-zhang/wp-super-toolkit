@@ -34,6 +34,67 @@ class WPST_Preloader {
 	 */
 	public function init(): void {
 		add_action( 'wpst_cache_preload_batch', array( $this, 'run_preload_batch' ) );
+		add_action( 'wpst_cache_purged_urls', array( $this, 'queue_urls' ) );
+		add_action( 'wpst_cache_purged_all', array( $this, 'on_purge_all' ) );
+		add_action( 'wpst_cache_rewarm_sitemap', array( $this, 'start_sitemap_preload' ) );
+	}
+
+	/**
+	 * Re-warm purged URLs in the background (e.g. post + archives after publishing).
+	 *
+	 * @param array<int, string> $urls URLs to warm.
+	 * @return int Queue length after merge.
+	 */
+	public function queue_urls( $urls ): int {
+		$settings = $this->page_cache->get_settings();
+		if ( empty( $settings['page_cache'] ) || ! is_array( $urls ) || empty( $urls ) ) {
+			return 0;
+		}
+
+		$status = get_option( 'wpst_preloader_status', array() );
+		$status = is_array( $status ) ? $status : array();
+		$queue  = is_array( $status['queue'] ?? null ) ? $status['queue'] : array();
+		$queue  = array_values( array_unique( array_merge( $queue, array_map( 'strval', $urls ) ) ) );
+
+		$status['queue'] = $queue;
+		$status['total'] = max( (int) ( $status['total'] ?? 0 ), count( $queue ) );
+		update_option( 'wpst_preloader_status', $status, false );
+
+		$this->schedule_batch( 5 );
+		return count( $queue );
+	}
+
+	/**
+	 * After a full purge, re-run the sitemap preload if the site has used preloading before.
+	 *
+	 * @return void
+	 */
+	public function on_purge_all(): void {
+		$settings = $this->page_cache->get_settings();
+		$status   = get_option( 'wpst_preloader_status', array() );
+		if ( empty( $settings['page_cache'] ) || ! is_array( $status ) || empty( $status['started_at'] ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( 'wpst_cache_rewarm_sitemap' ) ) {
+			// Small delay so several consecutive purges (e.g. saving settings twice) collapse into one run.
+			wp_schedule_single_event( time() + 60, 'wpst_cache_rewarm_sitemap' );
+		}
+	}
+
+	/**
+	 * Schedule the next preload batch unless one is already pending.
+	 *
+	 * @param int $delay Seconds from now.
+	 * @return void
+	 */
+	private function schedule_batch( int $delay ): void {
+		if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( 'wpst_cache_preload_batch' ) ) {
+			return;
+		}
+		wp_schedule_single_event( time() + $delay, 'wpst_cache_preload_batch' );
 	}
 
 	/**
@@ -120,9 +181,7 @@ class WPST_Preloader {
 			false
 		);
 
-		if ( function_exists( 'wp_schedule_single_event' ) ) {
-			wp_schedule_single_event( time() + 2, 'wpst_cache_preload_batch' );
-		}
+		$this->schedule_batch( 2 );
 
 		return array(
 			'queued'  => count( $urls ),
@@ -133,10 +192,13 @@ class WPST_Preloader {
 	/**
 	 * Warm up a batch of URLs from the preload queue.
 	 *
+	 * Requests run in parallel (WordPress Requests library) and, when separate mobile cache is
+	 * enabled, each URL is also fetched with a mobile user agent.
+	 *
 	 * @param int $batch_size URLs per cron batch.
 	 * @return array{warmed: int, remaining: int}
 	 */
-	public function run_preload_batch( int $batch_size = 10 ): array {
+	public function run_preload_batch( int $batch_size = 20 ): array {
 		$status = get_option( 'wpst_preloader_status', array() );
 		$queue  = is_array( $status['queue'] ?? null ) ? $status['queue'] : array();
 		if ( empty( $queue ) ) {
@@ -146,37 +208,104 @@ class WPST_Preloader {
 			);
 		}
 
-		$batch     = array_splice( $queue, 0, max( 1, $batch_size ) );
-		$warmed    = 0;
-		$user_ag   = 'WP-Super-Toolkit-Preloader/' . WPST_VERSION;
+		$batch    = array_splice( $queue, 0, max( 1, $batch_size ) );
+		$settings = $this->page_cache->get_settings();
+		$agents   = array( 'desktop' => 'Mozilla/5.0 (compatible; WP-Super-Toolkit-Preloader/' . WPST_VERSION . ')' );
+		if ( ! empty( $settings['mobile_cache'] ) ) {
+			$agents['mobile'] = 'Mozilla/5.0 (iPhone; Mobile; compatible; WP-Super-Toolkit-Preloader/' . WPST_VERSION . ')';
+		}
 
+		$requests = array();
 		foreach ( $batch as $url ) {
-			if ( function_exists( 'wp_remote_get' ) ) {
-				wp_remote_get(
-					(string) $url,
-					array(
-						'timeout'    => 6,
-						'blocking'   => true,
-						'sslverify'  => false,
-						'user-agent' => $user_ag,
-					)
+			foreach ( $agents as $agent ) {
+				$requests[] = array(
+					'url'     => (string) $url,
+					'headers' => array(
+						'User-Agent'      => $agent,
+						'Accept-Encoding' => 'gzip',
+					),
 				);
-				++$warmed;
 			}
 		}
 
+		$this->fetch_parallel( $requests );
+		$warmed = count( $batch );
+
+		// Re-read in case new URLs were queued while this batch was running.
+		$latest          = get_option( 'wpst_preloader_status', array() );
+		$latest          = is_array( $latest ) ? $latest : array();
+		$latest_queue    = is_array( $latest['queue'] ?? null ) ? $latest['queue'] : array();
+		$queue           = array_values( array_unique( array_merge( $queue, array_diff( $latest_queue, $batch, $queue ) ) ) );
+		$status          = array_merge( $status, $latest );
 		$status['queue'] = $queue;
 		$status['done']  = (int) ( $status['done'] ?? 0 ) + $warmed;
 		update_option( 'wpst_preloader_status', $status, false );
 
-		if ( ! empty( $queue ) && function_exists( 'wp_schedule_single_event' ) ) {
-			wp_schedule_single_event( time() + 15, 'wpst_cache_preload_batch' );
+		if ( ! empty( $queue ) ) {
+			$this->schedule_batch( 5 );
 		}
 
 		return array(
 			'warmed'    => $warmed,
 			'remaining' => count( $queue ),
 		);
+	}
+
+	/**
+	 * Fire GET requests concurrently, falling back to sequential wp_remote_get().
+	 *
+	 * @param array<int, array{url: string, headers: array<string, string>}> $requests Requests.
+	 * @return void
+	 */
+	private function fetch_parallel( array $requests ): void {
+		// Same filter WordPress core uses for loopback requests (self-signed certs on staging/local).
+		$verify  = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false;
+		$options = array(
+			'timeout'         => 15,
+			'connect_timeout' => 5,
+			'verify'          => $verify,
+			'verifyname'      => $verify,
+		);
+
+		$multi = null;
+		if ( class_exists( '\WpOrg\Requests\Requests' ) ) {
+			$multi = array( '\WpOrg\Requests\Requests', 'request_multiple' );
+		} elseif ( class_exists( '\Requests' ) && method_exists( '\Requests', 'request_multiple' ) ) {
+			$multi = array( '\Requests', 'request_multiple' );
+		}
+
+		if ( null !== $multi ) {
+			$list = array();
+			foreach ( $requests as $r ) {
+				$list[] = array(
+					'url'     => $r['url'],
+					'headers' => $r['headers'],
+					'type'    => 'GET',
+				);
+			}
+			try {
+				call_user_func( $multi, $list, $options );
+				return;
+			} catch ( \Throwable $e ) {
+				// Fall through to sequential requests.
+			}
+		}
+
+		if ( ! function_exists( 'wp_remote_get' ) ) {
+			return;
+		}
+		foreach ( $requests as $r ) {
+			wp_remote_get(
+				$r['url'],
+				array(
+					'timeout'    => 10,
+					'blocking'   => true,
+					'sslverify'  => $verify,
+					'user-agent' => $r['headers']['User-Agent'],
+					'headers'    => array( 'Accept-Encoding' => 'gzip' ),
+				)
+			);
+		}
 	}
 
 	/**
@@ -195,8 +324,8 @@ class WPST_Preloader {
 		$resp = wp_remote_get(
 			$sitemap_url,
 			array(
-				'timeout'   => 6,
-				'sslverify' => false,
+				'timeout'   => 10,
+				'sslverify' => function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false,
 			)
 		);
 		if ( is_wp_error( $resp ) || 200 !== (int) wp_remote_retrieve_response_code( $resp ) ) {

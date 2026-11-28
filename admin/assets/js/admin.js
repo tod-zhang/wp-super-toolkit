@@ -9,16 +9,20 @@
 	let cmInstance = null;
 	let stopBulkImg = false;
 
+	/* ------------------------------------------------------------------
+	 * Helpers
+	 * ------------------------------------------------------------------ */
+
 	function toast(msg, isError) {
 		const el = document.getElementById('wpst-toast');
 		if (!el) return;
 		el.textContent = msg;
 		el.className = 'wpst-toast' + (isError ? ' is-error' : '');
-		el.style.display = 'inline-block';
+		el.hidden = false;
 		clearTimeout(el._timer);
 		el._timer = setTimeout(function () {
-			el.style.display = 'none';
-		}, 3500);
+			el.hidden = true;
+		}, isError ? 6000 : 3500);
 	}
 
 	async function restCall(path, method, body) {
@@ -57,77 +61,333 @@
 	}
 
 	function escapeHtml(s) {
-		return String(s || '').replace(/[&<>"']/g, function (c) {
+		return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
 			return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
 		});
 	}
 
-	// 1. Generic settings forms saver.
-	document.querySelectorAll('.wpst-settings-form').forEach(function (form) {
-		form.addEventListener('submit', async function (e) {
-			e.preventDefault();
-			const group = form.getAttribute('data-group');
-			const data = {};
-			form.querySelectorAll('input, select, textarea').forEach(function (el) {
-				if (!el.name) return;
-				if (el.type === 'checkbox') {
-					data[el.name] = el.checked;
-				} else if (el.type === 'number') {
-					data[el.name] = parseInt(el.value || '0', 10);
-				} else {
-					data[el.name] = el.value;
-				}
+	const ICONS = {
+		edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+		trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'
+	};
+
+	function icon(name) {
+		return '<svg class="wpst-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + (ICONS[name] || '') + '</svg>';
+	}
+
+	function switchHtml(cls, id, checked, label, extra) {
+		return '<label class="wpst-switch"><input type="checkbox" class="' + cls + '" data-id="' + escapeHtml(id) + '"' +
+			(checked ? ' checked' : '') + ' aria-label="' + escapeHtml(label) + '"' + (extra || '') +
+			' /><span class="wpst-switch-track" aria-hidden="true"></span></label>';
+	}
+
+	async function withBusy(btn, fn) {
+		if (btn) {
+			btn.disabled = true;
+			btn.classList.add('is-busy');
+		}
+		try {
+			return await fn();
+		} finally {
+			if (btn) {
+				btn.disabled = false;
+				btn.classList.remove('is-busy');
+			}
+		}
+	}
+
+	/* ------------------------------------------------------------------
+	 * 1. In-page section tabs (performance page)
+	 * ------------------------------------------------------------------ */
+
+	document.querySelectorAll('.wpst-tabs[data-wpst-panes]').forEach(function (nav) {
+		const group = nav.getAttribute('data-wpst-panes');
+		const buttons = nav.querySelectorAll('.wpst-tab[data-pane]');
+
+		function show(name, updateHash) {
+			let found = false;
+			buttons.forEach(function (b) {
+				const on = b.getAttribute('data-pane') === name;
+				b.classList.toggle('is-active', on);
+				b.setAttribute('aria-current', on ? 'true' : 'false');
+				if (on) found = true;
 			});
+			if (!found) return;
+			document.querySelectorAll('.wpst-pane[data-pane-group="' + group + '"]').forEach(function (p) {
+				p.hidden = p.getAttribute('data-pane') !== name;
+			});
+			if (updateHash && history.replaceState) {
+				history.replaceState(null, '', '#' + name);
+			}
+		}
+
+		buttons.forEach(function (b) {
+			b.addEventListener('click', function () { show(b.getAttribute('data-pane'), true); });
+		});
+
+		const fromHash = (location.hash || '').replace('#', '');
+		if (fromHash) show(fromHash, false);
+	});
+
+	/* ------------------------------------------------------------------
+	 * 2. Dependent sub-options: [data-wpst-depends="field"] shows only when
+	 *    the checkbox named `field` in the same form is on.
+	 * ------------------------------------------------------------------ */
+
+	function syncDepends(form) {
+		form.querySelectorAll('[data-wpst-depends]').forEach(function (block) {
+			const ctrl = form.querySelector('input[type="checkbox"][name="' + block.getAttribute('data-wpst-depends') + '"]');
+			if (ctrl) block.hidden = !ctrl.checked;
+		});
+		form.querySelectorAll('[data-wpst-show-when]').forEach(function (el) {
+			const rule = (el.getAttribute('data-wpst-show-when') || '').split('=');
+			const ctrl = form.querySelector('[name="' + rule[0] + '"]');
+			if (ctrl) el.hidden = ctrl.value !== rule[1];
+		});
+	}
+
+	/* ------------------------------------------------------------------
+	 * 3. Settings forms + floating save bar.
+	 * ------------------------------------------------------------------ */
+
+	function serializeForm(form) {
+		const data = {};
+		Array.prototype.forEach.call(form.elements, function (el) {
+			if (!el.name || el.disabled) return;
+			if (el.type === 'checkbox') {
+				data[el.name] = el.checked;
+			} else if (el.type === 'number') {
+				data[el.name] = parseInt(el.value || '0', 10);
+			} else {
+				data[el.name] = el.value;
+			}
+		});
+		return data;
+	}
+
+	const settingsForms = Array.prototype.slice.call(document.querySelectorAll('.wpst-settings-form'));
+	const snapshots = new Map();
+	const saveBar = document.getElementById('wpst-savebar');
+	const saveBarText = document.getElementById('wpst-savebar-text');
+	const saveBtn = document.getElementById('wpst-savebar-save');
+	const discardBtn = document.getElementById('wpst-savebar-discard');
+
+	function changedKeys(form) {
+		const now = serializeForm(form);
+		const base = snapshots.get(form) || {};
+		return Object.keys(now).filter(function (k) { return now[k] !== base[k]; });
+	}
+
+	function refreshSaveBar() {
+		if (!saveBar) return;
+		let count = 0;
+		settingsForms.forEach(function (f) { count += changedKeys(f).length; });
+		saveBar.hidden = count === 0;
+		if (saveBarText) saveBarText.textContent = '有 ' + count + ' 项更改尚未保存';
+	}
+
+	async function saveForms(forms) {
+		const dirty = forms.filter(function (f) { return changedKeys(f).length > 0; });
+		if (!dirty.length) {
+			toast('没有需要保存的更改');
+			return;
+		}
+		await withBusy(saveBtn, async function () {
 			try {
-				const out = await ajaxCall('wpst_save_settings', { group: group, data: JSON.stringify(data) });
-				toast(out.message || '已保存');
+				let msg = '';
+				for (const form of dirty) {
+					const data = serializeForm(form);
+					const out = await ajaxCall('wpst_save_settings', { group: form.getAttribute('data-group'), data: JSON.stringify(data) });
+					snapshots.set(form, data);
+					msg = out.message || msg;
+				}
+				toast(msg || '设置已保存');
 			} catch (err) {
 				toast(err.message, true);
 			}
 		});
+		refreshSaveBar();
+	}
+
+	settingsForms.forEach(function (form) {
+		snapshots.set(form, serializeForm(form));
+		syncDepends(form);
+		form.addEventListener('input', refreshSaveBar);
+		form.addEventListener('change', function () {
+			syncDepends(form);
+			refreshSaveBar();
+		});
+		form.addEventListener('submit', function (e) {
+			e.preventDefault();
+			saveForms(settingsForms);
+		});
 	});
 
-	// 2. Code Snippets Manager UI.
+	if (saveBtn) saveBtn.addEventListener('click', function () { saveForms(settingsForms); });
+	if (discardBtn) {
+		discardBtn.addEventListener('click', function () {
+			settingsForms.forEach(function (f) {
+				f.reset();
+				syncDepends(f);
+			});
+			refreshSaveBar();
+		});
+	}
+
+	window.addEventListener('beforeunload', function (e) {
+		if (saveBar && !saveBar.hidden) {
+			e.preventDefault();
+			e.returnValue = '';
+		}
+	});
+
+	/* ------------------------------------------------------------------
+	 * 4. Module switches on the overview: save instantly.
+	 * ------------------------------------------------------------------ */
+
+	const modulesForm = document.getElementById('wpst-form-modules');
+	if (modulesForm) {
+		modulesForm.addEventListener('submit', function (e) { e.preventDefault(); });
+		modulesForm.addEventListener('change', async function (e) {
+			const input = e.target;
+			if (!input || input.type !== 'checkbox') return;
+			const card = input.closest('.wpst-module');
+			const title = card ? (card.querySelector('.wpst-module-text strong') || {}).textContent : '';
+			input.disabled = true;
+			try {
+				const data = {};
+				modulesForm.querySelectorAll('input[type="checkbox"][name]').forEach(function (cb) { data[cb.name] = cb.checked; });
+				await ajaxCall('wpst_save_settings', { group: 'modules', data: JSON.stringify(data) });
+				if (card) {
+					card.classList.toggle('is-on', input.checked);
+					const st = card.querySelector('.wpst-module-state');
+					if (st) st.textContent = input.checked ? '已启用' : '已停用';
+				}
+				document.querySelectorAll('.wpst-nav-dot[data-modules]').forEach(function (dot) {
+					const keys = (dot.getAttribute('data-modules') || '').split(',').filter(Boolean);
+					const on = keys.some(function (k) { return data[k]; });
+					dot.classList.toggle('is-on', on);
+					dot.title = on ? '已启用' : '已停用';
+				});
+				toast((input.checked ? '已启用' : '已停用') + (title ? '「' + title + '」' : '模块') + '，刷新页面后完全生效');
+			} catch (err) {
+				input.checked = !input.checked;
+				toast(err.message, true);
+			} finally {
+				input.disabled = false;
+			}
+		});
+	}
+
+	/* ------------------------------------------------------------------
+	 * 5. Code Snippets
+	 * ------------------------------------------------------------------ */
+
+	const SCOPES = {
+		'global': { type: 'php', label: 'PHP · 全局' },
+		'front-end': { type: 'php', label: 'PHP · 前端' },
+		'admin': { type: 'php', label: 'PHP · 后台' },
+		'single-use': { type: 'php', label: 'PHP · 单次' },
+		'content': { type: 'html', label: 'HTML · 短代码' },
+		'head-content': { type: 'html', label: 'HTML · 页头' },
+		'footer-content': { type: 'html', label: 'HTML · 页脚' },
+		'site-css': { type: 'css', label: 'CSS · 前端' },
+		'admin-css': { type: 'css', label: 'CSS · 后台' },
+		'site-head-js': { type: 'js', label: 'JS · 页头' },
+		'site-footer-js': { type: 'js', label: 'JS · 页脚' }
+	};
+
+	let snippetItems = [];
+	let snippetFilter = 'all';
+	let snippetQuery = '';
+
+	function scopeInfo(scope) {
+		return SCOPES[scope] || { type: 'php', label: scope || 'global' };
+	}
+
+	function renderSnippets() {
+		const tbody = document.querySelector('#wpst-snippets-table tbody');
+		if (!tbody) return;
+
+		const counts = { all: snippetItems.length, php: 0, html: 0, css: 0, js: 0 };
+		snippetItems.forEach(function (s) { counts[scopeInfo(s.scope).type]++; });
+		document.querySelectorAll('#wpst-snippet-filters .wpst-chip').forEach(function (chip) {
+			const f = chip.getAttribute('data-filter');
+			const base = chip.getAttribute('data-label') || chip.textContent.trim();
+			chip.setAttribute('data-label', base);
+			chip.innerHTML = escapeHtml(base) + ' <span class="wpst-count">' + (counts[f] || 0) + '</span>';
+		});
+
+		const summary = document.getElementById('wpst-snippets-summary');
+		if (summary) {
+			const active = snippetItems.filter(function (s) { return s.active; }).length;
+			summary.textContent = '共 ' + snippetItems.length + ' 个片段，' + active + ' 个运行中。PHP 片段出错时会自动停用。';
+		}
+
+		if (!snippetItems.length) {
+			tbody.innerHTML = '<tr><td colspan="5" class="wpst-empty">还没有代码片段，点击右上角「新建片段」开始。</td></tr>';
+			return;
+		}
+
+		const q = snippetQuery.toLowerCase();
+		const rows = snippetItems.filter(function (s) {
+			if (snippetFilter !== 'all' && scopeInfo(s.scope).type !== snippetFilter) return false;
+			if (!q) return true;
+			const hay = [s.name, s.description, Array.isArray(s.tags) ? s.tags.join(' ') : s.tags].join(' ').toLowerCase();
+			return hay.indexOf(q) !== -1;
+		});
+
+		if (!rows.length) {
+			tbody.innerHTML = '<tr><td colspan="5" class="wpst-empty">没有符合条件的片段。</td></tr>';
+			return;
+		}
+
+		tbody.innerHTML = rows.map(function (s) {
+			const sc = scopeInfo(s.scope);
+			const name = s.name || '(未命名)';
+			return '<tr>' +
+				'<td class="col-switch">' + switchHtml('wpst-sn-toggle', s.id, !!s.active, '启用 ' + name) + '</td>' +
+				'<td><div class="wpst-cell-name"><strong>' + escapeHtml(name) + '</strong>' +
+					(s.description ? '<span>' + escapeHtml(s.description) + '</span>' : '') + '</div></td>' +
+				'<td><span class="wpst-scope is-' + sc.type + '">' + escapeHtml(sc.label) + '</span></td>' +
+				'<td>' + escapeHtml(s.priority) + '</td>' +
+				'<td class="col-actions">' +
+					'<button type="button" class="wpst-icon-btn wpst-sn-edit" data-id="' + escapeHtml(s.id) + '" aria-label="编辑 ' + escapeHtml(name) + '">' + icon('edit') + '</button>' +
+					'<button type="button" class="wpst-icon-btn is-danger wpst-sn-del" data-id="' + escapeHtml(s.id) + '" aria-label="删除 ' + escapeHtml(name) + '">' + icon('trash') + '</button>' +
+				'</td></tr>';
+		}).join('');
+	}
+
 	async function loadSnippets() {
 		const tbody = document.querySelector('#wpst-snippets-table tbody');
 		if (!tbody) return;
 		try {
 			const items = await restCall('code-snippets/v1/snippets');
-			if (!items.length) {
-				tbody.innerHTML = '<tr><td colspan="6">暂无代码片段，点击右上角「新建代码片段」开始。</td></tr>';
-				return;
-			}
-			tbody.innerHTML = items.map(function (s) {
-				const badge = s.active
-					? '<span class="wpst-badge wpst-badge-on">已启用</span>'
-					: '<span class="wpst-badge wpst-badge-off">未启用</span>';
-				return '<tr>' +
-					'<td>' + s.id + '</td>' +
-					'<td><strong>' + escapeHtml(s.name || '(未命名)') + '</strong><br><small style="color:#646970;">' + escapeHtml(s.description || '') + '</small></td>' +
-					'<td><code>' + escapeHtml(s.scope) + '</code></td>' +
-					'<td>' + s.priority + '</td>' +
-					'<td>' + badge + '</td>' +
-					'<td>' +
-						'<button type="button" class="button button-small wpst-sn-toggle" data-id="' + s.id + '" data-active="' + (s.active ? '1' : '0') + '">' + (s.active ? '停用' : '启用') + '</button> ' +
-						'<button type="button" class="button button-small wpst-sn-edit" data-id="' + s.id + '">编辑</button> ' +
-						'<button type="button" class="button button-small wpst-sn-del" data-id="' + s.id + '">删除</button>' +
-					'</td></tr>';
-			}).join('');
+			snippetItems = Array.isArray(items) ? items : [];
+			renderSnippets();
 		} catch (err) {
-			tbody.innerHTML = '<tr><td colspan="6">' + escapeHtml(err.message) + '</td></tr>';
+			tbody.innerHTML = '<tr><td colspan="5" class="wpst-empty">' + escapeHtml(err.message) + '</td></tr>';
 		}
 	}
 
+	const drawer = document.getElementById('wpst-snippet-editor-card');
+
+	function closeSnippetEditor() {
+		if (!drawer) return;
+		drawer.hidden = true;
+		document.body.classList.remove('wpst-drawer-open');
+	}
+
 	function openSnippetEditor(s) {
-		const card = document.getElementById('wpst-snippet-editor-card');
-		if (!card) return;
-		card.style.display = 'block';
+		if (!drawer) return;
+		drawer.hidden = false;
+		document.body.classList.add('wpst-drawer-open');
 		document.getElementById('wpst-snippet-editor-title').textContent = s ? ('编辑代码片段 #' + s.id) : '新建代码片段';
 		document.getElementById('wpst-snippet-id').value = s ? s.id : 0;
 		document.getElementById('wpst-snippet-name').value = s ? (s.name || '') : '';
 		document.getElementById('wpst-snippet-scope').value = s ? (s.scope || 'global') : 'global';
 		document.getElementById('wpst-snippet-priority').value = s ? (s.priority || 10) : 10;
-		document.getElementById('wpst-snippet-tags').value = s && Array.isArray(s.tags) ? s.tags.join(', ') : '';
+		document.getElementById('wpst-snippet-tags').value = s && Array.isArray(s.tags) ? s.tags.join(', ') : (s && s.tags ? s.tags : '');
 		document.getElementById('wpst-snippet-desc').value = s ? (s.description || '') : '';
 		document.getElementById('wpst-snippet-active').checked = s ? !!s.active : false;
 
@@ -138,16 +398,49 @@
 		}
 		if (cmInstance && cmInstance.codemirror) {
 			cmInstance.codemirror.setValue(textarea.value);
+			setTimeout(function () { cmInstance.codemirror.refresh(); }, 30);
 		}
-		card.scrollIntoView({ behavior: 'smooth' });
+		setTimeout(function () { document.getElementById('wpst-snippet-name').focus(); }, 40);
 	}
 
 	if (cfg.activeTab === 'snippets') {
 		loadSnippets();
+
 		const btnNew = document.getElementById('wpst-snippet-new');
 		if (btnNew) btnNew.addEventListener('click', function () { openSnippetEditor(null); });
-		const btnCancel = document.getElementById('wpst-snippet-cancel');
-		if (btnCancel) btnCancel.addEventListener('click', function () { document.getElementById('wpst-snippet-editor-card').style.display = 'none'; });
+
+		['wpst-snippet-cancel', 'wpst-snippet-close'].forEach(function (id) {
+			const b = document.getElementById(id);
+			if (b) b.addEventListener('click', closeSnippetEditor);
+		});
+		if (drawer) {
+			drawer.addEventListener('click', function (e) {
+				if (e.target && e.target.getAttribute('data-close')) closeSnippetEditor();
+			});
+			drawer.addEventListener('keydown', function (e) {
+				if (e.key === 'Escape') closeSnippetEditor();
+			});
+		}
+
+		const search = document.getElementById('wpst-snippet-search');
+		if (search) {
+			search.addEventListener('input', function () {
+				snippetQuery = search.value.trim();
+				renderSnippets();
+			});
+		}
+
+		document.querySelectorAll('#wpst-snippet-filters .wpst-chip').forEach(function (chip) {
+			chip.addEventListener('click', function () {
+				snippetFilter = chip.getAttribute('data-filter');
+				document.querySelectorAll('#wpst-snippet-filters .wpst-chip').forEach(function (c) {
+					const on = c === chip;
+					c.classList.toggle('is-active', on);
+					c.setAttribute('aria-pressed', on ? 'true' : 'false');
+				});
+				renderSnippets();
+			});
+		});
 
 		const form = document.getElementById('wpst-snippet-form');
 		if (form) {
@@ -166,38 +459,54 @@
 					code: code,
 					active: document.getElementById('wpst-snippet-active').checked
 				};
-				try {
-					if (id > 0) {
-						await restCall('code-snippets/v1/snippets/' + id, 'PUT', payload);
-					} else {
-						await restCall('code-snippets/v1/snippets', 'POST', payload);
+				const submitBtn = form.querySelector('button[type="submit"]');
+				await withBusy(submitBtn, async function () {
+					try {
+						if (id > 0) {
+							await restCall('code-snippets/v1/snippets/' + id, 'PUT', payload);
+						} else {
+							await restCall('code-snippets/v1/snippets', 'POST', payload);
+						}
+						toast('代码片段已保存');
+						closeSnippetEditor();
+						loadSnippets();
+					} catch (err) {
+						toast(err.message, true);
 					}
-					toast('代码片段已保存');
-					document.getElementById('wpst-snippet-editor-card').style.display = 'none';
-					loadSnippets();
-				} catch (err) {
-					toast(err.message, true);
-				}
+				});
 			});
 		}
 
 		const table = document.getElementById('wpst-snippets-table');
 		if (table) {
-			table.addEventListener('click', async function (e) {
+			table.addEventListener('change', async function (e) {
 				const t = e.target;
-				const id = t.getAttribute && t.getAttribute('data-id');
-				if (!id) return;
+				if (!t.classList || !t.classList.contains('wpst-sn-toggle')) return;
+				const id = t.getAttribute('data-id');
+				const on = t.checked;
+				t.disabled = true;
 				try {
-					if (t.classList.contains('wpst-sn-toggle')) {
-						const active = t.getAttribute('data-active') === '1';
-						await restCall('code-snippets/v1/snippets/' + id + '/' + (active ? 'deactivate' : 'activate'), 'POST');
-						toast(active ? '已停用' : '已启用');
-						loadSnippets();
-					} else if (t.classList.contains('wpst-sn-edit')) {
+					await restCall('code-snippets/v1/snippets/' + id + '/' + (on ? 'activate' : 'deactivate'), 'POST');
+					snippetItems.forEach(function (s) { if (String(s.id) === String(id)) s.active = on; });
+					toast(on ? '片段已启用' : '片段已停用');
+					renderSnippets();
+				} catch (err) {
+					t.checked = !on;
+					t.disabled = false;
+					toast(err.message, true);
+				}
+			});
+
+			table.addEventListener('click', async function (e) {
+				const t = e.target.closest ? e.target.closest('button[data-id]') : null;
+				if (!t) return;
+				const id = t.getAttribute('data-id');
+				try {
+					if (t.classList.contains('wpst-sn-edit')) {
 						const item = await restCall('code-snippets/v1/snippets/' + id);
 						openSnippetEditor(item);
 					} else if (t.classList.contains('wpst-sn-del')) {
-						if (!confirm('确认删除代码片段 #' + id + '？')) return;
+						if (!confirm('确认删除代码片段 #' + id + '？此操作不可撤销。')) return;
 						await restCall('code-snippets/v1/snippets/' + id, 'DELETE');
 						toast('已删除');
 						loadSnippets();
@@ -207,127 +516,271 @@
 				}
 			});
 		}
+
+		// Import a Code Snippets JSON export (array, or { snippets: [...] }).
+		const impBtn = document.getElementById('wpst-snippet-import-btn');
+		const impFile = document.getElementById('wpst-snippet-import-file');
+		if (impBtn && impFile) {
+			impBtn.addEventListener('click', function () { impFile.click(); });
+			impFile.addEventListener('change', async function () {
+				const file = impFile.files && impFile.files[0];
+				if (!file) return;
+				await withBusy(impBtn, async function () {
+					try {
+						const parsed = JSON.parse(await file.text());
+						const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.snippets) ? parsed.snippets : []);
+						if (!list.length) throw new Error('文件中没有可导入的代码片段');
+						let ok = 0;
+						for (const s of list) {
+							await restCall('code-snippets/v1/snippets', 'POST', {
+								name: s.name || '',
+								description: s.desc || s.description || '',
+								code: s.code || '',
+								scope: s.scope || 'global',
+								priority: parseInt(s.priority || '10', 10),
+								tags: Array.isArray(s.tags) ? s.tags.join(', ') : (s.tags || ''),
+								active: false
+							});
+							ok++;
+						}
+						toast('已导入 ' + ok + ' 个片段（默认停用，请检查后再启用）');
+						loadSnippets();
+					} catch (err) {
+						toast(err.message || '导入失败', true);
+					} finally {
+						impFile.value = '';
+					}
+				});
+			});
+		}
 	}
 
-	// 3. Redirection Manager UI.
+	/* ------------------------------------------------------------------
+	 * 6. Redirection
+	 * ------------------------------------------------------------------ */
+
+	let redirItems = [];
+
 	async function loadRedirects() {
 		const tbody = document.querySelector('#wpst-redir-table tbody');
 		if (!tbody) return;
 		try {
 			const res = await restCall('redirection/v1/redirect?per_page=100');
-			const items = res.items || [];
-			if (!items.length) {
-				tbody.innerHTML = '<tr><td colspan="7">暂无重定向规则。</td></tr>';
+			redirItems = res.items || [];
+			if (!redirItems.length) {
+				tbody.innerHTML = '<tr><td colspan="6" class="wpst-empty">还没有重定向规则，用上方表单添加第一条。</td></tr>';
 				return;
 			}
-			tbody.innerHTML = items.map(function (r) {
+			tbody.innerHTML = redirItems.map(function (r) {
 				const target = (r.action_data && r.action_data.url) ? r.action_data.url : '';
-				const badge = r.enabled
-					? '<span class="wpst-badge wpst-badge-on">启用</span>'
-					: '<span class="wpst-badge wpst-badge-off">停用</span>';
 				return '<tr>' +
-					'<td>' + r.id + '</td>' +
-					'<td><code>' + escapeHtml(r.url) + '</code>' + (r.regex ? ' <span class="wpst-badge wpst-badge-off">正则</span>' : '') + '</td>' +
+					'<td class="col-switch">' + switchHtml('wpst-rd-toggle', r.id, !!r.enabled, '启用 ' + r.url) + '</td>' +
+					'<td><code>' + escapeHtml(r.url) + '</code>' + (r.regex ? ' <span class="wpst-badge is-purple">正则</span>' : '') + '</td>' +
 					'<td><code>' + escapeHtml(target) + '</code></td>' +
-					'<td>' + r.action_code + '</td>' +
-					'<td>' + r.hits + '</td>' +
-					'<td>' + badge + '</td>' +
-					'<td>' +
-						'<button type="button" class="button button-small wpst-rd-toggle" data-id="' + r.id + '" data-en="' + (r.enabled ? '1' : '0') + '">' + (r.enabled ? '停用' : '启用') + '</button> ' +
-						'<button type="button" class="button button-small wpst-rd-del" data-id="' + r.id + '">删除</button>' +
+					'<td><span class="wpst-badge">' + escapeHtml(r.action_code) + '</span></td>' +
+					'<td>' + escapeHtml(r.hits) + '</td>' +
+					'<td class="col-actions">' +
+						'<button type="button" class="wpst-icon-btn wpst-rd-edit" data-id="' + escapeHtml(r.id) + '" aria-label="编辑规则">' + icon('edit') + '</button>' +
+						'<button type="button" class="wpst-icon-btn is-danger wpst-rd-del" data-id="' + escapeHtml(r.id) + '" aria-label="删除规则">' + icon('trash') + '</button>' +
 					'</td></tr>';
 			}).join('');
 		} catch (err) {
-			tbody.innerHTML = '<tr><td colspan="7">' + escapeHtml(err.message) + '</td></tr>';
+			tbody.innerHTML = '<tr><td colspan="6" class="wpst-empty">' + escapeHtml(err.message) + '</td></tr>';
 		}
 	}
 
 	async function loadRedirSub(sub) {
-		if (sub === 'rules') return loadRedirects();
-		if (sub === 'groups') {
-			const res = await restCall('redirection/v1/group');
-			const tb = document.querySelector('#wpst-groups-table tbody');
-			tb.innerHTML = (res.items || []).map(function (g) {
-				return '<tr><td>' + g.id + '</td><td>' + escapeHtml(g.name) + '</td><td>' + escapeHtml(g.moduleName) + '</td><td>' + g.redirects + '</td><td>' + (g.enabled ? '启用' : '停用') + '</td></tr>';
-			}).join('');
-		} else if (sub === 'logs') {
-			const res = await restCall('redirection/v1/log?per_page=50');
-			const tb = document.querySelector('#wpst-logs-table tbody');
-			tb.innerHTML = (res.items || []).map(function (l) {
-				return '<tr><td>' + escapeHtml(l.created) + '</td><td><code>' + escapeHtml(l.url) + '</code></td><td><code>' + escapeHtml(l.sent_to) + '</code></td><td>' + escapeHtml(l.http_code) + '</td><td>' + escapeHtml(l.ip) + '</td></tr>';
-			}).join('') || '<tr><td colspan="5">暂无日志。</td></tr>';
-		} else if (sub === '404') {
-			const res = await restCall('redirection/v1/404?per_page=50');
-			const tb = document.querySelector('#wpst-404-table tbody');
-			tb.innerHTML = (res.items || []).map(function (l) {
-				return '<tr><td>' + escapeHtml(l.created) + '</td><td><code>' + escapeHtml(l.url) + '</code></td><td>' + escapeHtml(l.referrer) + '</td><td>' + escapeHtml(l.ip) + '</td><td><button type="button" class="button button-small wpst-404-to-redir" data-url="' + escapeHtml(l.url) + '">添加重定向</button></td></tr>';
-			}).join('') || '<tr><td colspan="5">暂无 404 记录。</td></tr>';
+		try {
+			if (sub === 'rules') return loadRedirects();
+			if (sub === 'groups') {
+				const res = await restCall('redirection/v1/group');
+				const tb = document.querySelector('#wpst-groups-table tbody');
+				tb.innerHTML = (res.items || []).map(function (g) {
+					return '<tr><td>' + escapeHtml(g.id) + '</td><td>' + escapeHtml(g.name) + '</td><td>' + escapeHtml(g.moduleName) + '</td><td>' + escapeHtml(g.redirects) + '</td><td>' +
+						(g.enabled ? '<span class="wpst-badge is-success">启用</span>' : '<span class="wpst-badge">停用</span>') + '</td></tr>';
+				}).join('') || '<tr><td colspan="5" class="wpst-empty">暂无分组。</td></tr>';
+			} else if (sub === 'logs') {
+				const res = await restCall('redirection/v1/log?per_page=50');
+				const tb = document.querySelector('#wpst-logs-table tbody');
+				tb.innerHTML = (res.items || []).map(function (l) {
+					return '<tr><td>' + escapeHtml(l.created) + '</td><td><code>' + escapeHtml(l.url) + '</code></td><td><code>' + escapeHtml(l.sent_to) + '</code></td><td>' + escapeHtml(l.http_code) + '</td><td>' + escapeHtml(l.ip) + '</td></tr>';
+				}).join('') || '<tr><td colspan="5" class="wpst-empty">暂无日志。</td></tr>';
+			} else if (sub === '404') {
+				const res = await restCall('redirection/v1/404?per_page=50');
+				const tb = document.querySelector('#wpst-404-table tbody');
+				tb.innerHTML = (res.items || []).map(function (l) {
+					return '<tr><td>' + escapeHtml(l.created) + '</td><td><code>' + escapeHtml(l.url) + '</code></td><td>' + escapeHtml(l.referrer) + '</td><td>' + escapeHtml(l.ip) + '</td>' +
+						'<td class="col-actions"><button type="button" class="wpst-btn is-small wpst-404-to-redir" data-url="' + escapeHtml(l.url) + '">添加重定向</button></td></tr>';
+				}).join('') || '<tr><td colspan="5" class="wpst-empty">暂无 404 记录。</td></tr>';
+			}
+		} catch (err) {
+			toast(err.message, true);
 		}
+	}
+
+	function showRedirSub(sub) {
+		document.querySelectorAll('#wpst-redir-subtabs .wpst-tab').forEach(function (b) {
+			const on = b.getAttribute('data-sub') === sub;
+			b.classList.toggle('is-active', on);
+			b.setAttribute('aria-current', on ? 'true' : 'false');
+		});
+		document.querySelectorAll('.wpst-redir-pane').forEach(function (p) {
+			p.hidden = p.getAttribute('data-pane') !== sub;
+		});
+		loadRedirSub(sub);
+	}
+
+	function resetRedirForm() {
+		const f = document.getElementById('wpst-redir-form');
+		if (!f) return;
+		f.reset();
+		document.getElementById('wpst-redir-id').value = '0';
+		document.getElementById('wpst-redir-reset').hidden = true;
+		document.getElementById('wpst-redir-submit').lastChild.textContent = '添加';
+		const title = document.getElementById('wpst-redir-form-title');
+		if (title) title.textContent = '添加重定向';
 	}
 
 	if (cfg.activeTab === 'redirection') {
 		loadRedirects();
-		document.querySelectorAll('#wpst-redir-subtabs button').forEach(function (btn) {
-			btn.addEventListener('click', function () {
-				const sub = btn.getAttribute('data-sub');
-				document.querySelectorAll('#wpst-redir-subtabs button').forEach(function (b) { b.classList.remove('button-primary'); });
-				btn.classList.add('button-primary');
-				document.querySelectorAll('.wpst-redir-pane').forEach(function (p) {
-					p.style.display = p.getAttribute('data-pane') === sub ? 'block' : 'none';
-				});
-				loadRedirSub(sub);
-			});
+		document.querySelectorAll('#wpst-redir-subtabs .wpst-tab').forEach(function (btn) {
+			btn.addEventListener('click', function () { showRedirSub(btn.getAttribute('data-sub')); });
 		});
 
 		const rForm = document.getElementById('wpst-redir-form');
 		if (rForm) {
 			rForm.addEventListener('submit', async function (e) {
 				e.preventDefault();
+				const id = parseInt(document.getElementById('wpst-redir-id').value || '0', 10);
+				const regex = document.getElementById('wpst-redir-regex').checked;
 				const payload = {
 					url: document.getElementById('wpst-redir-url').value,
 					action_data: { url: document.getElementById('wpst-redir-target').value },
 					action_type: 'url',
 					action_code: parseInt(document.getElementById('wpst-redir-code').value, 10),
 					match_type: 'url',
-					regex: document.getElementById('wpst-redir-regex').checked,
+					regex: regex,
 					match_data: {
 						source: {
 							flag_query: document.getElementById('wpst-redir-query').value,
-							flag_regex: document.getElementById('wpst-redir-regex').checked
+							flag_regex: regex
 						}
 					}
 				};
+				await withBusy(document.getElementById('wpst-redir-submit'), async function () {
+					try {
+						if (id > 0) {
+							await restCall('redirection/v1/redirect/' + id, 'POST', payload);
+							toast('规则已更新');
+						} else {
+							await restCall('redirection/v1/redirect', 'POST', payload);
+							toast('已添加重定向规则');
+						}
+						resetRedirForm();
+						loadRedirects();
+					} catch (err) {
+						toast(err.message, true);
+					}
+				});
+			});
+		}
+
+		const resetBtn = document.getElementById('wpst-redir-reset');
+		if (resetBtn) resetBtn.addEventListener('click', resetRedirForm);
+
+		const rTable = document.getElementById('wpst-redir-table');
+		if (rTable) {
+			rTable.addEventListener('change', async function (e) {
+				const t = e.target;
+				if (!t.classList || !t.classList.contains('wpst-rd-toggle')) return;
+				const id = parseInt(t.getAttribute('data-id') || '0', 10);
+				const on = t.checked;
+				t.disabled = true;
 				try {
-					await restCall('redirection/v1/redirect', 'POST', payload);
-					toast('已添加重定向规则');
-					rForm.reset();
-					loadRedirects();
+					await restCall('redirection/v1/bulk/redirect/' + (on ? 'enable' : 'disable'), 'POST', { items: [id] });
+					toast(on ? '规则已启用' : '规则已停用');
 				} catch (err) {
+					t.checked = !on;
 					toast(err.message, true);
+				} finally {
+					t.disabled = false;
+				}
+			});
+
+			rTable.addEventListener('click', async function (e) {
+				const t = e.target.closest ? e.target.closest('button[data-id]') : null;
+				if (!t) return;
+				const id = parseInt(t.getAttribute('data-id') || '0', 10);
+				if (t.classList.contains('wpst-rd-edit')) {
+					const r = redirItems.find(function (x) { return Number(x.id) === id; });
+					if (!r) return;
+					document.getElementById('wpst-redir-id').value = String(id);
+					document.getElementById('wpst-redir-url').value = r.url || '';
+					document.getElementById('wpst-redir-target').value = (r.action_data && r.action_data.url) || '';
+					document.getElementById('wpst-redir-code').value = String(r.action_code || 301);
+					const flags = (r.match_data && r.match_data.source) || {};
+					document.getElementById('wpst-redir-query').value = flags.flag_query || 'exact';
+					document.getElementById('wpst-redir-regex').checked = !!r.regex;
+					document.getElementById('wpst-redir-reset').hidden = false;
+					document.getElementById('wpst-redir-submit').lastChild.textContent = '保存修改';
+					const title = document.getElementById('wpst-redir-form-title');
+					if (title) title.textContent = '编辑重定向 #' + id;
+					document.getElementById('wpst-redir-url').focus();
+					rForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+				} else if (t.classList.contains('wpst-rd-del')) {
+					if (!confirm('确认删除这条重定向规则？')) return;
+					try {
+						await restCall('redirection/v1/bulk/redirect/delete', 'POST', { items: [id] });
+						toast('已删除');
+						loadRedirects();
+					} catch (err) {
+						toast(err.message, true);
+					}
 				}
 			});
 		}
 
-		const rTable = document.getElementById('wpst-redir-table');
-		if (rTable) {
-			rTable.addEventListener('click', async function (e) {
-				const t = e.target;
-				const id = parseInt(t.getAttribute && t.getAttribute('data-id') || '0', 10);
-				if (!id) return;
-				try {
-					if (t.classList.contains('wpst-rd-toggle')) {
-						const en = t.getAttribute('data-en') === '1';
-						await restCall('redirection/v1/bulk/redirect/' + (en ? 'disable' : 'enable'), 'POST', { items: [id] });
-						toast(en ? '已停用' : '已启用');
-						loadRedirects();
-					} else if (t.classList.contains('wpst-rd-del')) {
-						await restCall('redirection/v1/bulk/redirect/delete', 'POST', { items: [id] });
-						toast('已删除');
-						loadRedirects();
+		const clearLogs = document.getElementById('wpst-clear-redir-logs');
+		if (clearLogs) {
+			clearLogs.addEventListener('click', async function () {
+				if (!confirm('确认清空全部重定向日志？')) return;
+				await withBusy(clearLogs, async function () {
+					try {
+						await restCall('redirection/v1/bulk/log/delete', 'POST', { global: true });
+						toast('日志已清空');
+						loadRedirSub('logs');
+					} catch (err) {
+						toast(err.message, true);
 					}
-				} catch (err) {
-					toast(err.message, true);
-				}
+				});
+			});
+		}
+
+		const clear404 = document.getElementById('wpst-clear-404-logs');
+		if (clear404) {
+			clear404.addEventListener('click', async function () {
+				if (!confirm('确认清空全部 404 记录？')) return;
+				await withBusy(clear404, async function () {
+					try {
+						await restCall('redirection/v1/bulk/404/delete', 'POST', { global: true });
+						toast('404 记录已清空');
+						loadRedirSub('404');
+					} catch (err) {
+						toast(err.message, true);
+					}
+				});
+			});
+		}
+
+		const t404 = document.getElementById('wpst-404-table');
+		if (t404) {
+			t404.addEventListener('click', function (e) {
+				const t = e.target.closest ? e.target.closest('.wpst-404-to-redir') : null;
+				if (!t) return;
+				resetRedirForm();
+				showRedirSub('rules');
+				document.getElementById('wpst-redir-url').value = t.getAttribute('data-url') || '';
+				document.getElementById('wpst-redir-target').focus();
 			});
 		}
 
@@ -347,60 +800,71 @@
 		const impBtn = document.getElementById('wpst-redir-import-btn');
 		if (impBtn) {
 			impBtn.addEventListener('click', async function () {
-				try {
-					const content = document.getElementById('wpst-redir-io-text').value;
-					const res = await restCall('redirection/v1/import/file/1', 'POST', { content: content });
-					toast('成功导入 ' + res.imported + ' 条规则');
-				} catch (err) {
-					toast(err.message, true);
-				}
+				await withBusy(impBtn, async function () {
+					try {
+						const content = document.getElementById('wpst-redir-io-text').value;
+						const res = await restCall('redirection/v1/import/file/1', 'POST', { content: content });
+						toast('成功导入 ' + res.imported + ' 条规则');
+					} catch (err) {
+						toast(err.message, true);
+					}
+				});
 			});
 		}
 	}
 
-	// 4. Bulk Auto Featured Image Backfill.
+	/* ------------------------------------------------------------------
+	 * 7. Bulk auto featured image backfill
+	 * ------------------------------------------------------------------ */
+
 	const bulkThumbBtn = document.getElementById('wpst-run-bulk-featured');
 	if (bulkThumbBtn) {
 		bulkThumbBtn.addEventListener('click', async function () {
-			bulkThumbBtn.disabled = true;
 			const prog = document.getElementById('wpst-featured-progress');
 			const bar = prog.querySelector('.wpst-progress-bar');
 			const log = document.getElementById('wpst-featured-log');
-			prog.style.display = 'block';
+			const countEl = document.getElementById('wpst-missing-thumb-count');
+			const startTotal = parseInt(countEl.textContent || '0', 10) || 0;
+			prog.hidden = false;
+			bar.style.width = '0%';
 			let totalUpdated = 0;
-			try {
-				while (true) {
-					const res = await ajaxCall('wpst_bulk_featured', {});
-					totalUpdated += res.updated;
-					document.getElementById('wpst-missing-thumb-count').textContent = String(res.remaining);
-					log.textContent = '本批处理 ' + res.processed + ' 篇，累计成功补全 ' + totalUpdated + ' 篇，剩余 ' + res.remaining + ' 篇...';
-					if (res.processed === 0 || res.remaining === 0) {
-						bar.style.width = '100%';
-						break;
+			await withBusy(bulkThumbBtn, async function () {
+				try {
+					while (true) {
+						const res = await ajaxCall('wpst_bulk_featured', {});
+						totalUpdated += res.updated;
+						countEl.textContent = String(res.remaining);
+						log.textContent = '本批处理 ' + res.processed + ' 篇，累计补全 ' + totalUpdated + ' 篇，剩余 ' + res.remaining + ' 篇…';
+						const pct = startTotal > 0 ? Math.round((1 - res.remaining / startTotal) * 100) : 100;
+						bar.style.width = Math.max(5, Math.min(100, pct)) + '%';
+						if (res.processed === 0 || res.remaining === 0) {
+							bar.style.width = '100%';
+							break;
+						}
 					}
-					bar.style.width = '65%';
+					toast('批量补全完成，共设置 ' + totalUpdated + ' 篇特色图片');
+				} catch (err) {
+					toast(err.message, true);
 				}
-				toast('批量补全完成，共设置 ' + totalUpdated + ' 篇特色图片');
-			} catch (err) {
-				toast(err.message, true);
-			} finally {
-				bulkThumbBtn.disabled = false;
-			}
+			});
 		});
 	}
 
-	// 5. Bulk Image Optimizer & Media Library buttons.
+	/* ------------------------------------------------------------------
+	 * 8. Bulk image optimizer & Media Library buttons
+	 * ------------------------------------------------------------------ */
+
 	const bulkImgBtn = document.getElementById('wpst-run-bulk-images');
 	const stopImgBtn = document.getElementById('wpst-stop-bulk-images');
 	if (bulkImgBtn) {
 		bulkImgBtn.addEventListener('click', async function () {
 			stopBulkImg = false;
 			bulkImgBtn.disabled = true;
-			if (stopImgBtn) stopImgBtn.style.display = 'inline-block';
+			if (stopImgBtn) stopImgBtn.hidden = false;
 			const prog = document.getElementById('wpst-img-progress');
 			const bar = prog.querySelector('.wpst-progress-bar');
 			const log = document.getElementById('wpst-img-bulk-log');
-			prog.style.display = 'block';
+			prog.hidden = false;
 
 			try {
 				while (!stopBulkImg) {
@@ -410,17 +874,19 @@
 					document.getElementById('wpst-img-pending').textContent = String(st.pending_images || 0);
 					const pct = st.total_images > 0 ? Math.round((st.optimized_images / st.total_images) * 100) : 100;
 					bar.style.width = pct + '%';
-					log.textContent = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）' + (st.failed_images ? '，' + st.failed_images + ' 张失败（可在媒体库重试）' : '');
+					let line = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）';
+					if (st.failed_images) line += '，' + st.failed_images + ' 张失败（可在媒体库重试）';
+					log.textContent = line;
 					if (!res.processed || !st.pending_images) {
 						break;
 					}
 				}
-				toast(stopBulkImg ? '已暂停批量优化' : '媒体库全部图片优化完成！');
+				toast(stopBulkImg ? '已暂停批量优化' : '媒体库图片已全部优化完成');
 			} catch (err) {
 				toast(err.message, true);
 			} finally {
 				bulkImgBtn.disabled = false;
-				if (stopImgBtn) stopImgBtn.style.display = 'none';
+				if (stopImgBtn) stopImgBtn.hidden = true;
 			}
 		});
 	}
@@ -452,18 +918,20 @@
 		}
 	});
 
-	// 6. Performance Cache & DB Cleaner actions.
+	/* ------------------------------------------------------------------
+	 * 9. Page cache & database cleaner actions
+	 * ------------------------------------------------------------------ */
+
 	document.querySelectorAll('.wpst-cache-btn').forEach(function (btn) {
 		btn.addEventListener('click', async function () {
-			btn.disabled = true;
-			try {
-				const res = await ajaxCall('wpst_cache_action', { cache_action: btn.getAttribute('data-act') });
-				toast(res.message || '操作已完成');
-			} catch (err) {
-				toast(err.message, true);
-			} finally {
-				btn.disabled = false;
-			}
+			await withBusy(btn, async function () {
+				try {
+					const res = await ajaxCall('wpst_cache_action', { cache_action: btn.getAttribute('data-act') });
+					toast(res.message || '操作已完成');
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
 		});
 	});
 
@@ -474,36 +942,49 @@
 			document.querySelectorAll('#wpst-db-cleaner-box input[type="checkbox"]:checked').forEach(function (cb) {
 				targets.push(cb.value);
 			});
-			dbBtn.disabled = true;
-			try {
-				const res = await ajaxCall('wpst_db_clean', { targets: JSON.stringify(targets) });
-				toast(res.message || '数据库清理完成');
-				location.reload();
-			} catch (err) {
-				toast(err.message, true);
-			} finally {
-				dbBtn.disabled = false;
+			if (!targets.length) {
+				toast('请至少勾选一项要清理的数据', true);
+				return;
 			}
+			if (!confirm('清理后无法恢复，确认立即清理所选数据？')) return;
+			await withBusy(dbBtn, async function () {
+				try {
+					const res = await ajaxCall('wpst_db_clean', { targets: JSON.stringify(targets) });
+					const counts = res.counts || {};
+					document.querySelectorAll('#wpst-db-cleaner-box .wpst-db-item').forEach(function (item) {
+						const cb = item.querySelector('input');
+						const num = item.querySelector('strong');
+						if (cb && num && Object.prototype.hasOwnProperty.call(counts, cb.value)) {
+							num.textContent = String(counts[cb.value]);
+						}
+					});
+					toast(res.message || '数据库清理完成');
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
 		});
 	}
 
-	// 7. Check GitHub Releases for newer plugin version.
+	/* ------------------------------------------------------------------
+	 * 10. Check GitHub Releases for a newer plugin version
+	 * ------------------------------------------------------------------ */
+
 	const ghCheckBtn = document.getElementById('wpst-check-gh-update');
 	if (ghCheckBtn) {
 		ghCheckBtn.addEventListener('click', async function () {
-			ghCheckBtn.disabled = true;
 			const statusEl = document.getElementById('wpst-gh-update-status');
-			if (statusEl) statusEl.textContent = '正在连接 GitHub API 检查最新 Release...';
-			try {
-				const res = await ajaxCall('wpst_check_github_update', {});
-				if (statusEl) statusEl.textContent = res.message || '';
-				toast(res.message || '检查完成');
-			} catch (err) {
-				if (statusEl) statusEl.textContent = err.message;
-				toast(err.message, true);
-			} finally {
-				ghCheckBtn.disabled = false;
-			}
+			if (statusEl) statusEl.textContent = '正在检查 GitHub 最新版本…';
+			await withBusy(ghCheckBtn, async function () {
+				try {
+					const res = await ajaxCall('wpst_check_github_update', {});
+					if (statusEl) statusEl.textContent = res.message || '';
+					toast(res.message || '检查完成');
+				} catch (err) {
+					if (statusEl) statusEl.textContent = err.message;
+					toast(err.message, true);
+				}
+			});
 		});
 	}
 })();
