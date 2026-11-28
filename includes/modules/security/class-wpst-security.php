@@ -219,9 +219,19 @@ class WPST_Security {
 	 * @return string
 	 */
 	public function get_client_ip(): string {
-		$s      = $this->get_settings();
-		$source = (string) ( $s['ip_source'] ?? 'remote_addr' );
-		$ip     = '';
+		$s = $this->get_settings();
+		return self::client_ip_for_source( (string) ( $s['ip_source'] ?? 'remote_addr' ) );
+	}
+
+	/**
+	 * Visitor IP for an IP source (`remote_addr`, `cf`, `xff`, `x_real_ip`), falling back
+	 * to REMOTE_ADDR when the header is missing or invalid.
+	 *
+	 * @param string $source IP source.
+	 * @return string
+	 */
+	public static function client_ip_for_source( string $source ): string {
+		$ip = '';
 		if ( 'cf' === $source ) {
 			$ip = (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' );
 		} elseif ( 'xff' === $source ) {
@@ -235,6 +245,18 @@ class WPST_Security {
 			$ip = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
 		}
 		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+	}
+
+	/**
+	 * Whether the current request came through Cloudflare (it carries `CF-Connecting-IP`)
+	 * while the saved IP source is still REMOTE_ADDR. Login limiting and comment rate
+	 * limiting would then see Cloudflare's edge IPs instead of the visitors'.
+	 *
+	 * @param string $source Saved IP source.
+	 * @return bool
+	 */
+	public static function cloudflare_source_mismatch( string $source ): bool {
+		return 'remote_addr' === $source && '' !== trim( (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' ) );
 	}
 
 	/**

@@ -313,7 +313,13 @@ class WPST_Last_Modified {
 			? '<a href="' . esc_url( $author_url ) . '">' . esc_html( $author_name ) . '</a>'
 			: esc_html( $author_name );
 
-		$iso_date  = $mod_ts ? gmdate( 'c', $mod_ts ) : '';
+		// `post_modified` is local wall-clock time; the machine-readable value must be real UTC.
+		$gmt_str   = (string) $post->post_modified_gmt;
+		$gmt_ts    = ( '' !== $gmt_str && '0000-00-00 00:00:00' !== $gmt_str ) ? strtotime( $gmt_str . ' UTC' ) : false;
+		if ( ! $gmt_ts && $mod_ts && function_exists( 'get_gmt_from_date' ) ) {
+			$gmt_ts = strtotime( get_gmt_from_date( (string) $post->post_modified ) . ' UTC' );
+		}
+		$iso_date  = $gmt_ts ? gmdate( 'c', $gmt_ts ) : ( $mod_ts ? gmdate( 'c', $mod_ts ) : '' );
 		$time_html = '<time class="wpst-modified-time updated" datetime="' . esc_attr( $iso_date ) . '" itemprop="dateModified">' . esc_html( $modified_str ) . '</time>';
 
 		$template = (string) $settings['template'];

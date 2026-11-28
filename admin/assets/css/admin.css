@@ -480,6 +480,10 @@ body.wpst-screen #wpfooter {
 	font-size: 14px;
 }
 
+.wpst-card > .wpst-alert {
+	margin: 4px 20px 16px;
+}
+
 .wpst-alert > span {
 	flex: 1 1 300px;
 }

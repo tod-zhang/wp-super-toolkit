@@ -968,6 +968,17 @@ class WPST_HTML_Optimizer {
 		// to match an exclusion keyword cannot run before (or without) its delayed main script.
 		$delay_handle_map = $delay_js ? $this->find_script_handle_decisions( $html, $delay_excl ) : array();
 
+		// A handle's inline `-js-after` companion must run after its main script. When Defer JS
+		// adds `defer` to the main script, the companion is deferred too (as a data: URL script,
+		// which keeps document order). With the `wpst_defer_js_inline_after` filter set to false,
+		// such main scripts are left blocking instead, like WordPress core's own defer strategy.
+		$after_handles = array();
+		if ( $defer_js && preg_match_all( '/<script\b[^>]*\bid=["\']([^"\']+)-js-after["\']/i', $html, $am ) ) {
+			$after_handles = array_fill_keys( $am[1], true );
+		}
+		$defer_inline_after = $defer_js && ! empty( $after_handles ) && self::filter_bool( 'wpst_defer_js_inline_after', true );
+		$deferred_handles   = array();
+
 		$html = (string) preg_replace_callback(
 			'#<script\b([^>]*)>(.*?)</script>#is',
 			function ( array $m ) use (
@@ -981,7 +992,10 @@ class WPST_HTML_Optimizer {
 				$delay_handle_map,
 				$js_dir,
 				$js_url,
-				&$has_delayed
+				$after_handles,
+				$defer_inline_after,
+				&$has_delayed,
+				&$deferred_handles
 			): string {
 				$attrs = $m[1];
 				$body  = $m[2];
@@ -1054,16 +1068,29 @@ class WPST_HTML_Optimizer {
 				}
 
 				// 3. Defer external JS.
-				if ( $defer_js && '' !== $src && stripos( $attrs, 'defer' ) === false && stripos( $attrs, 'async' ) === false ) {
-					$excluded = false;
-					foreach ( $defer_excl as $ex ) {
-						if ( '' !== $ex && stripos( $src, $ex ) !== false ) {
-							$excluded = true;
-							break;
+				if ( $defer_js ) {
+					$script_id = preg_match( '/\bid=["\']([^"\']+)["\']/i', $attrs, $im ) ? $im[1] : '';
+					$handle    = self::script_handle( $script_id );
+
+					if ( '' !== $src ) {
+						$is_main   = null !== $handle && $script_id === $handle . '-js';
+						$has_after = $is_main && isset( $after_handles[ $handle ] );
+						if (
+							! preg_match( '/(?:^|\s)(?:defer|async)(?=[\s=\/>]|$)/i', $attrs )
+							&& ! self::matches_exclusion( $src . "\n" . $script_id, $defer_excl )
+							&& ( ! $has_after || $defer_inline_after )
+						) {
+							$attrs .= ' defer';
+							if ( $has_after ) {
+								$deferred_handles[ $handle ] = true;
+							}
 						}
-					}
-					if ( ! $excluded ) {
-						$attrs .= ' defer';
+					} elseif ( null !== $handle && $script_id === $handle . '-js-after' && isset( $deferred_handles[ $handle ] ) && 'module' !== $type ) {
+						// Inline scripts ignore `defer`, so `wp-i18n-js-after` would run before its
+						// deferred `wp-i18n-js` ("wp is not defined"). A data: URL script with `defer`
+						// runs right after it instead.
+						$attrs = (string) preg_replace( '/\s*\btype=["\'][^"\']*["\']/i', '', $attrs );
+						return '<script' . $attrs . ' src="data:text/javascript;base64,' . base64_encode( $body ) . '" defer></script>';
 					}
 				}
 
@@ -1091,6 +1118,17 @@ class WPST_HTML_Optimizer {
 	 */
 	private static function has_no_delay_marker( string $attrs ): bool {
 		return (bool) preg_match( '/(?:^|\s)(?:data-wpst-no-delay|data-nowprocket|nowprocket)(?=[\s=\/>]|$)/i', $attrs );
+	}
+
+	/**
+	 * `apply_filters()` for a boolean when WordPress is loaded (the optimizer also runs from tests).
+	 *
+	 * @param string $hook    Filter name.
+	 * @param bool   $default Default value.
+	 * @return bool
+	 */
+	private static function filter_bool( string $hook, bool $default ): bool {
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( $hook, $default ) : $default;
 	}
 
 	/**
@@ -1181,6 +1219,29 @@ JS;
 	}
 
 	/**
+	 * Regex patterns (matched against the text between `<!--` and `-->`) of HTML comments
+	 * that Minify HTML keeps.
+	 *
+	 * Defaults: conditional comments, the page-cache marker and Cloudflare directives
+	 * (`email_off`, `sse`, and their closing `/` forms). Extend with the
+	 * `wpst_minify_html_keep_comments` filter.
+	 *
+	 * @return string[]
+	 */
+	public static function kept_comment_patterns(): array {
+		$patterns = array(
+			'/^\[if\b/i',
+			'/^<!\[endif\]/i',
+			'/^\s*Cached by WP Super Toolkit/',
+			'/^\s*\/?\s*(?:email_off|sse)\s*$/i',
+		);
+		if ( function_exists( 'apply_filters' ) ) {
+			$patterns = (array) apply_filters( 'wpst_minify_html_keep_comments', $patterns );
+		}
+		return $patterns;
+	}
+
+	/**
 	 * Minify HTML safely while preserving `<pre>`, `<textarea>`, `<script>`, `<style>`, `<code>`.
 	 *
 	 * @param string $html HTML document.
@@ -1198,8 +1259,21 @@ JS;
 			$html
 		);
 
-		// Strip regular HTML comments (keep conditional comments <!--[if ...]>).
-		$html = (string) preg_replace( '/<!--(?!\[if|\s*Cached by WP Super Toolkit).*?-->/s', '', $html );
+		// Strip regular HTML comments, except the ones on the keep list (conditional comments,
+		// our cache marker, Cloudflare directives such as <!--email_off--> and <!--sse-->).
+		$keep = self::kept_comment_patterns();
+		$html = (string) preg_replace_callback(
+			'/<!--(.*?)-->/s',
+			static function ( array $m ) use ( $keep ): string {
+				foreach ( $keep as $pattern ) {
+					if ( is_string( $pattern ) && '' !== $pattern && @preg_match( $pattern, $m[1] ) ) {
+						return $m[0];
+					}
+				}
+				return '';
+			},
+			$html
+		);
 		// Collapse whitespace between tags and redundant spaces.
 		$html = (string) preg_replace( '/>\s+</', '> <', $html );
 		$html = (string) preg_replace( '/[ \t\r\n]+/', ' ', $html );
