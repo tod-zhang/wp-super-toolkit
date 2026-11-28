@@ -281,7 +281,7 @@ function get_bloginfo( string $show = '' ): string {
 	if ( 'language' === $show ) { return 'zh-CN'; }
 	return 'My WP Site';
 }
-function get_locale(): string { return 'zh_CN'; }
+function get_locale(): string { return (string) ( $GLOBALS['wpst_mock_locale'] ?? 'zh_CN' ); }
 function apply_filters( string $tag, $value, ...$args ) { return $value; }
 function register_post_meta( string $post_type, string $meta_key, array $args ): bool {
 	global $wpst_mock_registered_meta;
@@ -685,6 +685,14 @@ $exp_csv    = $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'mo
 wpst_assert( str_contains( $exp_nginx, 'rewrite "^/old-pricing/$" "/pricing-new/" permanent;' ), 'Nginx export generates valid rewrite directive' );
 wpst_assert( str_contains( $exp_apache, 'RewriteRule ^old-pricing\/$ /pricing-new/ [R=301,L]' ), 'Apache export generates valid RewriteRule' );
 wpst_assert( str_contains( $exp_csv, 'source,target,regex' ), 'CSV export generates valid header & rows without PHP 8.5 deprecation' );
+// Export must include every rule, not just the first 200 (backup before bulk delete).
+$exp_before = (int) $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'module' => '1', 'format' => 'json' ) ) )->get_data()['total'];
+for ( $i = 0; $i < 206; $i++ ) {
+	$rd_db->save_item( array( 'url' => '/bulk-export-' . $i . '/', 'action_type' => 'url', 'action_code' => 301, 'action_data' => array( 'url' => '/x/' ), 'match_type' => 'url', 'group_id' => 1 ) );
+}
+$exp_all  = $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'module' => '1', 'format' => 'json' ) ) )->get_data();
+$exp_json = json_decode( (string) $exp_all['data'], true );
+wpst_assert( $exp_before + 206 === (int) $exp_all['total'] && $exp_before + 206 === count( $exp_json['redirects'] ?? array() ), 'JSON export returns every redirect rule beyond the 200-row page cap' );
 wpst_assert( class_exists( 'Red_Item' ) && count( Red_Item::get_for_url( '/old-pricing/' ) ) === 1, 'Red_Item::get_for_url() PHP compatibility facade works' );
 
 // =========================================================================
@@ -727,6 +735,43 @@ $frozen = $lmt->maybe_freeze_modified_date(
 	array( 'ID' => 101 )
 );
 wpst_assert( '2026-11-20 15:30:00' === $frozen['post_modified'], '_lmt_disableupdate freezes post_modified timestamp on post update' );
+
+// _lmt_disableupdate over REST (WP Last Modified Info client sequence).
+$wpst_mock_registered_meta = array();
+$lmt->register_rest_meta();
+$lmt_meta_args = $wpst_mock_registered_meta['_lmt_disableupdate'] ?? array();
+wpst_assert( true === ( $lmt_meta_args['show_in_rest'] ?? null ) && true === ( $lmt_meta_args['single'] ?? null ) && 'string' === ( $lmt_meta_args['type'] ?? null ) && is_callable( $lmt_meta_args['auth_callback'] ?? null ), '_lmt_disableupdate is registered for REST (single string, auth callback)' );
+update_post_meta( 101, '_lmt_disableupdate', '' );
+$new_dates = array( 'post_modified' => '2026-11-28 00:00:00', 'post_modified_gmt' => '2026-11-27 16:00:00' );
+$lmt->capture_rest_freeze( (object) array( 'ID' => 101 ), new WP_REST_Request( 'PUT', array(), array( 'meta' => array( '_lmt_disableupdate' => 'yes' ) ) ) );
+$rest_lock = $lmt->maybe_freeze_modified_date( $new_dates, array( 'ID' => 101 ) );
+wpst_assert( '2026-11-20 15:30:00' === $rest_lock['post_modified'], 'REST PUT with meta._lmt_disableupdate=yes keeps modified date (meta not stored yet)' );
+update_post_meta( 101, '_lmt_disableupdate', 'yes' );
+$lmt->capture_rest_freeze( (object) array( 'ID' => 101 ), new WP_REST_Request( 'PUT', array(), array( 'meta' => array( '_lmt_disableupdate' => '' ) ) ) );
+$rest_unlock = $lmt->maybe_freeze_modified_date( $new_dates, array( 'ID' => 101 ) );
+wpst_assert( '2026-11-20 15:30:00' === $rest_unlock['post_modified'], 'REST unlock PUT (meta "") still keeps modified date because stored value is yes' );
+update_post_meta( 101, '_lmt_disableupdate', '' );
+$lmt2 = new WPST_Last_Modified();
+$rest_free = $lmt2->maybe_freeze_modified_date( $new_dates, array( 'ID' => 101 ) );
+wpst_assert( '2026-11-28 00:00:00' === $rest_free['post_modified'], 'Unlocked post updates modified date normally' );
+update_post_meta( 101, '_lmt_disableupdate', 'yes' );
+
+// Default template follows the site language; untouched legacy Chinese defaults are not shown on English sites.
+$lmt_saved_opt = get_option( 'wpst_last_modified_settings' );
+$GLOBALS['wpst_mock_locale'] = 'en_US';
+wpst_assert( str_starts_with( WPST_Last_Modified::default_template(), 'Last updated on' ) && 'Y-m-d H:i' === WPST_Last_Modified::default_date_format(), 'English site gets an English default template and date format' );
+update_option( 'wpst_last_modified_settings', array( 'template' => WPST_Last_Modified::LEGACY_TEMPLATE, 'custom_date_format' => WPST_Last_Modified::LEGACY_DATE_FORMAT ) );
+$en_settings = $lmt->get_settings();
+wpst_assert( ! str_contains( (string) $en_settings['template'], '最后更新于' ) && 'Y-m-d H:i' === $en_settings['custom_date_format'], 'Untouched legacy Chinese defaults are localized on an English site' );
+update_option( 'wpst_last_modified_settings', array( 'template' => 'Custom %post_modified%' ) );
+wpst_assert( 'Custom %post_modified%' === $lmt->get_settings()['template'], 'A customized template is kept as is' );
+$GLOBALS['wpst_mock_locale'] = 'zh_CN';
+wpst_assert( WPST_Last_Modified::LEGACY_TEMPLATE === WPST_Last_Modified::default_template(), 'Chinese site keeps the Chinese default template' );
+if ( false === $lmt_saved_opt ) {
+	delete_option( 'wpst_last_modified_settings' );
+} else {
+	update_option( 'wpst_last_modified_settings', $lmt_saved_opt );
+}
 
 // JSON-LD Schema output.
 ob_start();
@@ -1223,6 +1268,13 @@ update_option( 'wpst_performance_settings', array(
 ) );
 
 $page_cache = new WPST_Page_Cache();
+$page_cache->register_rest_routes();
+$cache_route = $wpst_mock_rest_routes['wpst/v1/cache/purge'] ?? array();
+wpst_assert( 'POST' === ( $cache_route['methods'] ?? '' ) && is_callable( $cache_route['permission_callback'] ?? null ), 'REST route wpst/v1/cache/purge is registered with a permission callback' );
+$purge_all_resp = $page_cache->rest_purge( new WP_REST_Request( 'POST' ) )->get_data();
+wpst_assert( 'all' === $purge_all_resp['scope'] && true === $purge_all_resp['success'], 'REST cache purge without urls purges everything' );
+$purge_urls_resp = $page_cache->rest_purge( new WP_REST_Request( 'POST', array(), array( 'urls' => array( 'https://example.com/hello/', 'https://evil.test/x/' ) ) ) )->get_data();
+wpst_assert( array( 'https://example.com/hello/' ) === $purge_urls_resp['purged'] && array( 'https://evil.test/x/' ) === $purge_urls_resp['skipped'], 'REST cache purge with urls purges only this site\'s URLs' );
 $preloader  = new WPST_Preloader( $page_cache );
 $html_opt   = new WPST_HTML_Optimizer( $page_cache, $img_opt, $preloader );
 
@@ -1275,6 +1327,28 @@ $companion_out = $html_opt->optimize_js( $companion_html, array( 'delay_js' => t
 wpst_assert( str_contains( $companion_out, '<script id="cookie-law-info-js-extra">' ) && str_contains( $companion_out, '<script id="cookie-law-info-js-after">' ) && str_contains( $companion_out, '<script src="https://example.com/wp-content/plugins/cookie-law-info/script.js" id="cookie-law-info-js">' ), 'Delay JS keeps an excluded script and its -js-extra/-js-after companions un-delayed' );
 wpst_assert( str_contains( $companion_out, '<script type="wpstlazyloadscript" id="theme-js-extra">' ) && str_contains( $companion_out, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ), 'Delay JS still delays non-excluded theme scripts with their companions' );
 wpst_assert( str_contains( $companion_out, 'DOMContentLoaded' ) && str_contains( $companion_out, 'pointerdown' ) && str_contains( $companion_out, 'setTimeout(run,10000)' ), 'Delay JS loader replays late DOMContentLoaded/load handlers, listens for clicks, keeps 10s fallback' );
+// Module scripts keep their type; nowprocket markers opt out; handles are delayed as a unit.
+$cowseal_html = '<html><body>'
+	. '<script type="module">import { mountSeal } from "/seal.js"; mountSeal();</script>'
+	. '<script type="module" src="https://example.com/wp-content/themes/t/seal.js" id="seal-js"></script>'
+	. '<script nowprocket>window.a = 1;</script>'
+	. '<script data-nowprocket src="https://example.com/wp-content/themes/t/b.js"></script>'
+	. '<script src="https://example.com/wp-content/themes/t/c.js" id="ctheme-js" nowprocket></script>'
+	. '<script id="ctheme-js-after">ctheme.init();</script>'
+	. '<script src="https://example.com/wp-includes/js/dist/i18n.min.js" id="wp-i18n-js"></script>'
+	. '<script id="wp-i18n-js-after">wp.i18n.setLocaleData( { "text direction\u0004ltr": [ "ltr" ] } );</script>'
+	. '<script src="https://example.com/wp-content/plugins/x/x.js" id="xplug-js"></script>'
+	. '<script id="xplug-js-before">var mountSealCfg = {};</script>'
+	. '</body></html>';
+$cowseal_excl = "mountSeal\nwp.i18n";
+$cowseal_out  = $html_opt->optimize_js( $cowseal_html, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => $cowseal_excl ), 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $cowseal_out, '<script type="module">import { mountSeal }' ), 'Inline module script matching an exclusion stays a module' );
+wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" data-wpst-type="module"  data-wpst-src="https://example.com/wp-content/themes/t/seal.js" id="seal-js">' ), 'Delayed module script keeps its type in data-wpst-type' );
+wpst_assert( str_contains( $cowseal_out, 'if(a.name==="data-wpst-type"){s.type=a.value;return;}' ), 'Delay JS loader restores the original script type' );
+wpst_assert( str_contains( $cowseal_out, '<script nowprocket>window.a = 1;</script>' ) && str_contains( $cowseal_out, '<script data-nowprocket src="https://example.com/wp-content/themes/t/b.js"></script>' ), 'nowprocket / data-nowprocket scripts are not delayed' );
+wpst_assert( str_contains( $cowseal_out, '<script id="ctheme-js-after">ctheme.init();</script>' ), 'Companion of a nowprocket main script is not delayed either' );
+wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" id="wp-i18n-js-after">' ) && str_contains( $cowseal_out, 'data-wpst-src="https://example.com/wp-includes/js/dist/i18n.min.js" id="wp-i18n-js"' ), 'Companion body matching an exclusion stays delayed with its delayed main script' );
+wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" id="xplug-js-before">' ), '-js-before companion follows its main script decision' );
 $css_min = $html_opt->minify_css_string( ".a { width: calc(100% + 10px); }\n.b :hover { color : red; }" );
 wpst_assert( str_contains( $css_min, 'calc(100% + 10px)' ) && str_contains( $css_min, '.b :hover' ), 'CSS minifier keeps spaces required by calc() and descendant pseudo selectors' );
 $perf_backup = get_option( 'wpst_performance_settings' );

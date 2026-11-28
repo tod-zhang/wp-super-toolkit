@@ -19,6 +19,25 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WPST_Last_Modified {
 
 	/**
+	 * Default template shipped by 1.2.x and earlier (stored into options on install).
+	 * A saved value equal to it counts as "untouched" and follows the site locale.
+	 */
+	public const LEGACY_TEMPLATE = '最后更新于 %post_modified% · 作者：%author_name%';
+
+	/**
+	 * Default custom date format shipped by 1.2.x and earlier.
+	 */
+	public const LEGACY_DATE_FORMAT = 'Y年m月d日 H:i';
+
+	/**
+	 * Per-request `_lmt_disableupdate` values sent in REST requests, keyed by post ID.
+	 * REST writes meta only after `wp_insert_post`, so the freeze check reads them from here.
+	 *
+	 * @var array<int, string>
+	 */
+	private array $rest_freeze = array();
+
+	/**
 	 * Singleton reference for template tag helpers.
 	 *
 	 * @var WPST_Last_Modified|null
@@ -65,6 +84,10 @@ class WPST_Last_Modified {
 
 		// Freeze modified date & editor controls.
 		add_filter( 'wp_insert_post_data', array( $this, 'maybe_freeze_modified_date' ), 99, 2 );
+		add_action( 'init', array( $this, 'register_rest_meta' ) );
+		foreach ( (array) $settings['post_types'] as $pt ) {
+			add_filter( 'rest_pre_insert_' . sanitize_key( (string) $pt ), array( $this, 'capture_rest_freeze' ), 10, 2 );
+		}
 		add_action( 'add_meta_boxes', array( $this, 'register_meta_box' ) );
 		add_action( 'save_post', array( $this, 'save_meta_box' ), 10, 2 );
 
@@ -95,16 +118,118 @@ class WPST_Last_Modified {
 			'enabled'            => true,
 			'position'           => 'before_content',
 			'post_types'         => array( 'post', 'page' ),
-			'template'           => '最后更新于 %post_modified% · 作者：%author_name%',
+			'template'           => self::default_template(),
 			'time_format_mode'   => 'default', // default, custom, human
-			'custom_date_format' => 'Y年m月d日 H:i',
+			'custom_date_format' => self::default_date_format(),
 			'min_gap_minutes'    => 60,
 			'schema_mode'        => 'auto', // auto, inline, off
 			'show_admin_column'  => true,
 			'show_author_link'   => false,
 		);
 		$saved = get_option( 'wpst_last_modified_settings', array() );
-		return wp_parse_args( is_array( $saved ) ? $saved : array(), $defaults );
+		$saved = is_array( $saved ) ? $saved : array();
+		// Older versions stored the Chinese defaults on every site. On a non-Chinese site an
+		// untouched value is replaced by the localized default instead of printing Chinese.
+		if ( ! self::is_chinese_locale() ) {
+			if ( isset( $saved['template'] ) && self::LEGACY_TEMPLATE === $saved['template'] ) {
+				unset( $saved['template'] );
+			}
+			if ( isset( $saved['custom_date_format'] ) && self::LEGACY_DATE_FORMAT === $saved['custom_date_format'] ) {
+				unset( $saved['custom_date_format'] );
+			}
+		}
+		return wp_parse_args( $saved, $defaults );
+	}
+
+	/**
+	 * Whether the site language is Chinese (`zh_CN`, `zh_TW`, `zh_HK`, ...).
+	 *
+	 * @return bool
+	 */
+	public static function is_chinese_locale(): bool {
+		$locale = function_exists( 'get_locale' ) ? (string) get_locale() : 'en_US';
+		return 0 === stripos( $locale, 'zh' );
+	}
+
+	/**
+	 * Default "last updated" template for the site language (English source string, translatable).
+	 *
+	 * @return string
+	 */
+	public static function default_template(): string {
+		return self::is_chinese_locale()
+			? self::LEGACY_TEMPLATE
+			: __( 'Last updated on %post_modified% by %author_name%', 'wp-super-toolkit' );
+	}
+
+	/**
+	 * Default custom date format for the site language.
+	 *
+	 * @return string
+	 */
+	public static function default_date_format(): string {
+		return self::is_chinese_locale() ? self::LEGACY_DATE_FORMAT : 'Y-m-d H:i';
+	}
+
+	/**
+	 * Expose `_lmt_disableupdate` over REST (WP Last Modified Info compatible) for each
+	 * configured post type. The key is protected (leading underscore), so an auth callback
+	 * is required; it allows users who can edit the post.
+	 *
+	 * Note: core only shows `meta` in REST for post types that support `custom-fields`.
+	 *
+	 * @return void
+	 */
+	public function register_rest_meta(): void {
+		if ( ! function_exists( 'register_post_meta' ) ) {
+			return;
+		}
+		$settings = $this->get_settings();
+		foreach ( (array) $settings['post_types'] as $pt ) {
+			register_post_meta(
+				sanitize_key( (string) $pt ),
+				'_lmt_disableupdate',
+				array(
+					'type'              => 'string',
+					'single'            => true,
+					'default'           => '',
+					'show_in_rest'      => true,
+					'sanitize_callback' => array( __CLASS__, 'sanitize_freeze_value' ),
+					'auth_callback'     => static function ( $allowed, $meta_key, $object_id ) {
+						return current_user_can( 'edit_post', (int) $object_id );
+					},
+				)
+			);
+		}
+	}
+
+	/**
+	 * Normalize `_lmt_disableupdate` to `yes` or `''`.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string
+	 */
+	public static function sanitize_freeze_value( $value ): string {
+		$value = strtolower( trim( (string) $value ) );
+		return in_array( $value, array( 'yes', '1', 'true', 'on' ), true ) ? 'yes' : '';
+	}
+
+	/**
+	 * Remember the `_lmt_disableupdate` value of a REST create/update request so
+	 * `maybe_freeze_modified_date()` can honor it before REST writes the meta.
+	 *
+	 * @param stdClass|WP_Error $prepared_post Prepared post object.
+	 * @param WP_REST_Request   $request       Request.
+	 * @return stdClass|WP_Error
+	 */
+	public function capture_rest_freeze( $prepared_post, $request ) {
+		if ( is_object( $prepared_post ) && ! empty( $prepared_post->ID ) && is_object( $request ) && method_exists( $request, 'get_param' ) ) {
+			$meta = $request->get_param( 'meta' );
+			if ( is_array( $meta ) && array_key_exists( '_lmt_disableupdate', $meta ) ) {
+				$this->rest_freeze[ (int) $prepared_post->ID ] = self::sanitize_freeze_value( $meta['_lmt_disableupdate'] );
+			}
+		}
+		return $prepared_post;
 	}
 
 	/**
@@ -166,7 +291,7 @@ class WPST_Last_Modified {
 
 		if ( 'human' === $settings['time_format_mode'] && function_exists( 'human_time_diff' ) && $mod_ts ) {
 			$now          = function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : time();
-			$modified_str = sprintf( __( '%s前', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
+			$modified_str = sprintf( self::is_chinese_locale() ? '%s前' : __( '%s ago', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
 		} else {
 			$modified_str = $mod_ts ? date_i18n( $date_fmt, $mod_ts ) : (string) $post->post_modified;
 		}
@@ -181,7 +306,7 @@ class WPST_Last_Modified {
 		$author_name = function_exists( 'get_the_author_meta' ) ? (string) get_the_author_meta( 'display_name', $editor_id ) : '';
 		$author_url  = function_exists( 'get_author_posts_url' ) ? (string) get_author_posts_url( $editor_id ) : '';
 		if ( '' === $author_name ) {
-			$author_name = __( '管理员', 'wp-super-toolkit' );
+			$author_name = self::is_chinese_locale() ? '管理员' : __( 'Administrator', 'wp-super-toolkit' );
 		}
 
 		$author_html = ! empty( $settings['show_author_link'] ) && '' !== $author_url
@@ -325,8 +450,11 @@ class WPST_Last_Modified {
 				}
 			}
 		} else {
+			// Stored value, or the value sent in the current REST request (meta is written
+			// after the post row, so locking and unlocking in one PUT both keep the date).
 			$meta_val = get_post_meta( $post_id, '_lmt_disableupdate', true );
-			$freeze   = ( 'yes' === $meta_val || '1' === (string) $meta_val );
+			$freeze   = ( 'yes' === $meta_val || '1' === (string) $meta_val )
+				|| 'yes' === ( $this->rest_freeze[ $post_id ] ?? '' );
 		}
 
 		if ( $freeze ) {

@@ -637,7 +637,7 @@ $nav_sections = array(
 								<option value="custom" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'custom' ); ?>>自定义 PHP 日期格式</option>
 								<option value="human" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'human' ); ?>>相对时间（如：3 天前）</option>
 							</select>
-							<input type="text" name="custom_date_format" class="wpst-input" aria-label="自定义日期格式" data-wpst-show-when="time_format_mode=custom" value="<?php echo esc_attr( (string) ( $last_mod_settings['custom_date_format'] ?? 'Y年m月d日 H:i' ) ); ?>" />
+							<input type="text" name="custom_date_format" class="wpst-input" aria-label="自定义日期格式" data-wpst-show-when="time_format_mode=custom" value="<?php echo esc_attr( (string) ( $last_mod_settings['custom_date_format'] ?? WPST_Last_Modified::default_date_format() ) ); ?>" />
 						</div>
 					</div>
 					<div class="wpst-row">

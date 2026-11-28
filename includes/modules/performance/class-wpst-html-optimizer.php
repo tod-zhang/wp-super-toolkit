@@ -964,7 +964,9 @@ class WPST_HTML_Optimizer {
 		// WordPress prints a handle's data/inline code as separate tags (`{handle}-js-extra`,
 		// `-js-before`, `-js-after`). When the main script is excluded from Delay JS, keep
 		// those companions un-delayed too, or the excluded script runs without its config.
-		$delay_excl_handles = $delay_js ? $this->find_excluded_script_handles( $html, $delay_excl ) : array();
+		// The decision is made per handle from the main script, so a companion whose body happens
+		// to match an exclusion keyword cannot run before (or without) its delayed main script.
+		$delay_handle_map = $delay_js ? $this->find_script_handle_decisions( $html, $delay_excl ) : array();
 
 		$html = (string) preg_replace_callback(
 			'#<script\b([^>]*)>(.*?)</script>#is',
@@ -976,7 +978,7 @@ class WPST_HTML_Optimizer {
 				$delay_js,
 				$defer_excl,
 				$delay_excl,
-				$delay_excl_handles,
+				$delay_handle_map,
 				$js_dir,
 				$js_url,
 				&$has_delayed
@@ -985,13 +987,14 @@ class WPST_HTML_Optimizer {
 				$body  = $m[2];
 
 				// Skip non-JS types (application/ld+json, importmap, template, etc.) or explicit no-delay markers.
-				if ( preg_match( '/\btype=["\']([^"\']+)["\']/i', $attrs, $tm ) ) {
+				$type = '';
+				if ( preg_match( '/\btype=["\']([^"\']*)["\']/i', $attrs, $tm ) ) {
 					$type = strtolower( trim( $tm[1] ) );
 					if ( ! in_array( $type, array( 'text/javascript', 'application/javascript', 'module', '' ), true ) ) {
 						return $m[0];
 					}
 				}
-				if ( stripos( $attrs, 'data-wpst-no-delay' ) !== false ) {
+				if ( self::has_no_delay_marker( $attrs ) ) {
 					return $m[0];
 				}
 
@@ -1028,24 +1031,21 @@ class WPST_HTML_Optimizer {
 
 				// 2. Delay JS Execution (WP Rocket signature feature).
 				if ( $delay_js ) {
-					$excluded = false;
 					$script_id = preg_match( '/\bid=["\']([^"\']+)["\']/i', $attrs, $im ) ? $im[1] : '';
-					if ( '' !== $script_id && preg_match( '/^(.+)-js(?:-extra|-before|-after)?$/', $script_id, $hm ) && isset( $delay_excl_handles[ $hm[1] ] ) ) {
-						$excluded = true;
-					}
-					$haystack = $src . "\n" . $script_id . "\n" . $body;
-					foreach ( $delay_excl as $ex ) {
-						if ( $excluded ) {
-							break;
-						}
-						if ( '' !== $ex && stripos( $haystack, $ex ) !== false ) {
-							$excluded = true;
-							break;
-						}
+					$handle    = self::script_handle( $script_id );
+					if ( null !== $handle && isset( $delay_handle_map[ $handle ] ) ) {
+						// Main script and its -js-extra/-before/-after companions share one decision.
+						$excluded = $delay_handle_map[ $handle ];
+					} else {
+						$excluded = self::matches_exclusion( $src . "\n" . $script_id . "\n" . $body, $delay_excl );
 					}
 					if ( ! $excluded ) {
 						$has_delayed = true;
 						$new_attrs   = (string) preg_replace( '/\btype=["\'][^"\']*["\']/i', '', $attrs );
+						if ( 'module' === $type ) {
+							// Keep the module type so the loader can restore it (import/export need it).
+							$new_attrs = ' data-wpst-type="module"' . $new_attrs;
+						}
 						if ( '' !== $src ) {
 							$new_attrs = (string) preg_replace( '/\bsrc=(["\'][^"\']+["\'])/i', 'data-wpst-src=$1', $new_attrs, 1 );
 						}
@@ -1083,28 +1083,65 @@ class WPST_HTML_Optimizer {
 	}
 
 	/**
-	 * Handles (`foo` for `<script id="foo-js" src=...>`) of external scripts excluded from Delay JS.
+	 * Whether a script tag opts out of Delay JS: `data-wpst-no-delay`, or WP Rocket's
+	 * `nowprocket` / `data-nowprocket` markers that themes already ship with.
+	 *
+	 * @param string $attrs Raw attribute string of the `<script>` tag.
+	 * @return bool
+	 */
+	private static function has_no_delay_marker( string $attrs ): bool {
+		return (bool) preg_match( '/(?:^|\s)(?:data-wpst-no-delay|data-nowprocket|nowprocket)(?=[\s=\/>]|$)/i', $attrs );
+	}
+
+	/**
+	 * WordPress script handle from a tag id (`foo` for `foo-js`, `foo-js-extra`, `foo-js-before`, `foo-js-after`).
+	 *
+	 * @param string $script_id Tag id.
+	 * @return string|null
+	 */
+	private static function script_handle( string $script_id ): ?string {
+		return ( '' !== $script_id && preg_match( '/^(.+)-js(?:-extra|-before|-after)?$/', $script_id, $hm ) ) ? $hm[1] : null;
+	}
+
+	/**
+	 * Whether a haystack contains any Delay JS exclusion keyword.
+	 *
+	 * @param string   $haystack   Text to search.
+	 * @param string[] $delay_excl Exclusion keywords.
+	 * @return bool
+	 */
+	private static function matches_exclusion( string $haystack, array $delay_excl ): bool {
+		foreach ( $delay_excl as $ex ) {
+			if ( '' !== $ex && stripos( $haystack, $ex ) !== false ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Delay JS decision per handle that has a main external script (`<script id="foo-js" src=...>`).
+	 *
+	 * `true` = keep the handle (main + companions) un-delayed, `false` = delay all of them.
+	 * The main script decides: it is excluded when its src or id matches an exclusion keyword
+	 * or it carries a no-delay marker. Handles without a main external script are not listed,
+	 * so their inline tags are judged one by one.
 	 *
 	 * @param string   $html       HTML document.
 	 * @param string[] $delay_excl Exclusion keywords.
-	 * @return array<string, true>
+	 * @return array<string, bool>
 	 */
-	private function find_excluded_script_handles( string $html, array $delay_excl ): array {
+	private function find_script_handle_decisions( string $html, array $delay_excl ): array {
 		$handles = array();
-		if ( empty( $delay_excl ) || ! preg_match_all( '#<script\b([^>]*)>#i', $html, $tags ) ) {
+		if ( ! preg_match_all( '#<script\b([^>]*)>#i', $html, $tags ) ) {
 			return $handles;
 		}
 		foreach ( $tags[1] as $attrs ) {
 			if ( ! preg_match( '/\bsrc=["\']([^"\']+)["\']/i', $attrs, $sm ) || ! preg_match( '/\bid=["\']([^"\']+)-js["\']/i', $attrs, $im ) ) {
 				continue;
 			}
-			$haystack = html_entity_decode( $sm[1], ENT_QUOTES ) . "\n" . $im[1] . '-js';
-			foreach ( $delay_excl as $ex ) {
-				if ( '' !== $ex && stripos( $haystack, $ex ) !== false ) {
-					$handles[ $im[1] ] = true;
-					break;
-				}
-			}
+			$haystack            = html_entity_decode( $sm[1], ENT_QUOTES ) . "\n" . $im[1] . '-js';
+			$handles[ $im[1] ] = self::has_no_delay_marker( $attrs ) || self::matches_exclusion( $haystack, $delay_excl );
 		}
 		return $handles;
 	}
@@ -1133,7 +1170,7 @@ function patch(t){var orig=t.addEventListener;patched.push([t,orig]);t.addEventL
 function unpatch(){patched.forEach(function(p){p[0].addEventListener=p[1];});}
 function flush(){for(var i=0;i<queue.length;i++){var q=queue[i];try{var e=new Event(q[1]);if(typeof q[2]==="function"){q[2].call(q[0],e);}else if(q[2].handleEvent){q[2].handleEvent(e);}}catch(err){setTimeout(function(){throw err;});}}queue=[];unpatch();window.dispatchEvent(new Event("wpst-scripts-loaded"));}
 function trigger(e){if(e&&e.type==="mousemove"&&!e.movementX&&!e.movementY)return;run();}
-function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.removeEventListener(e,trigger,{passive:true});});patch(document);patch(window);var list=Array.prototype.slice.call(document.querySelectorAll("script[type='wpstlazyloadscript']"));(function next(i){if(i>=list.length){flush();return;}var old=list[i],s=document.createElement("script");Array.prototype.forEach.call(old.attributes,function(a){if(a.name==="type")return;if(a.name==="data-wpst-src"){s.src=a.value;}else{s.setAttribute(a.name,a.value);}});if(s.src){s.async=false;s.onload=s.onerror=function(){next(i+1);};old.parentNode.replaceChild(s,old);}else{s.text=old.textContent;old.parentNode.replaceChild(s,old);next(i+1);}})(0);}
+function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.removeEventListener(e,trigger,{passive:true});});patch(document);patch(window);var list=Array.prototype.slice.call(document.querySelectorAll("script[type='wpstlazyloadscript']"));(function next(i){if(i>=list.length){flush();return;}var old=list[i],s=document.createElement("script");Array.prototype.forEach.call(old.attributes,function(a){if(a.name==="type")return;if(a.name==="data-wpst-type"){s.type=a.value;return;}if(a.name==="data-wpst-src"){s.src=a.value;}else{s.setAttribute(a.name,a.value);}});if(s.src){s.async=false;s.onload=s.onerror=function(){next(i+1);};old.parentNode.replaceChild(s,old);}else{s.text=old.textContent;old.parentNode.replaceChild(s,old);next(i+1);}})(0);}
 ev.forEach(function(e){window.addEventListener(e,trigger,{passive:true});});
 JS;
 		$js = str_replace( "\n", '', $js );

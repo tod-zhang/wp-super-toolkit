@@ -64,10 +64,96 @@ class WPST_Page_Cache {
 		add_action( 'wpst_cache_lifespan_purge', array( $this, 'purge_expired' ) );
 		add_action( 'admin_init', array( $this, 'maybe_upgrade_advanced_cache' ) );
 		add_action( 'admin_init', array( $this, 'maybe_sync_htaccess' ) );
+		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
 
 		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( 'wpst_cache_lifespan_purge' ) ) {
 			wp_schedule_event( time() + 3600, 'hourly', 'wpst_cache_lifespan_purge' );
 		}
+	}
+
+	/**
+	 * REST API for cache actions (works with application passwords; replaces WP Rocket's
+	 * `wp-rocket/clear-website-cache`):
+	 *
+	 * - `POST /wpst/v1/cache/purge`                    purge all pages + minified CSS/JS
+	 * - `POST /wpst/v1/cache/purge {"urls": [...]}`    purge only these URLs
+	 *
+	 * Both fire the usual `wpst_cache_purged_all` / `wpst_cache_purged_urls` actions.
+	 *
+	 * @return void
+	 */
+	public function register_rest_routes(): void {
+		register_rest_route(
+			'wpst/v1',
+			'/cache/purge',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'rest_purge' ),
+				'permission_callback' => static function (): bool {
+					return current_user_can( 'manage_options' );
+				},
+				'args'                => array(
+					'urls' => array(
+						'type'     => 'array',
+						'items'    => array( 'type' => 'string' ),
+						'required' => false,
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * REST callback: purge everything, or only the given URLs on this site.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function rest_purge( $request ) {
+		$urls = $request->get_param( 'urls' );
+		if ( null === $urls || array() === $urls ) {
+			$deleted = $this->purge_all( true );
+			return new WP_REST_Response(
+				array(
+					'success' => true,
+					'scope'   => 'all',
+					'deleted' => $deleted,
+				),
+				200
+			);
+		}
+
+		if ( ! is_array( $urls ) ) {
+			return new WP_Error( 'wpst_cache_bad_urls', 'urls must be an array of URLs.', array( 'status' => 400 ) );
+		}
+
+		$site_host = strtolower( (string) ( parse_url( home_url(), PHP_URL_HOST ) ?: '' ) );
+		$purged    = array();
+		$skipped   = array();
+		foreach ( $urls as $url ) {
+			$url  = trim( (string) $url );
+			$host = strtolower( (string) ( parse_url( $url, PHP_URL_HOST ) ?: '' ) );
+			if ( '' === $url || ( '' !== $host && $host !== $site_host ) ) {
+				$skipped[] = $url;
+				continue;
+			}
+			$this->purge_url( $url );
+			$purged[] = $url;
+		}
+		$this->clear_stats_cache();
+		if ( ! empty( $purged ) && function_exists( 'do_action' ) ) {
+			do_action( 'wpst_cache_purged_urls', $purged );
+		}
+
+		return new WP_REST_Response(
+			array(
+				'success' => true,
+				'scope'   => 'urls',
+				'purged'  => $purged,
+				'skipped' => $skipped,
+			),
+			200
+		);
 	}
 
 	/**

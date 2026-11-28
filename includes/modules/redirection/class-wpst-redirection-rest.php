@@ -603,13 +603,20 @@ class WPST_Redirection_REST {
 	 */
 	public function export_redirects( WP_REST_Request $request ): WP_REST_Response {
 		$format = (string) $request->get_param( 'format' );
-		$res    = $this->db->query_items(
-			array(
-				'per_page' => 200,
-				'page'     => 0,
-			)
-		);
-		$items  = $res['items'];
+		// Export every rule (Redirection does), paging through the 200-row query cap.
+		$items = array();
+		$page  = 0;
+		do {
+			$res   = $this->db->query_items(
+				array(
+					'per_page' => 200,
+					'page'     => $page,
+				)
+			);
+			$batch = $res['items'];
+			$items = array_merge( $items, $batch );
+			++$page;
+		} while ( count( $batch ) >= 200 && count( $items ) < (int) $res['total'] );
 
 		if ( 'json' === $format ) {
 			$data = wp_json_encode(
