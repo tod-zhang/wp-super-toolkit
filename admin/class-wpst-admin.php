@@ -286,6 +286,8 @@ class WPST_Admin {
 			} else {
 				$this->loader->modules['page_cache']->write_config_file();
 			}
+			// Optimization settings change the generated HTML/CSS/JS, so stale pages must go.
+			$this->loader->modules['page_cache']->purge_all( true );
 			if ( isset( $this->loader->modules['db_cleaner'] ) ) {
 				$this->loader->modules['db_cleaner']->sync_cron_schedule();
 			}
