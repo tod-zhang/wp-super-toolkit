@@ -16,14 +16,13 @@ $tabs = array(
 	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图' ),
 	'images'      => array( 'slug' => 'wp-super-toolkit-images', 'label' => '图片智能优化' ),
 	'performance' => array( 'slug' => 'wp-super-toolkit-performance', 'label' => '性能与缓存加速' ),
-	'seo'         => array( 'slug' => 'wp-super-toolkit-seo', 'label' => 'SEO 优化 (Rank Math)' ),
 );
 ?>
 <div class="wrap wpst-wrap">
 	<div class="wpst-header">
 		<div>
 			<h1>⚡ WP Super Toolkit <span class="wpst-ver">v<?php echo esc_html( WPST_VERSION ); ?></span></h1>
-			<p class="wpst-subtitle">一站式集成 Code Snippets · Redirection · Rank Math SEO · 最后修改时间 · 自动首图特色图 · 智能 WebP/AVIF 压缩 · 全套缓存加速</p>
+			<p class="wpst-subtitle">一站式集成 Code Snippets · Redirection · 最后修改时间 · 自动首图特色图 · 智能 WebP/AVIF 压缩 · 全套缓存加速</p>
 		</div>
 		<div id="wpst-toast" class="wpst-toast" style="display:none;"></div>
 	</div>
@@ -80,7 +79,6 @@ $tabs = array(
 						'auto_featured_image' => array( '自动提取首图为特色图片', '针对未设置特色图的文章/页面自动提取首图（支持古腾堡区块、HTML 与批量补全）' ),
 						'image_optimizer'     => array( '类 Imagify 本地智能图片优化', '基于图像纹理/色彩自适应压缩率，自动生成 WebP 与 AVIF，支持备份与还原' ),
 						'performance'         => array( '类 WP Rocket 性能与静态缓存加速', '静态页面缓存、预加载、CSS/JS 压缩、Delay JS、RUCSS、LazyLoad 与数据库清理' ),
-						'rank_math'           => array( 'Rank Math SEO 与完整兼容 API', '直接复用 rank_math_* 字段，兼容 /wp-json/rankmath/v1/*、Schema、XML 站点地图、面包屑与 SEO 评分' ),
 					);
 					foreach ( $module_labels as $mkey => $mlabel ) :
 						?>
@@ -104,13 +102,12 @@ $tabs = array(
 			<ul class="wpst-info-list">
 				<li><strong>Code Snippets REST API：</strong><code><?php echo esc_html( rest_url( 'code-snippets/v1/snippets' ) ); ?></code></li>
 				<li><strong>Redirection REST API：</strong><code><?php echo esc_html( rest_url( 'redirection/v1/redirect' ) ); ?></code></li>
-				<li><strong>Rank Math REST API：</strong><code><?php echo esc_html( rest_url( 'rankmath/v1/updateMeta' ) ); ?></code> · <code><?php echo esc_html( rest_url( 'rankmath/v1/updateSchemas' ) ); ?></code> · <code><?php echo esc_html( rest_url( 'rankmath/v1/getHead' ) ); ?></code></li>
-				<li><strong>安全卸载保护：</strong>卸载本插件时<strong>绝对不会删除</strong> <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表及 <code>rank_math_*</code> 文章/分类元数据。</li>
+				<li><strong>安全卸载保护：</strong>卸载本插件时<strong>绝对不会删除</strong> <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。</li>
 			</ul>
 			<form id="wpst-form-general" class="wpst-settings-form" data-group="general">
 				<label class="wpst-check">
 					<input type="checkbox" name="cleanup_on_uninstall" <?php checked( ! empty( $general_settings['cleanup_on_uninstall'] ) ); ?> />
-					卸载插件时清理本插件自身的选项配置与缓存入口（不会影响 snippets、redirection 数据表及 rank_math_* 元数据）
+					卸载插件时清理本插件自身的选项配置与缓存入口（不会影响 snippets、redirection 数据表）
 				</label>
 
 				<!-- WPST_GH_UPDATER_UI_START -->
@@ -638,99 +635,5 @@ $tabs = array(
 		</div>
 		<?php endif; ?>
 
-	<?php elseif ( 'seo' === $active_tab ) : ?>
-		<div class="wpst-card">
-			<h2>SEO 优化中心（Rank Math 全套功能 + <code>/wp-json/rankmath/v1</code> 兼容 API）</h2>
-			<p class="description">
-				直接复用原有 <code>rank_math_*</code> 元数据与全局配置；所有字段同时通过 <code>/wp-json/rankmath/v1/updateMeta</code>、<code>/updateSchemas</code>、<code>/updateRedirection</code>、<code>/getHead</code> 以及原生 <code>/wp-json/wp/v2/posts</code> 暴露。
-			</p>
-
-			<form class="wpst-settings-form" data-group="seo">
-				<h3>1. 全局标题模板与元数据</h3>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>标题分隔符 (<code>%sep%</code>)</label>
-						<input type="text" name="title_separator" value="<?php echo esc_attr( (string) ( $seo_settings['title_separator'] ?? '-' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>首页 SEO 标题模板</label>
-						<input type="text" name="homepage_title" value="<?php echo esc_attr( (string) ( $seo_settings['homepage_title'] ?? '%sitename% %sep% %sitedesc%' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>首页 SEO 描述模板</label>
-						<input type="text" name="homepage_description" value="<?php echo esc_attr( (string) ( $seo_settings['homepage_description'] ?? '%sitedesc%' ) ); ?>" />
-					</div>
-				</div>
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>文章 (Post) 默认标题模板</label>
-						<input type="text" name="post_title_tpl" value="<?php echo esc_attr( (string) ( $seo_settings['post_title_tpl'] ?? '%title% %sep% %sitename%' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>页面 (Page) 默认标题模板</label>
-						<input type="text" name="page_title_tpl" value="<?php echo esc_attr( (string) ( $seo_settings['page_title_tpl'] ?? '%title% %sep% %sitename%' ) ); ?>" />
-					</div>
-				</div>
-
-				<h3>2. Schema 图谱与社交卡片 (OpenGraph / Twitter)</h3>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>站点主体类型</label>
-						<select name="schema_org_type">
-							<option value="Organization" <?php selected( $seo_settings['schema_org_type'] ?? '', 'Organization' ); ?>>Organization (组织/企业)</option>
-							<option value="Person" <?php selected( $seo_settings['schema_org_type'] ?? '', 'Person' ); ?>>Person (个人博客)</option>
-						</select>
-					</div>
-					<div class="wpst-form-row">
-						<label>组织 / 品牌名称（留空则使用站点名称）</label>
-						<input type="text" name="schema_org_name" value="<?php echo esc_attr( (string) ( $seo_settings['schema_org_name'] ?? '' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>品牌 Logo URL / 默认 OG 兜底图片 URL</label>
-						<input type="text" name="default_og_image" placeholder="https://example.com/og-default.jpg" value="<?php echo esc_attr( (string) ( $seo_settings['default_og_image'] ?? '' ) ); ?>" />
-					</div>
-				</div>
-
-				<h3>3. XML 站点地图、Headless API、面包屑与 IndexNow</h3>
-				<label class="wpst-check"><input type="checkbox" name="headless_support" <?php checked( ! empty( $seo_settings['headless_support'] ) ); ?> /> 启用 Headless CMS 接口 <code>GET /wp-json/rankmath/v1/getHead?url=...</code></label>
-				<label class="wpst-check"><input type="checkbox" name="sitemap_enabled" <?php checked( ! empty( $seo_settings['sitemap_enabled'] ) ); ?> /> 启用 Rank Math 兼容 XML 站点地图（<a href="<?php echo esc_url( home_url( '/sitemap_index.xml' ) ); ?>" target="_blank"><?php echo esc_html( home_url( '/sitemap_index.xml' ) ); ?></a>，自动过滤 noindex 并含图片地图）</label>
-				<label class="wpst-check"><input type="checkbox" name="breadcrumbs_enabled" <?php checked( ! empty( $seo_settings['breadcrumbs_enabled'] ) ); ?> /> 启用面包屑导航（支持短代码 <code>[rank_math_breadcrumb]</code> 与函数 <code>rank_math_the_breadcrumbs()</code>）</label>
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>面包屑分隔符</label>
-						<input type="text" name="breadcrumb_sep" value="<?php echo esc_attr( (string) ( $seo_settings['breadcrumb_sep'] ?? '»' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>面包屑首页文字</label>
-						<input type="text" name="breadcrumb_home" value="<?php echo esc_attr( (string) ( $seo_settings['breadcrumb_home'] ?? '首页' ) ); ?>" />
-					</div>
-				</div>
-
-				<h3>4. 图片 SEO、外链控制与即时推送 (IndexNow)</h3>
-				<label class="wpst-check"><input type="checkbox" name="image_auto_alt" <?php checked( ! empty( $seo_settings['image_auto_alt'] ) ); ?> /> 自动为正文缺少 <code>alt</code> 的图片补充描述属性</label>
-				<label class="wpst-check"><input type="checkbox" name="image_auto_title" <?php checked( ! empty( $seo_settings['image_auto_title'] ) ); ?> /> 自动为正文图片补充 <code>title</code> 属性</label>
-				<label class="wpst-check"><input type="checkbox" name="ext_links_nofollow" <?php checked( ! empty( $seo_settings['ext_links_nofollow'] ) ); ?> /> 自动为正文站外链接添加 <code>rel="nofollow noopener"</code></label>
-				<label class="wpst-check"><input type="checkbox" name="ext_links_new_tab" <?php checked( ! empty( $seo_settings['ext_links_new_tab'] ) ); ?> /> 自动为正文站外链接添加 <code>target="_blank"</code></label>
-				<label class="wpst-check"><input type="checkbox" name="indexnow_enabled" <?php checked( ! empty( $seo_settings['indexnow_enabled'] ) ); ?> /> 启用 IndexNow（发布或更新文章时自动即时推送至 Bing / Yandex 等搜索引擎）</label>
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>IndexNow API Key（留空将自动生成）</label>
-						<input type="text" name="indexnow_key" value="<?php echo esc_attr( (string) ( $seo_settings['indexnow_key'] ?? '' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>站外链接白名单域名（不加 nofollow，逗号或换行分隔）</label>
-						<input type="text" name="ext_links_whitelist" value="<?php echo esc_attr( (string) ( $seo_settings['ext_links_whitelist'] ?? '' ) ); ?>" />
-					</div>
-				</div>
-				<div class="wpst-form-row">
-					<label>自定义虚拟 <code>robots.txt</code> 内容（留空则保持 WordPress 默认并自动附加 Sitemap）</label>
-					<textarea name="custom_robots_txt" rows="4" class="large-text code"><?php echo esc_textarea( (string) ( $seo_settings['custom_robots_txt'] ?? '' ) ); ?></textarea>
-				</div>
-				<div class="wpst-actions">
-					<button type="submit" class="button button-primary">保存全部 SEO 设置</button>
-					<button type="button" class="button" id="wpst-import-rm-redirects">从旧 Rank Math 重定向表一键导入规则</button>
-				</div>
-			</form>
-		</div>
 	<?php endif; ?>
 </div>

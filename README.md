@@ -1,8 +1,8 @@
 # WP Super Toolkit (WordPress 超级多合一工具箱)
 
-一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets**、**Redirection** 与 **Rank Math SEO** 实现了**原数据表/元数据直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
+一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 七大核心模块
+## 六大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -36,15 +36,10 @@
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
 
-7. **Rank Math SEO 全套本地功能与兼容 API（100% 元数据与 REST API 兼容）**
-   - 直接读写原版全部 `rank_math_*` 文章/分类/用户元数据（`rank_math_title`、`rank_math_description`、`rank_math_focus_keyword`、`rank_math_canonical_url`、`rank_math_robots`、`rank_math_facebook_*`、`rank_math_twitter_*`、`rank_math_schema_*`、`rank_math_seo_score` 等），并自动继承 `rank-math-options-*` 全局默认配置。
-   - 完整保留 `/wp-json/rankmath/v1/updateMeta`、`/wp-json/rankmath/v1/updateSchemas`、`/wp-json/rankmath/v1/updateRedirection` 与 `/wp-json/rankmath/v1/getHead?url=...`（Headless CMS 支持），同时通过 `register_post_meta(show_in_rest => true)` 在 `/wp-json/wp/v2/posts` 中直接暴露 `meta.rank_math_*`。
-   - 内置变量模板引擎（`%title%`、`%sep%`、`%sitename%` 等）、OpenGraph & Twitter 卡片、JSON-LD `@graph` 结构化数据图谱、`/sitemap_index.xml` 图片与文章 XML 站点地图、虚拟 `robots.txt`、IndexNow 即时推送、面包屑（`[rank_math_breadcrumb]` / `rank_math_the_breadcrumbs()`）、图片自动补 Alt、外链控制、编辑器 0-100 分本地 SEO 评分及旧 `wp_rank_math_redirections` 一键导入。
-
 ## 旧站平滑切换指南（零迁移）
 
 1. 上传并启用 `dist/wp-super-toolkit.zip`。
-2. 启用初期若原版 `Code Snippets`、`Redirection`、`Rank Math SEO` 或 `WP Last Modified Info` 仍处于启用状态，本插件会自动检测冲突并暂停重复接管，同时在后台提示。
+2. 启用初期若原版 `Code Snippets`、`Redirection` 或 `WP Last Modified Info` 仍处于启用状态，本插件会自动检测冲突并暂停重复接管，同时在后台提示。
 3. 直接停用旧版独立插件后，本插件将在下一次请求自动接管所有原有数据表和 REST API 路由，无需修改任何外部调用接口。
 4. 若需开启最高性能的 `advanced-cache.php` 静态缓存，请在 `wp-config.php` 中确认包含：
    ```php

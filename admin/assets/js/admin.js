@@ -487,23 +487,7 @@
 		});
 	}
 
-	// 7. Import legacy Rank Math redirections into Redirection module.
-	const rmImpBtn = document.getElementById('wpst-import-rm-redirects');
-	if (rmImpBtn) {
-		rmImpBtn.addEventListener('click', async function () {
-			rmImpBtn.disabled = true;
-			try {
-				const res = await ajaxCall('wpst_import_rm_redirects', {});
-				toast(res.message || ('导入成功：' + res.imported + ' 条'));
-			} catch (err) {
-				toast(err.message, true);
-			} finally {
-				rmImpBtn.disabled = false;
-			}
-		});
-	}
-
-	// 8. Check GitHub Releases for newer plugin version.
+	// 7. Check GitHub Releases for newer plugin version.
 	const ghCheckBtn = document.getElementById('wpst-check-gh-update');
 	if (ghCheckBtn) {
 		ghCheckBtn.addEventListener('click', async function () {
