@@ -1240,6 +1240,21 @@ body.wpst-screen #wpfooter {
 	display: none;
 }
 
+.wpst-featured-skipped {
+	margin: 8px 0 12px;
+	max-height: 240px;
+	overflow-y: auto;
+}
+
+.wpst-featured-skipped ul {
+	margin: 6px 0 0 18px;
+	list-style: disc;
+}
+
+.wpst-featured-skipped[hidden] {
+	display: none;
+}
+
 .wpst-mini-stats {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

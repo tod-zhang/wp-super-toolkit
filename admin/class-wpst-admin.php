@@ -235,6 +235,7 @@ class WPST_Admin {
 
 		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
 		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
+		$img_bulk_running = isset( $loader->modules['image_optimizer'] ) && $loader->modules['image_optimizer']->is_bulk_running();
 		$missing_thumb = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->count_missing_thumbnails() : 0;
 		$cache_stats   = isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_cache_stats() : array();
 		$db_counts     = isset( $loader->modules['db_cleaner'] ) ? $loader->modules['db_cleaner']->get_counts() : array();
@@ -329,8 +330,12 @@ class WPST_Admin {
 		if ( ! isset( $this->loader->modules['auto_featured_image'] ) ) {
 			wp_send_json_error( array( 'message' => __( '自动特色图片模块未启用。', 'wp-super-toolkit' ) ) );
 		}
-		$res = $this->loader->modules['auto_featured_image']->process_bulk_batch( 20 );
-		wp_send_json_success( $res );
+		$afi = $this->loader->modules['auto_featured_image'];
+		$op  = sanitize_key( wp_unslash( $_POST['op'] ?? 'step' ) );
+		if ( 'start' === $op ) {
+			wp_send_json_success( $afi->start_bulk() );
+		}
+		wp_send_json_success( 'status' === $op ? $afi->bulk_status() : $afi->bulk_step() );
 	}
 
 	/**
@@ -343,8 +348,14 @@ class WPST_Admin {
 		if ( ! isset( $this->loader->modules['image_optimizer'] ) ) {
 			wp_send_json_error( array( 'message' => __( '图片优化模块未启用。', 'wp-super-toolkit' ) ) );
 		}
-		$res = $this->loader->modules['image_optimizer']->process_bulk_batch( 5 );
-		wp_send_json_success( $res );
+		$opt = $this->loader->modules['image_optimizer'];
+		$op  = sanitize_key( wp_unslash( $_POST['op'] ?? 'step' ) );
+		if ( 'start' === $op ) {
+			wp_send_json_success( $opt->start_bulk() );
+		} elseif ( 'stop' === $op ) {
+			wp_send_json_success( $opt->stop_bulk() );
+		}
+		wp_send_json_success( 'status' === $op ? $opt->bulk_status() : $opt->bulk_step() );
 	}
 
 	/**

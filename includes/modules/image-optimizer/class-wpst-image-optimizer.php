@@ -31,6 +31,15 @@ class WPST_Image_Optimizer {
 	/** Cron hook that drains the queue. */
 	const QUEUE_HOOK = 'wpst_image_opt_queue_run';
 
+	/** Option holding the server-side bulk optimization state (survives page reloads). */
+	const BULK_STATE_OPTION = 'wpst_image_bulk_state';
+
+	/** Lock so the cron worker and the admin page never run the same bulk step twice. */
+	const BULK_LOCK_OPTION = 'wpst_image_bulk_lock';
+
+	/** Cron hook that keeps a bulk run going after the admin page is closed. */
+	const BULK_HOOK = 'wpst_image_bulk_run';
+
 	/** Option holding running library totals (avoids scanning every meta row). */
 	const STATS_OPTION = 'wpst_image_opt_stats';
 
@@ -57,6 +66,7 @@ class WPST_Image_Optimizer {
 
 		// Background queue worker (uploads are optimized asynchronously).
 		add_action( self::QUEUE_HOOK, array( $this, 'process_queue' ) );
+		add_action( self::BULK_HOOK, array( $this, 'run_bulk_worker' ) );
 
 		// Clean up siblings and backups when an attachment is deleted.
 		add_action( 'delete_attachment', array( $this, 'on_delete_attachment' ) );
@@ -607,6 +617,131 @@ class WPST_Image_Optimizer {
 			'results'   => $results,
 			'stats'     => $this->get_library_stats(),
 		);
+	}
+
+	/**
+	 * Whether a server-side bulk run is in progress.
+	 *
+	 * @return bool
+	 */
+	public function is_bulk_running(): bool {
+		$state = get_option( self::BULK_STATE_OPTION, array() );
+		return is_array( $state ) && ! empty( $state['running'] );
+	}
+
+	/**
+	 * Start a background bulk run. It keeps going via WP-Cron even if the admin page is closed.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function start_bulk(): array {
+		update_option(
+			self::BULK_STATE_OPTION,
+			array(
+				'running' => true,
+				'started' => time(),
+			),
+			false
+		);
+		$this->schedule_bulk_run( 1 );
+		return $this->bulk_step();
+	}
+
+	/**
+	 * Pause the background bulk run.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function stop_bulk(): array {
+		update_option( self::BULK_STATE_OPTION, array( 'running' => false ), false );
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::BULK_HOOK );
+		}
+		return $this->bulk_status();
+	}
+
+	/**
+	 * Current bulk state and library stats.
+	 *
+	 * @param int $processed Images processed by the current request.
+	 * @return array<string, mixed>
+	 */
+	public function bulk_status( int $processed = 0 ): array {
+		return array(
+			'running'   => $this->is_bulk_running(),
+			'processed' => $processed,
+			'stats'     => $this->get_library_stats(),
+		);
+	}
+
+	/**
+	 * Optimize pending images for up to $time_budget seconds while a bulk run is active.
+	 * Called by the admin page poll and by the cron worker; a lock keeps them from overlapping.
+	 *
+	 * @param int $time_budget Seconds to spend.
+	 * @return array<string, mixed>
+	 */
+	public function bulk_step( int $time_budget = 8 ): array {
+		if ( ! $this->is_bulk_running() ) {
+			return $this->bulk_status();
+		}
+		$lock = (int) get_option( self::BULK_LOCK_OPTION, 0 );
+		if ( $lock > 0 && ( time() - $lock ) < 120 ) {
+			return $this->bulk_status(); // Another request is working right now.
+		}
+		update_option( self::BULK_LOCK_OPTION, time(), false );
+
+		$started   = microtime( true );
+		$processed = 0;
+		try {
+			while ( ( microtime( true ) - $started ) < max( 1, $time_budget ) && $this->is_bulk_running() ) {
+				$res = $this->process_bulk_batch( 5 );
+				$processed += (int) $res['processed'];
+				if ( 0 === (int) $res['processed'] ) {
+					update_option(
+						self::BULK_STATE_OPTION,
+						array(
+							'running'  => false,
+							'finished' => time(),
+						),
+						false
+					);
+					break;
+				}
+			}
+		} finally {
+			update_option( self::BULK_LOCK_OPTION, 0, false );
+		}
+
+		if ( $this->is_bulk_running() ) {
+			$this->schedule_bulk_run( 2 );
+		}
+		return $this->bulk_status( $processed );
+	}
+
+	/**
+	 * WP-Cron entry point for the bulk run.
+	 *
+	 * @return void
+	 */
+	public function run_bulk_worker(): void {
+		$this->bulk_step( 20 );
+	}
+
+	/**
+	 * Schedule the bulk worker if not already pending.
+	 *
+	 * @param int $delay Seconds from now.
+	 * @return void
+	 */
+	private function schedule_bulk_run( int $delay ): void {
+		if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( self::BULK_HOOK ) ) {
+			return;
+		}
+		wp_schedule_single_event( time() + $delay, self::BULK_HOOK );
 	}
 
 	/**

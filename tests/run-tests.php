@@ -781,6 +781,40 @@ $wpdb->insert( $wpdb->posts, array( 'ID' => 202, 'post_title' => 'Page1', 'post_
 $bulk_res = $afi->process_bulk_batch( 10 );
 wpst_assert( 2 === $bulk_res['updated'] && 88 === (int) get_post_meta( 201, '_thumbnail_id', true ) && 42 === (int) get_post_meta( 202, '_thumbnail_id', true ), 'Bulk backfill populates _thumbnail_id for both Post and Page' );
 
+// Posts with no usable image must be marked and not re-selected forever (regression: endless batch loop).
+for ( $i = 301; $i <= 325; $i++ ) {
+	$wpst_mock_posts[ $i ] = (object) array( 'ID' => $i, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'No img ' . $i, 'post_content' => '<p>text only</p>' );
+	$wpdb->insert( $wpdb->posts, array( 'ID' => $i, 'post_title' => 'No img ' . $i, 'post_content' => '<p>text only</p>', 'post_type' => 'post', 'post_status' => 'publish' ) );
+}
+$b1 = $afi->process_bulk_batch( 20, true );
+$b2 = $afi->process_bulk_batch( 20 );
+$b3 = $afi->process_bulk_batch( 20 );
+$b1_ids = array_column( $b1['skipped_items'], 'id' );
+$b2_ids = array_column( $b2['skipped_items'], 'id' );
+wpst_assert( 20 === $b1['skipped'] && 5 === $b1['remaining'] && 25 === $b1['missing'], 'Bulk backfill marks unfillable posts and reports remaining correctly' );
+wpst_assert( 5 === $b2['processed'] && array() === array_intersect( $b1_ids, $b2_ids ) && 0 === $b2['remaining'], 'Next batch moves on to new posts instead of re-selecting unfillable ones' );
+wpst_assert( 0 === $b3['processed'] && 25 === $b3['unfillable'], 'Bulk run ends cleanly once every post was checked' );
+$b4 = $afi->process_bulk_batch( 20, true );
+wpst_assert( 20 === $b4['processed'] && 'No img 325' === $b4['skipped_items'][0]['title'], 'Starting a new run clears marks and retries every post' );
+$wpst_mock_posts[330] = (object) array( 'ID' => 330, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Has img', 'post_content' => '<img class="wp-image-42" src="x.jpg" />' );
+$wpdb->insert( $wpdb->posts, array( 'ID' => 330, 'post_title' => 'Has img', 'post_content' => '', 'post_type' => 'post', 'post_status' => 'publish' ) );
+$job = $afi->start_bulk();
+wpst_assert( false === $job['running'] && 26 === $job['total'] && 1 === $job['updated'] && 25 === $job['skipped'] && 25 === count( $job['skipped_items'] ) && $job['finished'] > 0, 'Background featured-image job runs to completion and keeps skipped list' );
+$again = $afi->bulk_status();
+wpst_assert( 25 === $again['skipped'] && 0 === $again['remaining'] && 25 === $again['missing'], 'Featured-image job summary is still available after a page reload' );
+update_option( WPST_Auto_Featured_Image::BULK_STATE_OPTION, array( 'running' => true, 'total' => 25 ) );
+update_option( WPST_Auto_Featured_Image::BULK_LOCK_OPTION, time() );
+wpst_assert( true === $afi->bulk_step()['running'], 'Featured-image step does not run while another worker holds the lock' );
+update_option( WPST_Auto_Featured_Image::BULK_LOCK_OPTION, 0 );
+delete_post_meta( 330, '_thumbnail_id' );
+$wpdb->delete( $wpdb->posts, array( 'ID' => 330 ) );
+unset( $wpst_mock_posts[330] );
+foreach ( range( 301, 325 ) as $i ) {
+	delete_post_meta( $i, '_wpst_af_no_image' );
+	$wpdb->delete( $wpdb->posts, array( 'ID' => $i ) );
+	unset( $wpst_mock_posts[ $i ] );
+}
+
 // =========================================================================
 // TEST 5: Smart Image Optimizer (Real PHP GD WebP & AVIF Generation!)
 // =========================================================================
@@ -1137,6 +1171,14 @@ wpst_assert( filesize( $t_main ) === $t_main_bytes && 300 === $t_dim[0] && 200 =
 $live    = $img_opt->get_library_stats();
 $rescan  = $img_opt->get_stats_counters( true );
 wpst_assert( $live['optimized_images'] === $rescan['optimized'] && $live['failed_images'] === $rescan['failed'] && $live['saved_bytes'] === $rescan['saved_bytes'], "Running stats counters stay in sync with post meta (optimized={$rescan['optimized']}, failed={$rescan['failed']})" );
+
+// Server-side bulk job: state survives page reloads, pauses, and ends cleanly.
+$img_opt->start_bulk();
+wpst_assert( false === $img_opt->is_bulk_running() && 0 === (int) $img_opt->get_library_stats()['pending_images'], 'Background bulk optimize run finishes and clears its running flag' );
+update_option( WPST_Image_Optimizer::BULK_STATE_OPTION, array( 'running' => true ) );
+$status = $img_opt->bulk_status();
+$img_opt->stop_bulk();
+wpst_assert( true === $status['running'] && false === $img_opt->is_bulk_running() && 0 === $img_opt->bulk_step()['processed'], 'Bulk optimize status reports running across requests and pause stops it' );
 
 // Lazy-loaded <img> (data-src/data-srcset) gets <source data-srcset>; inline backgrounds get image-set().
 $lazy_html = '<img src="data:image/gif;base64,R0lGOD" data-src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" data-srcset="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg 600w" class="lazyload">';

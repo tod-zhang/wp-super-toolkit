@@ -35,10 +35,21 @@ $options_to_delete = array(
 	'wpst_default_snippets_seeded',
 	'wpst_db_cleaner_last_run',
 	'wpst_preloader_status',
+	'wpst_image_bulk_state',
+	'wpst_image_bulk_lock',
+	'wpst_af_bulk_state',
+	'wpst_af_bulk_lock',
 );
 
 foreach ( $options_to_delete as $option_name ) {
 	delete_option( $option_name );
+}
+if ( function_exists( 'delete_post_meta_by_key' ) ) {
+	delete_post_meta_by_key( '_wpst_af_no_image' );
+}
+if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+	wp_clear_scheduled_hook( 'wpst_image_bulk_run' );
+	wp_clear_scheduled_hook( 'wpst_af_bulk_run' );
 }
 if ( function_exists( 'delete_site_transient' ) ) {
 	delete_site_transient( 'wpst_gh_release_cache' );
