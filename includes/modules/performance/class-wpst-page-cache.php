@@ -61,6 +61,7 @@ class WPST_Page_Cache {
 		add_action( 'update_option_sidebars_widgets', array( $this, 'purge_all_hook' ) );
 		add_action( 'wpst_cache_lifespan_purge', array( $this, 'purge_expired' ) );
 		add_action( 'admin_init', array( $this, 'maybe_upgrade_advanced_cache' ) );
+		add_action( 'admin_init', array( $this, 'maybe_sync_htaccess' ) );
 
 		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( 'wpst_cache_lifespan_purge' ) ) {
 			wp_schedule_event( time() + 3600, 'hourly', 'wpst_cache_lifespan_purge' );
@@ -916,6 +917,134 @@ APACHE;
 	}
 
 	/**
+	 * Whether the site runs on Apache/LiteSpeed (i.e. honours `.htaccess`).
+	 *
+	 * @return bool
+	 */
+	public function is_apache_like(): bool {
+		global $is_apache;
+		if ( ! empty( $is_apache ) ) {
+			return true;
+		}
+		$sw = strtolower( (string) ( $_SERVER['SERVER_SOFTWARE'] ?? '' ) );
+		return str_contains( $sw, 'apache' ) || str_contains( $sw, 'litespeed' );
+	}
+
+	/**
+	 * Path of the site root `.htaccess`.
+	 *
+	 * @return string
+	 */
+	public function get_htaccess_path(): string {
+		$root = function_exists( 'get_home_path' ) ? (string) get_home_path() : ABSPATH;
+		return rtrim( $root, '/\\' ) . '/.htaccess';
+	}
+
+	/**
+	 * Remove (and optionally insert) the plugin's marked block in `.htaccess` contents.
+	 *
+	 * The block is placed before `# BEGIN WordPress` so cached files are served before
+	 * WordPress' catch-all rewrite, or at the top when that marker is missing.
+	 *
+	 * @param string      $contents Current file contents.
+	 * @param string|null $block    Rules block (with BEGIN/END markers) or null to only remove.
+	 * @return string
+	 */
+	public static function replace_htaccess_block( string $contents, ?string $block ): string {
+		// Remove our block together with the blank lines we add after it, so add/remove round-trips exactly.
+		$contents = (string) preg_replace( '/# BEGIN WP Super Toolkit Performance & Cache.*?# END WP Super Toolkit Performance & Cache[^\n]*\n*/s', '', $contents );
+		if ( null === $block ) {
+			return $contents;
+		}
+		$block = rtrim( $block ) . "\n\n";
+		$pos   = strpos( $contents, '# BEGIN WordPress' );
+		if ( false === $pos ) {
+			return $block . $contents;
+		}
+		return substr( $contents, 0, $pos ) . $block . substr( $contents, $pos );
+	}
+
+	/**
+	 * Write or remove the static cache rules in the site `.htaccess` automatically.
+	 *
+	 * Rules are written while page cache is on and removed when it is off. A backup of the
+	 * previous file is kept as `.htaccess.wpst-backup`. Nothing is written on non-Apache servers.
+	 *
+	 * @param string $path  Optional `.htaccess` path (testing).
+	 * @param bool   $force Skip the server-type check (testing).
+	 * @return array{ok: bool, changed: bool, message: string}
+	 */
+	public function sync_htaccess( string $path = '', bool $force = false ): array {
+		if ( ! $force && ! $this->is_apache_like() ) {
+			return array(
+				'ok'      => true,
+				'changed' => false,
+				'message' => __( '当前服务器不是 Apache/LiteSpeed，无需写入 .htaccess。', 'wp-super-toolkit' ),
+			);
+		}
+
+		$path     = '' !== $path ? $path : $this->get_htaccess_path();
+		$settings = $this->get_settings();
+		$enabled  = ! empty( $settings['page_cache'] );
+		$exists   = file_exists( $path );
+		$current  = $exists ? (string) @file_get_contents( $path ) : '';
+		$updated  = self::replace_htaccess_block( $current, $enabled ? $this->get_apache_cache_rules() : null );
+
+		if ( $updated === $current || ( ! $exists && ! $enabled ) ) {
+			return array(
+				'ok'      => true,
+				'changed' => false,
+				'message' => __( '.htaccess 缓存规则已是最新。', 'wp-super-toolkit' ),
+			);
+		}
+
+		$writable = $exists ? is_writable( $path ) : is_writable( dirname( $path ) );
+		if ( ! $writable ) {
+			return array(
+				'ok'      => false,
+				'changed' => false,
+				'message' => __( '.htaccess 不可写，请手动复制页面下方的 Apache 规则到 .htaccess 的 # BEGIN WordPress 之前。', 'wp-super-toolkit' ),
+			);
+		}
+
+		if ( $exists ) {
+			@copy( $path, $path . '.wpst-backup' );
+		}
+		$ok = $this->atomic_write( $path, $updated );
+		if ( $ok ) {
+			@chmod( $path, 0644 );
+		}
+
+		return array(
+			'ok'      => $ok,
+			'changed' => $ok,
+			'message' => $ok
+				? ( $enabled ? __( '已自动写入 .htaccess 静态缓存规则。', 'wp-super-toolkit' ) : __( '已从 .htaccess 移除静态缓存规则。', 'wp-super-toolkit' ) )
+				: __( '写入 .htaccess 失败，请手动复制 Apache 规则。', 'wp-super-toolkit' ),
+		);
+	}
+
+	/**
+	 * Keep `.htaccess` in sync after plugin updates or settings changes (cheap hash check).
+	 *
+	 * @return void
+	 */
+	public function maybe_sync_htaccess(): void {
+		if ( ! $this->is_apache_like() ) {
+			return;
+		}
+		$settings = $this->get_settings();
+		$hash     = md5( ( ! empty( $settings['page_cache'] ) ? $this->get_apache_cache_rules() : 'off' ) );
+		if ( get_option( 'wpst_htaccess_rules_hash' ) === $hash ) {
+			return;
+		}
+		$res = $this->sync_htaccess();
+		if ( $res['ok'] ) {
+			update_option( 'wpst_htaccess_rules_hash', $hash, false );
+		}
+	}
+
+	/**
 	 * Generate Nginx static cache, compression & browser cache snippet.
 	 *
 	 * @return string
@@ -933,6 +1062,7 @@ APACHE;
 
 		return <<<NGINX
 # WP Super Toolkit 静态页面快取、Gzip 压缩与静态资源加速 (置于 server {} 块中)
+# 宝塔面板：网站设置 → 伪静态，用本段「整体替换」原有 WordPress 规则（不要追加，否则 location / 会重复）
 
 # Gzip 实时压缩（未命中静态缓存的响应）
 gzip on;

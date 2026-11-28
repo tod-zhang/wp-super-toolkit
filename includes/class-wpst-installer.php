@@ -39,12 +39,26 @@ class WPST_Installer {
 			'wpst_cache_lifespan_purge',
 			'wpst_cache_preload_batch',
 			'wpst_db_scheduled_cleanup',
+			'wpst_cache_rewarm_sitemap',
 		);
 
 		foreach ( $cron_hooks as $hook ) {
 			if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
 				wp_clear_scheduled_hook( $hook );
 			}
+		}
+
+		// Remove our static-cache block from the site .htaccess.
+		if ( defined( 'ABSPATH' ) ) {
+			$htaccess = ( function_exists( 'get_home_path' ) ? rtrim( (string) get_home_path(), '/\\' ) : rtrim( ABSPATH, '/\\' ) ) . '/.htaccess';
+			if ( file_exists( $htaccess ) && is_writable( $htaccess ) ) {
+				require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
+				$c = (string) file_get_contents( $htaccess );
+				if ( strpos( $c, '# BEGIN WP Super Toolkit Performance & Cache' ) !== false ) {
+					@file_put_contents( $htaccess, WPST_Page_Cache::replace_htaccess_block( $c, null ) );
+				}
+			}
+			delete_option( 'wpst_htaccess_rules_hash' );
 		}
 
 		// Clean up generated advanced-cache.php drop-in if it belongs to us.

@@ -980,6 +980,26 @@ update_option( 'wpst_performance_settings', $perf_tmp );
 $page_cache->write_config_file();
 wpst_assert( str_contains( (string) @file_get_contents( $page_cache->get_cache_root() . '/.htaccess' ), 'AddEncoding gzip .gz' ), 'Cache dir .htaccess lets Apache send .gz files with correct encoding' );
 
+// 6d2. Automatic .htaccess sync (Apache/LiteSpeed).
+$ht_path = $tmp_env . '/htaccess-test';
+file_put_contents( $ht_path, "# custom top\nOptions -Indexes\n\n# BEGIN WordPress\nRewriteEngine On\n# END WordPress\n" );
+$ht_res  = $page_cache->sync_htaccess( $ht_path, true );
+$ht_body = (string) file_get_contents( $ht_path );
+$ht_pos  = strpos( $ht_body, '# BEGIN WP Super Toolkit Performance & Cache' );
+wpst_assert( $ht_res['ok'] && $ht_res['changed'] && false !== $ht_pos && $ht_pos < strpos( $ht_body, '# BEGIN WordPress' ) && str_contains( $ht_body, 'Options -Indexes' ), '.htaccess rules auto-inserted before # BEGIN WordPress, custom rules kept' );
+wpst_assert( file_exists( $ht_path . '.wpst-backup' ), '.htaccess backup written before modification' );
+$ht_again = $page_cache->sync_htaccess( $ht_path, true );
+wpst_assert( $ht_again['ok'] && ! $ht_again['changed'] && 1 === substr_count( (string) file_get_contents( $ht_path ), '# BEGIN WP Super Toolkit Performance & Cache' ), '.htaccess sync is idempotent (no duplicate blocks)' );
+$perf_tmp               = get_option( 'wpst_performance_settings' );
+$perf_tmp['page_cache'] = false;
+update_option( 'wpst_performance_settings', $perf_tmp );
+$page_cache->sync_htaccess( $ht_path, true );
+$ht_off = (string) file_get_contents( $ht_path );
+wpst_assert( ! str_contains( $ht_off, 'WP Super Toolkit' ) && str_contains( $ht_off, '# BEGIN WordPress' ) && str_contains( $ht_off, 'Options -Indexes' ), 'Turning page cache off removes only our .htaccess block' );
+$perf_tmp['page_cache'] = true;
+update_option( 'wpst_performance_settings', $perf_tmp );
+wpst_assert( ! $page_cache->sync_htaccess( $ht_path )['changed'] || $page_cache->is_apache_like(), 'No .htaccess writes on non-Apache servers' );
+
 // 6e. Drop-in: gzip delivery and 304 revalidation (run in a child PHP process).
 $dropin_runner = $tmp_env . '/dropin-runner.php';
 file_put_contents( $dropin_runner, '<?php

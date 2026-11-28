@@ -286,6 +286,11 @@ class WPST_Admin {
 			} else {
 				$this->loader->modules['page_cache']->write_config_file();
 			}
+			// Keep Apache .htaccess static-cache rules in sync automatically.
+			$htaccess = $this->loader->modules['page_cache']->sync_htaccess();
+			if ( $htaccess['ok'] ) {
+				$this->loader->modules['page_cache']->maybe_sync_htaccess();
+			}
 			// Optimization settings change the generated HTML/CSS/JS, so stale pages must go.
 			$this->loader->modules['page_cache']->purge_all( true );
 			if ( isset( $this->loader->modules['db_cleaner'] ) ) {
@@ -295,8 +300,9 @@ class WPST_Admin {
 
 		wp_send_json_success(
 			array(
-				'message'  => __( '设置已保存！', 'wp-super-toolkit' ),
+				'message'  => __( '设置已保存！', 'wp-super-toolkit' ) . ( isset( $htaccess ) && ( $htaccess['changed'] || ! $htaccess['ok'] ) ? ' ' . $htaccess['message'] : '' ),
 				'settings' => $merged,
+				'htaccess' => $htaccess ?? null,
 			)
 		);
 	}
