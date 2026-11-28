@@ -169,6 +169,13 @@ class WPST_Loader {
 			$this->modules['heartbeat']      = $heartbeat;
 		}
 
+		// Auto-update email notification switches (core / plugins / themes).
+		if ( class_exists( 'WPST_Update_Emails' ) ) {
+			$update_emails = new WPST_Update_Emails();
+			$update_emails->init();
+			$this->modules['update_emails'] = $update_emails;
+		}
+
 		// Native GitHub Releases One-Click Auto-Updater.
 		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
 			$updater = new WPST_GitHub_Updater();

@@ -1505,6 +1505,25 @@ $tmp_zipball_src    = $tmp_zipball_parent . '/tod-zhang-wp-super-toolkit-abc123/
 $fixed_src = $gh_updater->normalize_source_dir( $tmp_zipball_src, $tmp_zipball_parent, null, array( 'plugin' => WPST_PLUGIN_BASENAME ) );
 wpst_assert( str_ends_with( $fixed_src, '/wp-super-toolkit/' ) && is_dir( $fixed_src ), 'normalize_source_dir() renames extracted GitHub zipball folder to wp-super-toolkit/' );
 
+echo "\n=== 9. Auto-Update Email Notification Switches ===\n";
+require_once $plugin_root . '/includes/class-wpst-update-emails.php';
+$upd_mail = new WPST_Update_Emails();
+$ok_item   = (object) array( 'result' => true );
+$fail_item = (object) array( 'result' => new WP_Error( 'update_failed', 'x' ) );
+
+update_option( 'wpst_general_settings', array( 'github_repo' => 'tod-zhang/wp-super-toolkit' ) );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'success' ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $ok_item ) ), 'Defaults keep every auto-update email' );
+
+update_option( 'wpst_general_settings', array( 'disable_core_update_email' => true, 'disable_plugin_update_email' => true, 'disable_theme_update_email' => true ) );
+wpst_assert( false === $upd_mail->filter_core_email( true, 'success' ) && false === $upd_mail->filter_core_email( true, 'manual' ), 'Core success/manual emails disabled' );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'fail' ) && true === $upd_mail->filter_core_email( true, 'critical' ), 'Core failure emails still sent (on_failure defaults to true for old installs)' );
+wpst_assert( false === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item, $fail_item ) ), 'Plugin email suppressed on success, kept when any update failed' );
+wpst_assert( false === $upd_mail->filter_theme_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $fail_item ) ), 'Theme email suppressed on success, kept on failure' );
+
+update_option( 'wpst_general_settings', array( 'disable_core_update_email' => true, 'disable_plugin_update_email' => true, 'disable_theme_update_email' => false, 'update_email_on_failure' => false ) );
+wpst_assert( false === $upd_mail->filter_core_email( true, 'critical' ) && false === $upd_mail->filter_plugin_email( true, array( $fail_item ) ), 'With on_failure off, failure emails are suppressed too' );
+wpst_assert( true === $upd_mail->filter_theme_email( true, array( $ok_item ) ) && false === $upd_mail->filter_theme_email( false, array( $fail_item ) ), 'Non-disabled type passes the original value through' );
+
 // =========================================================================
 // 7. Build Installable Plugin ZIP (`dist/wp-super-toolkit.zip`)
 // =========================================================================

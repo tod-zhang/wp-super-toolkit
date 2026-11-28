@@ -26,6 +26,7 @@ define( 'WPST_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-update-emails.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-loader.php';
 
 register_activation_hook( __FILE__, array( 'WPST_Installer', 'activate' ) );
