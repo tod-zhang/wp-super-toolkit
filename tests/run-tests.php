@@ -1056,6 +1056,76 @@ $fail_meta = get_post_meta( 906, '_wpst_image_opt_meta', true );
 wpst_assert( 'failed' === ( $fail_meta['status'] ?? '' ) && '' !== ( $fail_meta['error'] ?? '' ), 'Failed attachment stores status=failed with an error message for the Media Library retry button' );
 update_option( 'wpst_image_optimizer_settings', $saved_img_settings );
 
+// --- 5c. Background queue, thumbnail backups, running stats, lazy/background delivery ---
+echo "\n=== 5c. Image Optimizer Queue, Restore Rebuild, Stats Counters & Lazy/Background Delivery ===\n";
+
+// Analyzer reading the engine's decoded canvas classifies exactly like decoding the file itself.
+foreach ( $backends as $backend ) {
+	$engine->force_backend = $backend;
+	$cmp_path              = $opt_dir . "/cmp-{$backend}.jpg";
+	imagejpeg( $noise, $cmp_path, 95 );
+	$file_profile = $analyzer->analyze( $cmp_path, 'smart' );
+	$res_cmp      = $engine->optimize_file( $cmp_path, array( 'mode' => 'smart', 'generate_webp' => false ) );
+	wpst_assert( $res_cmp['profile'] === $file_profile['profile'] && $res_cmp['qualities']['jpeg'] === $file_profile['jpeg_quality'], '[' . strtoupper( $backend ) . "] Analyzer reuses the decoded canvas with identical results ({$res_cmp['profile']}, q{$res_cmp['qualities']['jpeg']})" );
+}
+$engine->force_backend = '';
+
+// Background queue: enqueue on upload, drain in a worker run, honour the lock.
+$q_file = $opt_dir . '/queued.jpg';
+imagejpeg( $noise, $q_file, 95 );
+$wpst_mock_attachments[910] = array( 'url' => '', 'file' => $q_file );
+$wpdb->insert( $wpdb->posts, array( 'ID' => 910, 'post_title' => 'queued', 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+$img_opt->enqueue( 910 );
+$img_opt->enqueue( 910 );
+wpst_assert( array( 910 ) === $img_opt->get_queue(), 'Upload enqueues the attachment once for background optimization' );
+update_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, time() );
+wpst_assert( 0 === $img_opt->process_queue() && array( 910 ) === $img_opt->get_queue(), 'Queue worker respects a running lock' );
+update_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, 0 );
+$q_done = $img_opt->process_queue();
+$q_meta = get_post_meta( 910, '_wpst_image_opt_meta', true );
+wpst_assert( 1 === $q_done && array() === $img_opt->get_queue() && 'optimized' === ( $q_meta['status'] ?? '' ) && 0 === (int) get_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, 0 ), 'Queue worker optimizes queued attachment, empties queue and releases lock' );
+
+// Thumbnails are not backed up; restore rebuilds them from the restored original.
+$t_main = $opt_dir . '/with-thumbs.jpg';
+$t_thumb = $opt_dir . '/with-thumbs-300x200.jpg';
+$t_grad = imagecreatetruecolor( 400, 300 );
+for ( $y = 0; $y < 300; $y++ ) {
+	imageline( $t_grad, 0, $y, 399, $y, imagecolorallocate( $t_grad, (int) ( $y * 0.8 ), 120, 255 - (int) ( $y * 0.8 ) ) );
+}
+imagejpeg( $t_grad, $t_main, 95 );
+$t_src = imagecreatefromjpeg( $t_main );
+$t_dst = imagecreatetruecolor( 300, 200 );
+imagecopyresampled( $t_dst, $t_src, 0, 0, 0, 0, 300, 200, 400, 300 );
+imagejpeg( $t_dst, $t_thumb, 90 );
+$t_main_bytes = filesize( $t_main );
+$wpst_mock_attachments[911] = array( 'url' => '', 'file' => $t_main );
+$t_meta = array(
+	'width'  => 400,
+	'height' => 300,
+	'sizes'  => array( 'medium' => array( 'file' => 'with-thumbs-300x200.jpg', 'width' => 300, 'height' => 200 ) ),
+);
+$t_res = $img_opt->optimize_attachment( 911, $t_meta );
+$thumb_backup = WP_CONTENT_DIR . '/uploads/wpst-backup/2026/11/opt-tests/with-thumbs-300x200.jpg';
+wpst_assert( ! empty( $t_res['success'] ) && ! file_exists( $thumb_backup ) && file_exists( $t_thumb . '.webp' ), 'Thumbnail optimized without its own backup copy (saves disk)' );
+$img_opt->restore_attachment( 911 );
+$t_dim = getimagesize( $t_thumb );
+wpst_assert( filesize( $t_main ) === $t_main_bytes && 300 === $t_dim[0] && 200 === $t_dim[1] && ! file_exists( $t_thumb . '.webp' ), 'Restore recovers the original and rebuilds the 300x200 thumbnail from it' );
+
+// Running totals match a full rescan of post meta.
+$live    = $img_opt->get_library_stats();
+$rescan  = $img_opt->get_stats_counters( true );
+wpst_assert( $live['optimized_images'] === $rescan['optimized'] && $live['failed_images'] === $rescan['failed'] && $live['saved_bytes'] === $rescan['saved_bytes'], "Running stats counters stay in sync with post meta (optimized={$rescan['optimized']}, failed={$rescan['failed']})" );
+
+// Lazy-loaded <img> (data-src/data-srcset) gets <source data-srcset>; inline backgrounds get image-set().
+$lazy_html = '<img src="data:image/gif;base64,R0lGOD" data-src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" data-srcset="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg 600w" class="lazyload">';
+$lazy_out  = $img_opt->rewrite_html_to_picture( $lazy_html );
+wpst_assert( str_contains( $lazy_out, '<source type="image/webp" data-srcset="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg.webp 600w"' ), 'Lazy-loaded <img data-src/data-srcset> wrapped with <source data-srcset> WebP' );
+$bg_html = '<div class="hero" style="background-image: url(\'https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg\'); color:#fff">x</div>';
+$bg_out  = $img_opt->rewrite_html_to_picture( $bg_html );
+wpst_assert( str_contains( $bg_out, "background-image:image-set(" ) && str_contains( $bg_out, "smooth-sky.jpg.webp) type('image/webp')" ) && str_contains( $bg_out, "url('https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg')" ), 'Inline CSS background gains an image-set() WebP/AVIF declaration after the original' );
+$bg_ext = '<div style="background:url(https://cdn.other.com/a.jpg)"></div>';
+wpst_assert( $bg_ext === $img_opt->rewrite_html_to_picture( $bg_ext ), 'External background URLs are left untouched' );
+
 // =========================================================================
 // TEST 6: WP Rocket Performance & Cache Suite
 // =========================================================================

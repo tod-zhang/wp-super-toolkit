@@ -126,9 +126,8 @@ class WPST_Image_Engine {
 		$uploads_basedir  = (string) ( $options['uploads_basedir'] ?? '' );
 
 		$orig_size = (int) filesize( $file_path );
-		$profile   = $this->analyzer->analyze( $file_path, $mode );
 
-		// 1. Decode once into an in-memory canvas.
+		// 1. Decode once into an in-memory canvas; the analyzer samples that same canvas.
 		$canvas = $this->load_canvas( $file_path, $mime, $strip_exif );
 		if ( null === $canvas ) {
 			return array(
@@ -136,8 +135,9 @@ class WPST_Image_Engine {
 				'error'   => __( '无法解码图片（动图，或服务器缺少对应的 GD/Imagick 支持）。', 'wp-super-toolkit' ),
 			);
 		}
-		$orig_w = (int) $canvas['width'];
-		$orig_h = (int) $canvas['height'];
+		$orig_w  = (int) $canvas['width'];
+		$orig_h  = (int) $canvas['height'];
+		$profile = $this->analyzer->analyze( $file_path, $mode, $this->canvas_pixel_reader( $canvas ), $orig_w, $orig_h );
 
 		// 2. Backup original before mutating in place.
 		$backup_path = '';
@@ -238,6 +238,97 @@ class WPST_Image_Engine {
 		}
 		clearstatcache( true, $file_path );
 		return $restored;
+	}
+
+	/**
+	 * Re-create one intermediate size from a (restored) source image, WordPress-style.
+	 *
+	 * Thumbnails are no longer backed up individually; on restore they are rebuilt from the
+	 * restored original with the same width/height/crop rules WordPress uses.
+	 *
+	 * @param string $src_path Source image (the restored original).
+	 * @param string $dst_path Thumbnail path to write.
+	 * @param int    $width    Target width (0 = unconstrained).
+	 * @param int    $height   Target height (0 = unconstrained).
+	 * @param bool   $crop     Hard-crop to exact dimensions (centered).
+	 * @param int    $quality  JPEG/WebP quality (WordPress default 82).
+	 * @return bool
+	 */
+	public function regenerate_size( string $src_path, string $dst_path, int $width, int $height, bool $crop, int $quality = 82 ): bool {
+		$info = @getimagesize( $src_path );
+		if ( ! is_array( $info ) || empty( $info['mime'] ) ) {
+			return false;
+		}
+		$mime   = (string) $info['mime'];
+		$canvas = $this->load_canvas( $src_path, $mime, false );
+		if ( null === $canvas ) {
+			return false;
+		}
+
+		$ow = (int) $canvas['width'];
+		$oh = (int) $canvas['height'];
+		if ( $width <= 0 && $height <= 0 ) {
+			$this->free_canvas( $canvas );
+			return false;
+		}
+
+		// Source rectangle and destination size (mirrors image_resize_dimensions()).
+		$src_x = 0;
+		$src_y = 0;
+		$src_w = $ow;
+		$src_h = $oh;
+		if ( $crop && $width > 0 && $height > 0 ) {
+			$dst_w = min( $width, $ow );
+			$dst_h = min( $height, $oh );
+			$ratio = max( $dst_w / $ow, $dst_h / $oh );
+			$src_w = min( $ow, max( 1, (int) round( $dst_w / $ratio ) ) );
+			$src_h = min( $oh, max( 1, (int) round( $dst_h / $ratio ) ) );
+			$src_x = (int) floor( ( $ow - $src_w ) / 2 );
+			$src_y = (int) floor( ( $oh - $src_h ) / 2 );
+		} else {
+			$ratio = min( $width > 0 ? $width / $ow : PHP_FLOAT_MAX, $height > 0 ? $height / $oh : PHP_FLOAT_MAX, 1.0 );
+			$dst_w = max( 1, (int) round( $ow * $ratio ) );
+			$dst_h = max( 1, (int) round( $oh * $ratio ) );
+		}
+
+		$profile = array(
+			'profile'         => 'regenerated',
+			'mode'            => 'smart',
+			'jpeg_quality'    => $quality,
+			'png_compression' => 9,
+			'png_quantize'    => false,
+			'webp_quality'    => $quality,
+			'webp_lossless'   => false,
+		);
+
+		if ( 'imagick' === $canvas['engine'] ) {
+			try {
+				if ( $src_w !== $ow || $src_h !== $oh ) {
+					$canvas['im']->cropImage( $src_w, $src_h, $src_x, $src_y );
+					$canvas['im']->setImagePage( 0, 0, 0, 0 );
+				}
+				$canvas['im']->resizeImage( $dst_w, $dst_h, \Imagick::FILTER_LANCZOS, 1 );
+				$canvas['width']  = $dst_w;
+				$canvas['height'] = $dst_h;
+			} catch ( \Throwable $e ) {
+				$this->free_canvas( $canvas );
+				return false;
+			}
+		} else {
+			$dst = imagecreatetruecolor( $dst_w, $dst_h );
+			imagealphablending( $dst, false );
+			imagesavealpha( $dst, true );
+			imagefill( $dst, 0, 0, imagecolorallocatealpha( $dst, 0, 0, 0, 127 ) );
+			imagecopyresampled( $dst, $canvas['gd'], 0, 0, $src_x, $src_y, $dst_w, $dst_h, $src_w, $src_h );
+			$canvas['gd']     = $dst;
+			$canvas['width']  = $dst_w;
+			$canvas['height'] = $dst_h;
+		}
+
+		$ok = $this->encode_original_format( $canvas, $dst_path, $mime, $profile, false );
+		$this->free_canvas( $canvas );
+		clearstatcache( true, $dst_path );
+		return $ok;
 	}
 
 	/**
@@ -355,6 +446,30 @@ class WPST_Image_Engine {
 		// GD always drops metadata; keep the raw ICC segment so it can be re-embedded.
 		$canvas['icc'] = $this->read_icc_segment( $path, $mime );
 		return $canvas;
+	}
+
+	/**
+	 * Build a GD-style ARGB pixel reader over the canvas for the analyzer.
+	 *
+	 * @param array<string, mixed> $canvas Canvas.
+	 * @return callable|null
+	 */
+	private function canvas_pixel_reader( array $canvas ): ?callable {
+		if ( 'gd' === $canvas['engine'] && $canvas['gd'] ) {
+			$gd = $canvas['gd'];
+			return static function ( int $x, int $y ) use ( $gd ): int {
+				return imagecolorat( $gd, $x, $y );
+			};
+		}
+		if ( 'imagick' === $canvas['engine'] && $canvas['im'] instanceof \Imagick ) {
+			$im = $canvas['im'];
+			return static function ( int $x, int $y ) use ( $im ): int {
+				$c = $im->getImagePixelColor( $x, $y )->getColor( 2 );
+				$a = (int) round( ( 255 - (int) ( $c['a'] ?? 255 ) ) / 2 );
+				return ( min( 127, $a ) << 24 ) | ( ( (int) $c['r'] & 255 ) << 16 ) | ( ( (int) $c['g'] & 255 ) << 8 ) | ( (int) $c['b'] & 255 );
+			};
+		}
+		return null;
 	}
 
 	/**

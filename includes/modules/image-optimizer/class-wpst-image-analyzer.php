@@ -20,10 +20,14 @@ class WPST_Image_Analyzer {
 	 * Analyze an image file and compute adaptive per-format compression targets.
 	 *
 	 * @param string $file_path Absolute path to image file.
-	 * @param string $mode      Optimization mode: 'smart', 'lossless', or 'ultra'.
+	 * @param string        $mode      Optimization mode: 'smart', 'lossless', or 'ultra'.
+	 * @param callable|null $pixels    Optional pixel reader `fn(int $x, int $y): int` returning a GD-style
+	 *                                 ARGB integer, so an already-decoded image is not decoded again.
+	 * @param int           $px_width  Width of the image behind $pixels (0 = use file header).
+	 * @param int           $px_height Height of the image behind $pixels (0 = use file header).
 	 * @return array<string, mixed>
 	 */
-	public function analyze( string $file_path, string $mode = 'smart' ): array {
+	public function analyze( string $file_path, string $mode = 'smart', ?callable $pixels = null, int $px_width = 0, int $px_height = 0 ): array {
 		$mode = in_array( $mode, array( 'smart', 'lossless', 'ultra' ), true ) ? $mode : 'smart';
 
 		$info = @getimagesize( $file_path );
@@ -31,12 +35,12 @@ class WPST_Image_Analyzer {
 			return $this->default_profile( $mode, 'fallback' );
 		}
 
-		$width      = (int) $info[0];
-		$height     = (int) $info[1];
+		$width      = $px_width > 0 ? $px_width : (int) $info[0];
+		$height     = $px_height > 0 ? $px_height : (int) $info[1];
 		$mime       = (string) ( $info['mime'] ?? '' );
 		$megapixels = ( $width * $height ) / 1000000.0;
 
-		$metrics = $this->sample_image_metrics( $file_path, $mime, $width, $height );
+		$metrics = $this->sample_image_metrics( $file_path, $mime, $width, $height, $pixels );
 
 		$unique_colors   = (int) $metrics['unique_colors'];
 		$has_alpha       = (bool) $metrics['has_alpha'];
@@ -128,86 +132,93 @@ class WPST_Image_Analyzer {
 	}
 
 	/**
-	 * Sample a 64x64 pixel grid using GD (preferred for speed) or Imagick.
+	 * Sample a 64x64 pixel grid from a supplied pixel reader, or by decoding the file with GD.
 	 *
-	 * @param string $file_path Image path.
-	 * @param string $mime      MIME type.
-	 * @param int    $width     Original width.
-	 * @param int    $height    Original height.
+	 * @param string        $file_path Image path.
+	 * @param string        $mime      MIME type.
+	 * @param int           $width     Width.
+	 * @param int           $height    Height.
+	 * @param callable|null $pixels    Optional pixel reader returning GD-style ARGB integers.
 	 * @return array{unique_colors: int, has_alpha: bool, mean_edge_delta: float}
 	 */
-	private function sample_image_metrics( string $file_path, string $mime, int $width, int $height ): array {
-		if ( function_exists( 'imagecreatetruecolor' ) ) {
+	private function sample_image_metrics( string $file_path, string $mime, int $width, int $height, ?callable $pixels = null ): array {
+		if ( null === $pixels && function_exists( 'imagecreatetruecolor' ) ) {
 			$src = $this->load_gd_image( $file_path, $mime );
 			if ( $src ) {
 				if ( function_exists( 'imagepalettetotruecolor' ) && ! imageistruecolor( $src ) ) {
 					imagepalettetotruecolor( $src );
 				}
-				$sample_w = min( 64, max( 8, $width ) );
-				$sample_h = min( 64, max( 8, $height ) );
-
-				$buckets   = array();
-				$has_alpha = false;
-				$deltas    = 0.0;
-				$pairs     = 0;
-
-				// Direct stride sampling on the full-resolution image avoids box-filter blurring of high-frequency texture.
-				$step_x = max( 1, (int) floor( $width / $sample_w ) );
-				$step_y = max( 1, (int) floor( $height / $sample_h ) );
-
-				for ( $sy = 0; $sy < $sample_h; $sy++ ) {
-					$y = min( $height - 1, $sy * $step_y );
-					for ( $sx = 0; $sx < $sample_w; $sx++ ) {
-						$x    = min( $width - 1, $sx * $step_x );
-						$rgba = imagecolorat( $src, $x, $y );
-						$a    = ( $rgba >> 24 ) & 0x7F;
-						$r    = ( $rgba >> 16 ) & 0xFF;
-						$g    = ( $rgba >> 8 ) & 0xFF;
-						$b    = $rgba & 0xFF;
-
-						if ( $a > 2 ) {
-							$has_alpha = true;
-						}
-
-						// Quantize into 5-bit per channel color buckets to measure true color variety.
-						$bucket             = ( ( $r >> 3 ) << 10 ) | ( ( $g >> 3 ) << 5 ) | ( $b >> 3 );
-						$buckets[ $bucket ] = true;
-
-						$y_luma = 0.299 * $r + 0.587 * $g + 0.114 * $b;
-
-						// Measure local high-frequency detail against immediate neighbors (+2px stride avoids 2x2 subsampling artifacts).
-						$nx = min( $width - 1, $x + 2 );
-						if ( $nx !== $x ) {
-							$nr     = imagecolorat( $src, $nx, $y );
-							$n_luma = 0.299 * ( ( $nr >> 16 ) & 0xFF ) + 0.587 * ( ( $nr >> 8 ) & 0xFF ) + 0.114 * ( $nr & 0xFF );
-							$deltas += abs( $y_luma - $n_luma );
-							++$pairs;
-						}
-						$ny = min( $height - 1, $y + 2 );
-						if ( $ny !== $y ) {
-							$nd     = imagecolorat( $src, $x, $ny );
-							$d_luma = 0.299 * ( ( $nd >> 16 ) & 0xFF ) + 0.587 * ( ( $nd >> 8 ) & 0xFF ) + 0.114 * ( $nd & 0xFF );
-							$deltas += abs( $y_luma - $d_luma );
-							++$pairs;
-						}
-					}
-				}
-
-				// PHP 8.5 safe: never call imagedestroy(); simply unset resources.
-				unset( $src );
-
-				return array(
-					'unique_colors'   => count( $buckets ),
-					'has_alpha'       => $has_alpha,
-					'mean_edge_delta' => $pairs > 0 ? ( $deltas / $pairs ) : 12.0,
-				);
+				$pixels = static function ( int $x, int $y ) use ( $src ): int {
+					return imagecolorat( $src, $x, $y );
+				};
 			}
 		}
 
+		if ( null === $pixels || $width <= 0 || $height <= 0 ) {
+			return array(
+				'unique_colors'   => 256,
+				'has_alpha'       => 'image/png' === $mime,
+				'mean_edge_delta' => 12.0,
+			);
+		}
+
+		$sample_w = min( 64, max( 8, $width ) );
+		$sample_h = min( 64, max( 8, $height ) );
+
+		$buckets   = array();
+		$has_alpha = false;
+		$deltas    = 0.0;
+		$pairs     = 0;
+
+		// Direct stride sampling on the full-resolution image avoids box-filter blurring of high-frequency texture.
+		$step_x = max( 1, (int) floor( $width / $sample_w ) );
+		$step_y = max( 1, (int) floor( $height / $sample_h ) );
+
+		for ( $sy = 0; $sy < $sample_h; $sy++ ) {
+			$y = min( $height - 1, $sy * $step_y );
+			for ( $sx = 0; $sx < $sample_w; $sx++ ) {
+				$x    = min( $width - 1, $sx * $step_x );
+				$rgba = $pixels( $x, $y );
+				$a    = ( $rgba >> 24 ) & 0x7F;
+				$r    = ( $rgba >> 16 ) & 0xFF;
+				$g    = ( $rgba >> 8 ) & 0xFF;
+				$b    = $rgba & 0xFF;
+
+				if ( $a > 2 ) {
+					$has_alpha = true;
+				}
+
+				// Quantize into 5-bit per channel color buckets to measure true color variety.
+				$bucket             = ( ( $r >> 3 ) << 10 ) | ( ( $g >> 3 ) << 5 ) | ( $b >> 3 );
+				$buckets[ $bucket ] = true;
+
+				$y_luma = 0.299 * $r + 0.587 * $g + 0.114 * $b;
+
+				// Measure local high-frequency detail against immediate neighbors (+2px stride avoids 2x2 subsampling artifacts).
+				$nx = min( $width - 1, $x + 2 );
+				if ( $nx !== $x ) {
+					$nr      = $pixels( $nx, $y );
+					$n_luma  = 0.299 * ( ( $nr >> 16 ) & 0xFF ) + 0.587 * ( ( $nr >> 8 ) & 0xFF ) + 0.114 * ( $nr & 0xFF );
+					$deltas += abs( $y_luma - $n_luma );
+					++$pairs;
+				}
+				$ny = min( $height - 1, $y + 2 );
+				if ( $ny !== $y ) {
+					$nd      = $pixels( $x, $ny );
+					$d_luma  = 0.299 * ( ( $nd >> 16 ) & 0xFF ) + 0.587 * ( ( $nd >> 8 ) & 0xFF ) + 0.114 * ( $nd & 0xFF );
+					$deltas += abs( $y_luma - $d_luma );
+					++$pairs;
+				}
+			}
+		}
+
+		// PHP 8.5 safe: never call imagedestroy(); simply drop references.
+		unset( $src, $pixels );
+
 		return array(
-			'unique_colors'   => 256,
-			'has_alpha'       => 'image/png' === $mime,
-			'mean_edge_delta' => 12.0,
+			'unique_colors'   => count( $buckets ),
+			'has_alpha'       => $has_alpha,
+			'mean_edge_delta' => $pairs > 0 ? ( $deltas / $pairs ) : 12.0,
 		);
 	}
 
