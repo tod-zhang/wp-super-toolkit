@@ -855,6 +855,17 @@ body.wpst-screen #wpfooter {
 	color: var(--wpst-muted);
 }
 
+.wpst-row-label > .wpst-risk {
+	align-self: flex-start;
+	margin-top: 4px;
+	padding: 4px 8px;
+	border-radius: var(--wpst-radius-sm);
+	background: var(--wpst-warning-soft);
+	color: var(--wpst-warning);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
 .wpst-row > .wpst-textarea {
 	flex: 1 1 320px;
 	max-width: 440px;

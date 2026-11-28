@@ -60,7 +60,7 @@ $wpst_switch = static function ( string $name, bool $checked, string $label ): s
 /**
  * One "label + description | switch" settings row.
  */
-$wpst_toggle_row = static function ( string $name, bool $checked, string $title, string $desc = '', string $badge = '' ) use ( $wpst_switch ): void {
+$wpst_toggle_row = static function ( string $name, bool $checked, string $title, string $desc = '', string $badge = '', string $risk = '' ) use ( $wpst_switch ): void {
 	$allowed = array(
 		'code'   => array(),
 		'strong' => array(),
@@ -71,6 +71,9 @@ $wpst_toggle_row = static function ( string $name, bool $checked, string $title,
 	echo '<div class="wpst-row-label"><strong>' . wp_kses( $title, $allowed ) . ( $badge ? ' ' . wp_kses( $badge, $allowed ) : '' ) . '</strong>';
 	if ( '' !== $desc ) {
 		echo '<span>' . wp_kses( $desc, $allowed ) . '</span>';
+	}
+	if ( '' !== $risk ) {
+		echo '<span class="wpst-risk"><span aria-hidden="true">⚠</span> ' . wp_kses( $risk, $allowed ) . '</span>';
 	}
 	echo '</div>';
 	echo $wpst_switch( $name, $checked, wp_strip_all_tags( $title ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside closure.
@@ -837,13 +840,13 @@ $nav_sections = array(
 				<section class="wpst-card">
 					<div class="wpst-card-head"><h2>HTML 与 CSS</h2></div>
 					<?php $wpst_toggle_row( 'minify_html', ! empty( $perf_settings['minify_html'] ), '压缩 HTML', '会保护 pre / script / style / code 中的内容。' ); ?>
-					<?php $wpst_toggle_row( 'minify_css', ! empty( $perf_settings['minify_css'] ), '压缩本地 CSS', '自动修正相对 url() 路径。' ); ?>
-					<?php $wpst_toggle_row( 'async_css', ! empty( $perf_settings['async_css'] ), '异步加载 CSS', '消除渲染阻塞；建议配合下方关键 CSS 防止闪烁。' ); ?>
+					<?php $wpst_toggle_row( 'minify_css', ! empty( $perf_settings['minify_css'] ), '压缩本地 CSS', '自动修正相对 url() 路径。', '', '低风险：极少数写法特殊的样式表压缩后可能显示异常，出现时关闭此项即可。' ); ?>
+					<?php $wpst_toggle_row( 'async_css', ! empty( $perf_settings['async_css'] ), '异步加载 CSS', '消除渲染阻塞；建议配合下方关键 CSS 防止闪烁。', '', '可能影响样式：未填关键 CSS 时，页面会先以无样式状态闪现（FOUC）并出现布局跳动。' ); ?>
 					<div class="wpst-row">
 						<div class="wpst-row-label"><label for="wpst-pf-ccss">关键路径 CSS</label><span>可选，内联到页头的首屏样式。</span></div>
 						<textarea id="wpst-pf-ccss" name="critical_css" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['critical_css'] ?? '' ) ); ?></textarea>
 					</div>
-					<?php $wpst_toggle_row( 'rucss_enabled', ! empty( $perf_settings['rucss_enabled'] ), '移除未使用的 CSS', '可能误删动态添加的样式，建议先在测试站验证并配合白名单。', $wpst_badge( '实验性', 'purple' ) ); ?>
+					<?php $wpst_toggle_row( 'rucss_enabled', ! empty( $perf_settings['rucss_enabled'] ), '移除未使用的 CSS', '建议先在测试站验证，并把动态类名加入白名单。', $wpst_badge( '实验性', 'purple' ), '高风险，可能影响样式：由 JS 动态添加的类（菜单展开、弹窗、轮播、登录后才出现的元素）的样式可能被误删。' ); ?>
 					<div data-wpst-depends="rucss_enabled" class="wpst-sub">
 						<div class="wpst-field">
 							<label for="wpst-pf-rucss">保留的选择器（正则，每行一条）</label>
@@ -857,15 +860,15 @@ $nav_sections = array(
 						<h2>JavaScript</h2>
 						<p>开启后若页面功能异常，把对应脚本加入排除列表即可。</p>
 					</div>
-					<?php $wpst_toggle_row( 'minify_js', ! empty( $perf_settings['minify_js'] ), '压缩本地 JS' ); ?>
-					<?php $wpst_toggle_row( 'defer_js', ! empty( $perf_settings['defer_js'] ), '延迟解析外部 JS（Defer）', '为外链脚本加上 defer 属性。' ); ?>
+					<?php $wpst_toggle_row( 'minify_js', ! empty( $perf_settings['minify_js'] ), '压缩本地 JS', '', '', '可能导致功能异常：个别写法特殊的脚本（如含引号的正则）压缩后可能报错，出现时关闭此项或改用已压缩的 .min.js。' ); ?>
+					<?php $wpst_toggle_row( 'defer_js', ! empty( $perf_settings['defer_js'] ), '延迟解析外部 JS（Defer）', '为外链脚本加上 defer 属性。', '', '可能导致功能异常：依赖这些库的内联脚本可能提前执行而报错，把对应库加入下方排除列表即可。' ); ?>
 					<div data-wpst-depends="defer_js" class="wpst-sub">
 						<div class="wpst-field">
 							<label for="wpst-pf-dfx">Defer 排除列表（每行一个关键词）</label>
 							<textarea id="wpst-pf-dfx" name="defer_js_exclude" rows="2" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['defer_js_exclude'] ?? '' ) ); ?></textarea>
 						</div>
 					</div>
-					<?php $wpst_toggle_row( 'delay_js', ! empty( $perf_settings['delay_js'] ), '延迟执行 JS 直到用户交互', '首次滚动、点击或按键时才执行脚本，对 PageSpeed 得分提升明显。', $wpst_badge( '提分明显', 'success' ) ); ?>
+					<?php $wpst_toggle_row( 'delay_js', ! empty( $perf_settings['delay_js'] ), '延迟执行 JS 直到用户交互', '访客首次滚动、点击、触摸、按键或移动鼠标时立即执行脚本；无人交互时按兜底超时执行。对 PageSpeed 得分提升明显。', $wpst_badge( '提分明显', 'success' ), '可能导致首屏功能延后：首屏轮播、由 JS 渲染的内容、聊天挂件和统计会等到交互后才运行。首屏依赖的脚本请加入排除列表。' ); ?>
 					<div data-wpst-depends="delay_js" class="wpst-sub">
 						<div class="wpst-field">
 							<label for="wpst-pf-dlx">排除的脚本（每行一个 URL 或关键词）</label>

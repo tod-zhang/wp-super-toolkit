@@ -493,7 +493,10 @@ class WPST_HTML_Optimizer {
 		}
 
 		$css = (string) preg_replace( '/\s+/', ' ', $css );
-		$css = (string) preg_replace( '/\s*([{}:;,>+~])\s*/', '$1', $css );
+		// Leave spaces around `+`/`-` (required inside calc()) and before `:`
+		// (`.a :hover` is a descendant selector, unlike `.a:hover`).
+		$css = (string) preg_replace( '/\s*([{};,>~])\s*/', '$1', $css );
+		$css = (string) preg_replace( '/:\s+/', ':', $css );
 		$css = str_replace( ';}', '}', $css );
 		return trim( $css );
 	}
@@ -958,6 +961,11 @@ class WPST_HTML_Optimizer {
 
 		$has_delayed = false;
 
+		// WordPress prints a handle's data/inline code as separate tags (`{handle}-js-extra`,
+		// `-js-before`, `-js-after`). When the main script is excluded from Delay JS, keep
+		// those companions un-delayed too, or the excluded script runs without its config.
+		$delay_excl_handles = $delay_js ? $this->find_excluded_script_handles( $html, $delay_excl ) : array();
+
 		$html = (string) preg_replace_callback(
 			'#<script\b([^>]*)>(.*?)</script>#is',
 			function ( array $m ) use (
@@ -968,6 +976,7 @@ class WPST_HTML_Optimizer {
 				$delay_js,
 				$defer_excl,
 				$delay_excl,
+				$delay_excl_handles,
 				$js_dir,
 				$js_url,
 				&$has_delayed
@@ -1020,8 +1029,15 @@ class WPST_HTML_Optimizer {
 				// 2. Delay JS Execution (WP Rocket signature feature).
 				if ( $delay_js ) {
 					$excluded = false;
-					$haystack = $src . "\n" . $body;
+					$script_id = preg_match( '/\bid=["\']([^"\']+)["\']/i', $attrs, $im ) ? $im[1] : '';
+					if ( '' !== $script_id && preg_match( '/^(.+)-js(?:-extra|-before|-after)?$/', $script_id, $hm ) && isset( $delay_excl_handles[ $hm[1] ] ) ) {
+						$excluded = true;
+					}
+					$haystack = $src . "\n" . $script_id . "\n" . $body;
 					foreach ( $delay_excl as $ex ) {
+						if ( $excluded ) {
+							break;
+						}
 						if ( '' !== $ex && stripos( $haystack, $ex ) !== false ) {
 							$excluded = true;
 							break;
@@ -1059,11 +1075,72 @@ class WPST_HTML_Optimizer {
 		// Inject compact interaction-driven Delay JS bootstrapper before </body>.
 		if ( $has_delayed && stripos( $html, '</body>' ) !== false ) {
 			$ms     = $delay_timeout * 1000;
-			$loader = '<script data-wpst-no-delay="1">(function(){var loaded=false,ev=["keydown","mousemove","touchmove","touchstart","touchend","wheel","scroll"];function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.removeEventListener(e,run,{passive:true});});var list=Array.prototype.slice.call(document.querySelectorAll("script[type=\'wpstlazyloadscript\']"));(function next(i){if(i>=list.length){window.dispatchEvent(new Event("wpst-scripts-loaded"));return;}var old=list[i],s=document.createElement("script");Array.prototype.forEach.call(old.attributes,function(a){if(a.name==="type")return;if(a.name==="data-wpst-src"){s.src=a.value;}else{s.setAttribute(a.name,a.value);}});if(s.src){s.onload=s.onerror=function(){next(i+1);};old.parentNode.replaceChild(s,old);}else{s.text=old.textContent;old.parentNode.replaceChild(s,old);next(i+1);}})(0);}ev.forEach(function(e){window.addEventListener(e,run,{passive:true,once:true});});' . ( $ms > 0 ? "setTimeout(run,{$ms});" : '' ) . '})();</script>';
+			$loader = '<script data-wpst-no-delay="1">' . $this->delay_js_loader( $ms ) . '</script>';
 			$html   = (string) preg_replace( '#</body>#i', $loader . "\n</body>", $html, 1 );
 		}
 
 		return $html;
+	}
+
+	/**
+	 * Handles (`foo` for `<script id="foo-js" src=...>`) of external scripts excluded from Delay JS.
+	 *
+	 * @param string   $html       HTML document.
+	 * @param string[] $delay_excl Exclusion keywords.
+	 * @return array<string, true>
+	 */
+	private function find_excluded_script_handles( string $html, array $delay_excl ): array {
+		$handles = array();
+		if ( empty( $delay_excl ) || ! preg_match_all( '#<script\b([^>]*)>#i', $html, $tags ) ) {
+			return $handles;
+		}
+		foreach ( $tags[1] as $attrs ) {
+			if ( ! preg_match( '/\bsrc=["\']([^"\']+)["\']/i', $attrs, $sm ) || ! preg_match( '/\bid=["\']([^"\']+)-js["\']/i', $attrs, $im ) ) {
+				continue;
+			}
+			$haystack = html_entity_decode( $sm[1], ENT_QUOTES ) . "\n" . $im[1] . '-js';
+			foreach ( $delay_excl as $ex ) {
+				if ( '' !== $ex && stripos( $haystack, $ex ) !== false ) {
+					$handles[ $im[1] ] = true;
+					break;
+				}
+			}
+		}
+		return $handles;
+	}
+
+	/**
+	 * Interaction-driven Delay JS bootstrapper (inline JS, no wrapper tag).
+	 *
+	 * - Any first interaction (scroll, pointer, touch, key, mouse move) runs the delayed
+	 *   scripts immediately and in document order; `$ms` > 0 adds a no-interaction fallback.
+	 *   Chrome fires a synthetic zero-movement `mousemove` after load (also in Lighthouse),
+	 *   which is ignored so it does not count as an interaction.
+	 * - Delayed scripts usually run after `DOMContentLoaded`/`load` already fired. Handlers
+	 *   they register for those events would never run, so while they execute, such
+	 *   registrations are captured and invoked once all delayed scripts have finished.
+	 *   Events that have not fired yet are left to fire normally (no double calls).
+	 *
+	 * @param int $ms Fallback timeout in milliseconds (0 = interaction only).
+	 * @return string
+	 */
+	private function delay_js_loader( int $ms ): string {
+		$js = <<<'JS'
+(function(){var loaded=false,winLoaded=document.readyState==="complete",ev=["keydown","mousedown","mousemove","pointerdown","touchmove","touchstart","touchend","wheel","scroll"],queue=[],patched=[];
+window.addEventListener("load",function(){winLoaded=true;});
+function fired(t,n){if(n==="DOMContentLoaded")return document.readyState!=="loading";if(n==="load"&&t===window)return winLoaded;return false;}
+function patch(t){var orig=t.addEventListener;patched.push([t,orig]);t.addEventListener=function(n,f,o){if(f&&fired(t,n)){queue.push([t,n,f]);return;}return orig.call(this,n,f,o);};}
+function unpatch(){patched.forEach(function(p){p[0].addEventListener=p[1];});}
+function flush(){for(var i=0;i<queue.length;i++){var q=queue[i];try{var e=new Event(q[1]);if(typeof q[2]==="function"){q[2].call(q[0],e);}else if(q[2].handleEvent){q[2].handleEvent(e);}}catch(err){setTimeout(function(){throw err;});}}queue=[];unpatch();window.dispatchEvent(new Event("wpst-scripts-loaded"));}
+function trigger(e){if(e&&e.type==="mousemove"&&!e.movementX&&!e.movementY)return;run();}
+function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.removeEventListener(e,trigger,{passive:true});});patch(document);patch(window);var list=Array.prototype.slice.call(document.querySelectorAll("script[type='wpstlazyloadscript']"));(function next(i){if(i>=list.length){flush();return;}var old=list[i],s=document.createElement("script");Array.prototype.forEach.call(old.attributes,function(a){if(a.name==="type")return;if(a.name==="data-wpst-src"){s.src=a.value;}else{s.setAttribute(a.name,a.value);}});if(s.src){s.async=false;s.onload=s.onerror=function(){next(i+1);};old.parentNode.replaceChild(s,old);}else{s.text=old.textContent;old.parentNode.replaceChild(s,old);next(i+1);}})(0);}
+ev.forEach(function(e){window.addEventListener(e,trigger,{passive:true});});
+JS;
+		$js = str_replace( "\n", '', $js );
+		if ( $ms > 0 ) {
+			$js .= 'setTimeout(run,' . $ms . ');';
+		}
+		return $js . '})();';
 	}
 
 	/**

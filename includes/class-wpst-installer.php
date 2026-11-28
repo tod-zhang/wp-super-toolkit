@@ -315,9 +315,12 @@ class WPST_Installer {
 				'minify_js'           => true,
 				'defer_js'            => true,
 				'defer_js_exclude'    => "jquery.min.js\njquery.js",
-				'delay_js'            => false,
+				// On by default for new installs (existing sites keep their saved choice).
+				// Interaction runs scripts immediately; the timeout is only a fallback for
+				// visitors who never interact, so analytics and JS-rendered content still load.
+				'delay_js'            => true,
 				'delay_js_timeout'    => 10,
-				'delay_js_exclude'    => "jquery.min.js\njquery.js\nwp-includes/js/dist",
+				'delay_js_exclude'    => self::default_delay_js_exclusions(),
 				'lazyload_images'     => true,
 				'lazyload_iframes'    => true,
 				'lazyload_skip_first' => 2,
@@ -346,6 +349,56 @@ class WPST_Installer {
 				add_option( $key, $value );
 			}
 		}
+
+		// Existing sites keep their Delay JS on/off choice, but an untouched exclusion
+		// list from older versions is upgraded so the consent-banner exclusions are in
+		// place whenever Delay JS is (or later gets) switched on.
+		$perf = get_option( 'wpst_performance_settings', array() );
+		if ( is_array( $perf ) && isset( $perf['delay_js_exclude'] ) && "jquery.min.js\njquery.js\nwp-includes/js/dist" === $perf['delay_js_exclude'] ) {
+			$perf['delay_js_exclude'] = self::default_delay_js_exclusions();
+			update_option( 'wpst_performance_settings', $perf );
+		}
+	}
+
+	/**
+	 * Default Delay JS exclusion keywords (one per line), matched against a
+	 * script's src, inline body and id.
+	 *
+	 * Kept conservative so Delay JS can be on by default without breaking sites:
+	 * jQuery core (inline scripts everywhere depend on it), WordPress core
+	 * packages, and cookie-consent / CMP banners, which must show and block
+	 * trackers before any interaction for GDPR compliance.
+	 *
+	 * @return string
+	 */
+	public static function default_delay_js_exclusions(): string {
+		return implode(
+			"\n",
+			array(
+				// jQuery core + migrate.
+				'jquery.min.js',
+				'jquery.js',
+				'jquery-migrate',
+				// WordPress core packages (wp.i18n, wp.hooks, ...).
+				'wp-includes/js/dist',
+				// Cookie consent / CMP banners.
+				'cookie-law-info',
+				'cookieyes',
+				'cookie-notice',
+				'complianz',
+				'cmplz',
+				'cookiebot',
+				'consent.cookiebot.com',
+				'iubenda',
+				'borlabs-cookie',
+				'otSDKStub',
+				'cookielaw.org',
+				'usercentrics',
+				'termly',
+				'gdpr-cookie-compliance',
+				'real-cookie-banner',
+			)
+		);
 	}
 
 	/**
