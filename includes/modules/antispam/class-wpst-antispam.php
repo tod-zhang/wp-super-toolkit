@@ -15,6 +15,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WPST_Antispam {
 
 	public const OPTION       = 'wpst_antispam_settings';
+
+	/**
+	 * Keys of removed rules (1.3.3: "must contain Chinese" and "block Cyrillic").
+	 *
+	 * @var string[]
+	 */
+	public const LEGACY_KEYS = array( 'require_cjk', 'block_cyrillic' );
 	public const STATS_OPTION = 'wpst_antispam_stats';
 
 	/** Honeypot field name: looks like a normal field to bots, hidden from people. */
@@ -57,8 +64,7 @@ class WPST_Antispam {
 			'max_links_count'   => 3,
 			'blocklist'         => false,
 			'blocklist_terms'   => '',
-			'require_cjk'       => false,
-			'block_cyrillic'    => false,
+			'block_chinese'     => false,
 			'rate_limit'        => false,
 			'rate_limit_seconds' => 60,
 			'protect_login'     => false,
@@ -73,7 +79,16 @@ class WPST_Antispam {
 	 */
 	public function get_settings(): array {
 		$saved = get_option( self::OPTION, array() );
-		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::defaults() );
+		$saved = is_array( $saved ) ? $saved : array();
+
+		// Drop settings of removed rules so they never come back to life.
+		$legacy = array_intersect_key( $saved, array_flip( self::LEGACY_KEYS ) );
+		if ( $legacy ) {
+			$saved = array_diff_key( $saved, $legacy );
+			update_option( self::OPTION, $saved );
+		}
+
+		return wp_parse_args( $saved, self::defaults() );
 	}
 
 	/**
@@ -297,13 +312,9 @@ class WPST_Antispam {
 			}
 		}
 
-		// 5. Language rules.
-		$text = $author . ' ' . $content;
-		if ( ! empty( $s['block_cyrillic'] ) && preg_match( '/\p{Cyrillic}/u', $text ) ) {
-			return array( 'verdict' => $bad, 'reason' => 'cyrillic' );
-		}
-		if ( ! empty( $s['require_cjk'] ) && ! preg_match( '/\p{Han}/u', $content ) ) {
-			return array( 'verdict' => $bad, 'reason' => 'no_cjk' );
+		// 5. Language rule: any Chinese character in the name or content is spam.
+		if ( ! empty( $s['block_chinese'] ) && preg_match( '/\p{Han}/u', $author . ' ' . $content ) ) {
+			return array( 'verdict' => $bad, 'reason' => 'chinese' );
 		}
 
 		// 6. Too many links: hold for moderation instead of marking spam.

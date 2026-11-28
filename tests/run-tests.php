@@ -1771,7 +1771,7 @@ $def = WPST_Antispam::defaults();
 
 // Defaults: only checks that can never block a real visitor are on.
 $risky_off = true;
-foreach ( array( 'min_time', 'js_token', 'max_links', 'blocklist', 'require_cjk', 'block_cyrillic', 'rate_limit', 'protect_login', 'protect_forms' ) as $k ) {
+foreach ( array( 'min_time', 'js_token', 'max_links', 'blocklist', 'block_chinese', 'rate_limit', 'protect_login', 'protect_forms' ) as $k ) {
 	$risky_off = $risky_off && false === $def[ $k ];
 }
 wpst_assert( $risky_off && true === $def['honeypot'] && true === $def['disable_pingbacks'] && 'spam' === $def['spam_action'], 'Defaults: honeypot + pingback off ON, every rule that may affect real visitors OFF, spam queue action' );
@@ -1813,10 +1813,18 @@ update_option( 'wpst_antispam_settings', array_merge( $def, array( 'blocklist' =
 wpst_assert( 'blocklist' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Best CASINO bonus' ) ), array(), '1.2.3.4' )['reason'], 'Blocklist keyword (case-insensitive) -> spam' );
 wpst_assert( 'blocklist' === $as->evaluate( $cd, array(), '9.9.9.9' )['reason'], 'Blocklist IP -> spam' );
 
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'block_chinese' => true ) ) );
+$en = array_merge( $cd, array( 'comment_author' => 'John', 'comment_content' => 'Great article' ) );
+wpst_assert( '' === $as->evaluate( $en, array(), '1.2.3.4' )['verdict'], 'block_chinese lets English comments through' );
+wpst_assert( 'chinese' === $as->evaluate( $cd, array(), '1.2.3.4' )['reason'], 'block_chinese blocks Chinese content' );
+wpst_assert( 'chinese' === $as->evaluate( array_merge( $en, array( 'comment_author' => '张三' ) ), array(), '1.2.3.4' )['reason'], 'block_chinese blocks Chinese author name' );
+wpst_assert( '' === $as->evaluate( array_merge( $en, array( 'comment_content' => 'Привет' ) ), array(), '1.2.3.4' )['verdict'], 'Cyrillic is no longer blocked' );
+
+// Saved settings of the removed rules are purged and ignored.
 update_option( 'wpst_antispam_settings', array_merge( $def, array( 'require_cjk' => true, 'block_cyrillic' => true ) ) );
-wpst_assert( 'no_cjk' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Great article' ) ), array(), '1.2.3.4' )['reason'], 'require_cjk blocks English-only comment' );
-wpst_assert( 'cyrillic' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Привет 你好' ) ), array(), '1.2.3.4' )['reason'], 'block_cyrillic blocks Cyrillic' );
-wpst_assert( '' === $as->evaluate( $cd, array(), '1.2.3.4' )['verdict'], 'Chinese comment passes language rules' );
+wpst_assert( '' === $as->evaluate( $en, array(), '1.2.3.4' )['verdict'], 'Legacy require_cjk / block_cyrillic no longer block anything' );
+$saved = get_option( 'wpst_antispam_settings' );
+wpst_assert( ! isset( $saved['require_cjk'] ) && ! isset( $saved['block_cyrillic'] ), 'Legacy language keys removed from the saved option' );
 
 update_option( 'wpst_antispam_settings', array_merge( $def, array( 'rate_limit' => true, 'rate_limit_seconds' => 60 ) ) );
 $_SERVER['REMOTE_ADDR'] = '5.6.7.8';

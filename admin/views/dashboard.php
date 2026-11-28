@@ -1204,8 +1204,7 @@ $nav_sections = array(
 						<textarea id="wpst-as-bl" name="blocklist_terms" rows="5" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $antispam_settings['blocklist_terms'] ?? '' ) ); ?></textarea>
 					</div>
 				</div>
-				<?php $wpst_toggle_row( 'require_cjk', ! empty( $antispam_settings['require_cjk'] ), '评论必须包含中文', '不含任何汉字的评论判为垃圾评论。', '', '只写英文或其他语言的真人访客会被拦截。' ); ?>
-				<?php $wpst_toggle_row( 'block_cyrillic', ! empty( $antispam_settings['block_cyrillic'] ), '拦截含俄文字母的评论', '名称或内容含西里尔字母的评论判为垃圾评论。', '', '俄语等使用西里尔字母的访客会被拦截。' ); ?>
+				<?php $wpst_toggle_row( 'block_chinese', ! empty( $antispam_settings['block_chinese'] ), '拦截含中文的评论', '名称或内容含任何汉字的评论判为垃圾评论，适合英文站。', '', '用中文留言的真人访客会被拦截；中文站请勿开启。' ); ?>
 				<?php $wpst_toggle_row( 'rate_limit', ! empty( $antispam_settings['rate_limit'] ), '同一 IP 评论频率限制', '同一 IP 在设定时间内只能发表一条评论。访客 IP 按「安全防护 → 访客 IP 来源」识别。', '', '共用网络（公司、学校）的访客可能被暂时限制。' ); ?>
 				<?php if ( WPST_Security::cloudflare_source_mismatch( (string) $sec_settings['ip_source'] ) ) : ?>
 					<div class="wpst-alert is-warning" role="status">
