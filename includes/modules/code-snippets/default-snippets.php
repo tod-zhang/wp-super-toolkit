@@ -60,33 +60,4 @@ add_filter(
 PHP
 		,
 	),
-	array(
-		'key'         => 'caos_gtag_async',
-		'name'        => 'CAOS gtag.js async',
-		'description' => 'Load the locally hosted GA4 gtag.js with async so it no longer blocks first render.',
-		'scope'       => 'front-end',
-		'priority'    => 10,
-		'active'      => 1,
-		'code'        => <<<'PHP'
-// 给 CAOS 本地托管的 GA4 gtag.js 加上 async，避免阻塞首屏渲染（改善移动端 LCP）。
-// 只处理 CAOS 的脚本或 gtag.js；未安装 CAOS 时不会匹配任何脚本，等同于无操作。
-add_filter(
-	'script_loader_tag',
-	static function ( $tag, $handle, $src ) {
-		$is_caos = false !== stripos( (string) $handle, 'caos' );
-		$is_gtag = false !== stripos( (string) $src, 'gtag' );
-		if ( ! $is_caos && ! $is_gtag ) {
-			return $tag;
-		}
-		if ( preg_match( '/<script\b[^>]*\s(?:async|defer)\b/i', $tag ) ) {
-			return $tag;
-		}
-		return preg_replace( '/<script\b(?=[^>]*\ssrc=)/i', '<script async', $tag, 1 );
-	},
-	10,
-	3
-);
-PHP
-		,
-	),
 );
