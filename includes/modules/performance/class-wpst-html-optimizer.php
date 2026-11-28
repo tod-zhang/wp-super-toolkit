@@ -157,7 +157,10 @@ class WPST_HTML_Optimizer {
 			return $html;
 		}
 
-		$optimized = $this->optimize_html( $html );
+		// Logged-in users never get cached pages, so skip the CPU-heavy CSS/JS/minify stages for them
+		// (also avoids breaking the admin bar and front-end editors with deferred/delayed scripts).
+		$light     = function_exists( 'is_user_logged_in' ) && is_user_logged_in();
+		$optimized = $this->optimize_html( $html, array( 'light' => $light ) );
 
 		if ( $this->page_cache->is_cacheable_request() ) {
 			$this->page_cache->store( $optimized );
@@ -178,6 +181,7 @@ class WPST_HTML_Optimizer {
 		$site_url = rtrim( (string) ( $context['site_url'] ?? home_url() ), '/' );
 		$abspath  = rtrim( (string) ( $context['abspath'] ?? ABSPATH ), '/\\' );
 		$uploads  = $context['uploads'] ?? null;
+		$light    = ! empty( $context['light'] );
 
 		// 1. CDN URL Rewrite.
 		if ( ! empty( $settings['cdn_enabled'] ) && ! empty( $settings['cdn_cname'] ) ) {
@@ -211,12 +215,12 @@ class WPST_HTML_Optimizer {
 		}
 
 		// 6. CSS Optimization: Minify local CSS, Optional RUCSS Unused CSS stripper, Async CSS, Critical CSS.
-		if ( ! empty( $settings['minify_css'] ) || ! empty( $settings['rucss_enabled'] ) || ! empty( $settings['async_css'] ) || ! empty( $settings['critical_css'] ) ) {
+		if ( ! $light && ( ! empty( $settings['minify_css'] ) || ! empty( $settings['rucss_enabled'] ) || ! empty( $settings['async_css'] ) || ! empty( $settings['critical_css'] ) ) ) {
 			$html = $this->optimize_css( $html, $settings, $site_url, $abspath );
 		}
 
 		// 7. JS Optimization: Minify local JS, Defer JS, Delay JS Execution.
-		if ( ! empty( $settings['minify_js'] ) || ! empty( $settings['defer_js'] ) || ! empty( $settings['delay_js'] ) ) {
+		if ( ! $light && ( ! empty( $settings['minify_js'] ) || ! empty( $settings['defer_js'] ) || ! empty( $settings['delay_js'] ) ) ) {
 			$html = $this->optimize_js( $html, $settings, $site_url, $abspath );
 		}
 
@@ -233,7 +237,7 @@ class WPST_HTML_Optimizer {
 		}
 
 		// 9. Safe HTML Minification.
-		if ( ! empty( $settings['minify_html'] ) ) {
+		if ( ! $light && ! empty( $settings['minify_html'] ) ) {
 			$html = $this->minify_html( $html );
 		}
 
@@ -285,7 +289,7 @@ class WPST_HTML_Optimizer {
 
 		return (string) preg_replace_callback(
 			'#<img\b[^>]*>#i',
-			static function ( array $m ) use ( $site_url, $abspath ): string {
+			function ( array $m ) use ( $site_url, $abspath ): string {
 				$tag = $m[0];
 				if ( preg_match( '/\bwidth=/i', $tag ) && preg_match( '/\bheight=/i', $tag ) ) {
 					return $tag;
@@ -302,12 +306,8 @@ class WPST_HTML_Optimizer {
 					return $tag;
 				}
 
-				$file = $abspath . $rel;
-				if ( ! is_readable( $file ) ) {
-					return $tag;
-				}
-				$info = @getimagesize( $file );
-				if ( ! is_array( $info ) || empty( $info[0] ) || empty( $info[1] ) ) {
+				$info = $this->get_image_dimensions( $abspath . $rel );
+				if ( null === $info ) {
 					return $tag;
 				}
 
@@ -323,6 +323,44 @@ class WPST_HTML_Optimizer {
 			},
 			$html
 		);
+	}
+
+	/**
+	 * Resolve an image's pixel size with layered caching.
+	 *
+	 * 1. Per-request memo (the same image often appears several times per page).
+	 * 2. WordPress object cache (persistent when Redis/Memcached is installed).
+	 * 3. getimagesize() on disk as the last resort.
+	 *
+	 * @param string $file Absolute file path.
+	 * @return array{0: int, 1: int}|null
+	 */
+	private function get_image_dimensions( string $file ): ?array {
+		static $memo = array();
+		if ( array_key_exists( $file, $memo ) ) {
+			return $memo[ $file ];
+		}
+
+		$key = md5( $file . '|' . (string) @filemtime( $file ) );
+		if ( function_exists( 'wp_cache_get' ) ) {
+			$hit = wp_cache_get( $key, 'wpst_img_dims' );
+			if ( is_array( $hit ) ) {
+				return $memo[ $file ] = $hit;
+			}
+		}
+
+		$dims = null;
+		if ( is_readable( $file ) ) {
+			$info = @getimagesize( $file );
+			if ( is_array( $info ) && ! empty( $info[0] ) && ! empty( $info[1] ) ) {
+				$dims = array( (int) $info[0], (int) $info[1] );
+			}
+		}
+
+		if ( null !== $dims && function_exists( 'wp_cache_set' ) ) {
+			wp_cache_set( $key, $dims, 'wpst_img_dims', DAY_IN_SECONDS );
+		}
+		return $memo[ $file ] = $dims;
 	}
 
 	/**
@@ -473,8 +511,21 @@ class WPST_HTML_Optimizer {
 	 * @param array<int, string> $safelist Regex patterns of classes/selectors to always keep.
 	 * @return string Trimmed CSS.
 	 */
-	public function filter_unused_css( string $css, string $html, array $safelist = array() ): string {
-		// Collect tokens used in the HTML document (strip <style> and <script> first).
+	public function filter_unused_css( string $css, string $html, array $safelist = array(), ?array $used = null ): string {
+		$used = $used ?? $this->extract_used_selectors( $html );
+		$css  = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
+		return $this->filter_css_block( $css, $used['tags'], $used['ids'], $used['classes'], $safelist );
+	}
+
+	/**
+	 * Collect tag names, IDs and classes used in an HTML document (ignoring <script>/<style> bodies).
+	 *
+	 * Computed once per page and shared by every stylesheet RUCSS processes.
+	 *
+	 * @param string $html Rendered HTML document.
+	 * @return array{tags: array<string, bool>, ids: array<string, bool>, classes: array<string, bool>}
+	 */
+	public function extract_used_selectors( string $html ): array {
 		$clean_html = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $html );
 
 		$used_tags    = array( 'html' => true, 'body' => true, '*' => true );
@@ -501,8 +552,38 @@ class WPST_HTML_Optimizer {
 			}
 		}
 
-		$css = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
-		return $this->filter_css_block( $css, $used_tags, $used_ids, $used_classes, $safelist );
+		ksort( $used_tags );
+		ksort( $used_ids );
+		ksort( $used_classes );
+
+		return array(
+			'tags'    => $used_tags,
+			'ids'     => $used_ids,
+			'classes' => $used_classes,
+		);
+	}
+
+	/**
+	 * Read a cached RUCSS result, or compute and store it.
+	 *
+	 * @param string   $key     Cache key (already unique for input CSS + used selectors + safelist).
+	 * @param callable $compute Produces the trimmed CSS on a miss.
+	 * @return string
+	 */
+	private function rucss_cached( string $key, callable $compute ): string {
+		$dir  = ( '' !== $this->min_dir_override ? rtrim( $this->min_dir_override, '/\\' ) : WP_CONTENT_DIR . '/cache/wpst-min' ) . '/rucss';
+		$file = $dir . '/' . md5( $key ) . '.css';
+		if ( is_readable( $file ) ) {
+			return (string) file_get_contents( $file );
+		}
+		$out = (string) $compute();
+		if ( is_dir( $dir ) || @mkdir( $dir, 0755, true ) ) {
+			$tmp = $file . '.tmp.' . uniqid( '', true );
+			if ( false !== @file_put_contents( $tmp, $out ) && ! @rename( $tmp, $file ) ) {
+				@unlink( $tmp );
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -661,22 +742,29 @@ class WPST_HTML_Optimizer {
 		$minify_css = ! empty( $settings['minify_css'] );
 		$rucss      = ! empty( $settings['rucss_enabled'] );
 		$async_css  = ! empty( $settings['async_css'] );
-		$safelist   = array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['rucss_safelist'] ?? '' ) ) ?: array() ) );
+		$safelist   = array_values( array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['rucss_safelist'] ?? '' ) ) ?: array() ) ) );
+		$used       = $rucss ? $this->extract_used_selectors( $html ) : null;
+		$used_hash  = null !== $used ? md5( serialize( $used ) . '|' . implode( "\n", $safelist ) ) : '';
 
 		// Apply RUCSS / minification to inline <style> tags when enabled.
 		if ( $rucss || $minify_css ) {
 			$html = (string) preg_replace_callback(
 				'#<style\b([^>]*)>(.*?)</style>#is',
-				function ( array $m ) use ( $html, $rucss, $minify_css, $safelist ): string {
+				function ( array $m ) use ( $rucss, $minify_css, $safelist, $used, $used_hash ): string {
 					$attrs = $m[1];
 					$css   = $m[2];
 					if ( stripos( $attrs, 'wpst-critical-css' ) !== false ) {
 						return $m[0];
 					}
 					if ( $rucss ) {
-						$css = $this->filter_unused_css( $css, $html, $safelist );
-					}
-					if ( $minify_css ) {
+						$css = $this->rucss_cached(
+							'inline|' . md5( $css ) . '|' . $used_hash . '|' . ( $minify_css ? 1 : 0 ),
+							function () use ( $css, $safelist, $used, $minify_css ): string {
+								$out = $this->filter_unused_css( $css, '', $safelist, $used );
+								return $minify_css ? $this->minify_css_string( $out ) : $out;
+							}
+						);
+					} elseif ( $minify_css ) {
 						$css = $this->minify_css_string( $css );
 					}
 					return '<style' . $attrs . '>' . $css . '</style>';
@@ -693,7 +781,7 @@ class WPST_HTML_Optimizer {
 
 			$html = (string) preg_replace_callback(
 				'#<link\b[^>]*rel=["\']stylesheet["\'][^>]*>#i',
-				function ( array $m ) use ( $html, $site_url, $abspath, $minify_css, $rucss, $async_css, $safelist, $css_dir, $css_url ): string {
+				function ( array $m ) use ( $site_url, $abspath, $minify_css, $rucss, $async_css, $safelist, $css_dir, $css_url, $used, $used_hash ): string {
 					$tag = $m[0];
 					if ( ! preg_match( '/\bhref=["\']([^"\']+)["\']/i', $tag, $hm ) ) {
 						return $tag;
@@ -711,9 +799,13 @@ class WPST_HTML_Optimizer {
 
 					if ( '' !== $local_file && is_readable( $local_file ) && str_ends_with( strtolower( $local_file ), '.css' ) ) {
 						if ( $rucss ) {
-							$raw     = (string) file_get_contents( $local_file );
-							$trimmed = $this->filter_unused_css( $raw, $html, $safelist );
-							$trimmed = $this->minify_css_string( $trimmed, dirname( $clean ) );
+							$trimmed = $this->rucss_cached(
+								'file|' . $local_file . '|' . (string) @filemtime( $local_file ) . '|' . $used_hash,
+								function () use ( $local_file, $safelist, $used, $clean ): string {
+									$raw = (string) file_get_contents( $local_file );
+									return $this->minify_css_string( $this->filter_unused_css( $raw, '', $safelist, $used ), dirname( $clean ) );
+								}
+							);
 							return '<style class="wpst-rucss" data-orig="' . esc_attr( basename( $local_file ) ) . '">' . $trimmed . '</style>';
 						}
 

@@ -3,6 +3,8 @@
  * WP Super Toolkit Static Page Cache Drop-in (WP_SUPER_TOOLKIT_ADVANCED_CACHE).
  *
  * Served before WordPress loads the database for sub-2ms static HTML delivery.
+ *
+ * WPST_DROPIN_VERSION 2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -29,7 +31,7 @@ define( 'WP_SUPER_TOOLKIT_ADVANCED_CACHE', true );
 
 	// Bypass logged-in users, WooCommerce cart sessions, comment authors, and custom cookies.
 	$bypass_cookies = array_merge(
-		array( 'wordpress_logged_in_', 'wp-postpass_', 'comment_author_', 'wordpress_no_cache' ),
+		array( 'wordpress_logged_in_', 'wp-postpass_', 'comment_author_', 'wordpress_no_cache', 'woocommerce_items_in_cart' ),
 		is_array( $config['excluded_cookies'] ?? null ) ? $config['excluded_cookies'] : array()
 	);
 
@@ -105,13 +107,38 @@ define( 'WP_SUPER_TOOLKIT_ADVANCED_CACHE', true );
 		return;
 	}
 
-	$accept_enc = (string) ( $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '' );
+	$mtime = (int) filemtime( $html_file );
+	$etag  = '"' . dechex( $mtime ) . '-' . dechex( (int) filesize( $html_file ) ) . ( $mobile ? '-m' : '' ) . '"';
+
 	header( 'X-WPST-Cache: HIT' );
 	header( 'Content-Type: text/html; charset=UTF-8' );
+	header( 'Vary: Accept-Encoding' . ( ! empty( $config['mobile_cache'] ) ? ', User-Agent' : '' ) );
+	header( 'Last-Modified: ' . gmdate( 'D, d M Y H:i:s', $mtime ) . ' GMT' );
+	header( 'ETag: ' . $etag );
+	// Browsers may keep the page but must revalidate (cheap 304) so purges show up immediately.
+	header( 'Cache-Control: no-cache' );
 
-	if ( stripos( $accept_enc, 'gzip' ) !== false && is_readable( $gz_file ) ) {
+	// Conditional request: answer 304 Not Modified without a body.
+	$inm = trim( (string) ( $_SERVER['HTTP_IF_NONE_MATCH'] ?? '' ) );
+	$ims = (string) ( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ?? '' );
+	$not_modified = '' !== $inm
+		? in_array( $etag, array_map( static fn( $t ) => trim( str_replace( 'W/', '', $t ) ), explode( ',', $inm ) ), true )
+		: ( '' !== $ims && false !== strtotime( $ims ) && strtotime( $ims ) >= $mtime );
+	if ( $not_modified ) {
+		http_response_code( 304 );
+		exit;
+	}
+
+	$accept_enc = (string) ( $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '' );
+	$br_file    = $html_file . '.br';
+
+	if ( stripos( $accept_enc, 'br' ) !== false && is_readable( $br_file ) && ! ini_get( 'zlib.output_compression' ) ) {
+		header( 'Content-Encoding: br' );
+		header( 'Content-Length: ' . (int) filesize( $br_file ) );
+		readfile( $br_file );
+	} elseif ( stripos( $accept_enc, 'gzip' ) !== false && is_readable( $gz_file ) && ! ini_get( 'zlib.output_compression' ) ) {
 		header( 'Content-Encoding: gzip' );
-		header( 'Vary: Accept-Encoding' );
+		header( 'Content-Length: ' . (int) filesize( $gz_file ) );
 		readfile( $gz_file );
 	} else {
 		readfile( $html_file );

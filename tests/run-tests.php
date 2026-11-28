@@ -937,12 +937,120 @@ wpst_assert( is_string( $cached_file ) && file_exists( $cached_file ) && file_ex
 wpst_assert( true === $page_cache->is_cacheable_request( '/perf-demo/?utm_source=x&fbclid=123' ), 'Ignored marketing query params (utm_source/fbclid) remain cacheable' );
 wpst_assert( false === $page_cache->is_cacheable_request( '/cart/view' ), 'Excluded /cart/* URL bypasses cache' );
 
+// 6b. Response-level cache guards.
+wpst_assert( false === $page_cache->is_cacheable_response( 500, array() ) && false === $page_cache->is_cacheable_response( 301, array() ), 'Non-200 responses (500/301) are never cached' );
+wpst_assert( false === $page_cache->is_cacheable_response( 200, array( 'Content-Type: application/json' ) ), 'Non-HTML responses are never cached' );
+wpst_assert( false === $page_cache->is_cacheable_response( 200, array( 'Cache-Control: no-store, private' ) ), 'Responses marked private/no-store are never cached' );
+wpst_assert( true === $page_cache->is_cacheable_response( 200, array( 'Content-Type: text/html; charset=UTF-8' ) ), 'Plain 200 HTML response is cacheable' );
+
+// 6c. Tree purge clears pagination but never the whole host by accident.
+$home_file  = $page_cache->store( $out_html, '/', 'example.com', true );
+$cat_file   = $page_cache->store( $out_html, '/category/news/', 'example.com', true );
+$cat_p2     = $page_cache->store( $out_html, '/category/news/page/2/', 'example.com', true );
+$home_p2    = $page_cache->store( $out_html, '/page/2/', 'example.com', true );
+$page_cache->purge_tree( 'https://example.com/category/news/' );
+$page_cache->purge_tree( 'https://example.com/' );
+wpst_assert( ! file_exists( (string) $cat_file ) && ! file_exists( (string) $cat_p2 ) && ! file_exists( (string) $cat_p2 . '.gz' ), 'purge_tree removes a term archive and all its paginated pages (+ .gz)' );
+wpst_assert( file_exists( (string) $cached_file ) && file_exists( (string) $home_p2 ), 'purge_tree on site root does not wipe unrelated pages' );
+$purge_urls = $page_cache->get_post_purge_urls( 101 );
+wpst_assert( in_array( 'https://example.com/', $purge_urls['exact'], true ) && in_array( 'https://example.com/page/', $purge_urls['tree'], true ), 'Post purge list covers homepage and its pagination' );
+$page_cache->on_save_post_purge( 101 );
+wpst_assert( ! file_exists( (string) $home_file ) && ! file_exists( (string) $home_p2 ), 'Saving a post purges the homepage and /page/N/ archive pages' );
+
+// 6d. Server rules: Nginx must honour the bypass flag, both servers serve pre-compressed files.
+$nginx = $page_cache->get_nginx_cache_rules();
+wpst_assert( str_contains( $nginx, 'try_files $wpst_cache_file' ) && str_contains( $nginx, 'if ($wpst_skip = 0)' ), 'Nginx try_files only serves cache when bypass conditions are not met' );
+wpst_assert( str_contains( $nginx, 'gzip on;' ) && str_contains( $nginx, 'gzip_static on;' ) && str_contains( $nginx, 'gzip_vary on;' ), 'Nginx snippet enables gzip, gzip_vary and gzip_static' );
+wpst_assert( str_contains( $nginx, '"^/cart/.*"' ) && str_contains( $nginx, 'woocommerce_items_in_cart' ), 'Nginx snippet includes excluded URLs and cart cookie bypass' );
+$apache = $page_cache->get_apache_cache_rules();
+wpst_assert( str_contains( $apache, 'index-https.html.gz [L]' ) && str_contains( $apache, 'index-https.html.br [L]' ) && str_contains( $apache, '<IfModule mod_filter.c>' ) && str_contains( $apache, 'application/rss+xml' ), 'Apache rules serve .br/.gz directly and use mod_filter with extended MIME list' );
+wpst_assert( 1 === preg_match( '/RewriteCond %\{REQUEST_URI\} \^\/cart\/\.\* \[NC,OR\]\nRewriteCond %\{REQUEST_URI\} \^\/checkout\/\.\* \[NC\]\nRewriteRule \.\* - \[E=WPST_SKIP:1\]/', $apache ), 'Apache skip conditions are OR-chained with the last condition un-ORed' );
+wpst_assert( ! str_contains( $apache, 'HTTP_USER_AGENT' ), 'Apache rules do not filter mobile UAs while separate mobile cache is off' );
+$perf_tmp                 = get_option( 'wpst_performance_settings' );
+$perf_tmp['mobile_cache'] = true;
+update_option( 'wpst_performance_settings', $perf_tmp );
+wpst_assert( str_contains( $page_cache->get_apache_cache_rules(), 'HTTP_USER_AGENT' ) && str_contains( $page_cache->get_nginx_cache_rules(), '$http_user_agent' ), 'With mobile cache on, server rules hand mobile visitors to PHP (no desktop page for phones)' );
+$perf_tmp['mobile_cache'] = false;
+update_option( 'wpst_performance_settings', $perf_tmp );
+$page_cache->write_config_file();
+wpst_assert( str_contains( (string) @file_get_contents( $page_cache->get_cache_root() . '/.htaccess' ), 'AddEncoding gzip .gz' ), 'Cache dir .htaccess lets Apache send .gz files with correct encoding' );
+
+// 6d2. Automatic .htaccess sync (Apache/LiteSpeed).
+$ht_path = $tmp_env . '/htaccess-test';
+file_put_contents( $ht_path, "# custom top\nOptions -Indexes\n\n# BEGIN WordPress\nRewriteEngine On\n# END WordPress\n" );
+$ht_res  = $page_cache->sync_htaccess( $ht_path, true );
+$ht_body = (string) file_get_contents( $ht_path );
+$ht_pos  = strpos( $ht_body, '# BEGIN WP Super Toolkit Performance & Cache' );
+wpst_assert( $ht_res['ok'] && $ht_res['changed'] && false !== $ht_pos && $ht_pos < strpos( $ht_body, '# BEGIN WordPress' ) && str_contains( $ht_body, 'Options -Indexes' ), '.htaccess rules auto-inserted before # BEGIN WordPress, custom rules kept' );
+wpst_assert( file_exists( $ht_path . '.wpst-backup' ), '.htaccess backup written before modification' );
+$ht_again = $page_cache->sync_htaccess( $ht_path, true );
+wpst_assert( $ht_again['ok'] && ! $ht_again['changed'] && 1 === substr_count( (string) file_get_contents( $ht_path ), '# BEGIN WP Super Toolkit Performance & Cache' ), '.htaccess sync is idempotent (no duplicate blocks)' );
+$perf_tmp               = get_option( 'wpst_performance_settings' );
+$perf_tmp['page_cache'] = false;
+update_option( 'wpst_performance_settings', $perf_tmp );
+$page_cache->sync_htaccess( $ht_path, true );
+$ht_off = (string) file_get_contents( $ht_path );
+wpst_assert( ! str_contains( $ht_off, 'WP Super Toolkit' ) && str_contains( $ht_off, '# BEGIN WordPress' ) && str_contains( $ht_off, 'Options -Indexes' ), 'Turning page cache off removes only our .htaccess block' );
+$perf_tmp['page_cache'] = true;
+update_option( 'wpst_performance_settings', $perf_tmp );
+wpst_assert( ! $page_cache->sync_htaccess( $ht_path )['changed'] || $page_cache->is_apache_like(), 'No .htaccess writes on non-Apache servers' );
+
+// 6e. Drop-in: gzip delivery and 304 revalidation (run in a child PHP process).
+$dropin_runner = $tmp_env . '/dropin-runner.php';
+file_put_contents( $dropin_runner, '<?php
+define( "ABSPATH", ' . var_export( ABSPATH, true ) . ' );
+define( "WP_CONTENT_DIR", ' . var_export( WP_CONTENT_DIR, true ) . ' );
+$_SERVER["REQUEST_METHOD"] = "GET";
+$_SERVER["REQUEST_URI"] = "/perf-demo/";
+$_SERVER["HTTP_HOST"] = "example.com";
+$_SERVER["HTTPS"] = "on";
+$_SERVER["HTTP_ACCEPT_ENCODING"] = "gzip";
+if ( isset( $argv[1] ) ) { $_SERVER["HTTP_IF_NONE_MATCH"] = $argv[1]; }
+register_shutdown_function( function () { fwrite( STDERR, "CODE:" . http_response_code() ); } );
+ob_start();
+include WP_CONTENT_DIR . "/advanced-cache.php";
+' );
+$page_cache->deploy_advanced_cache();
+$cached_file = $page_cache->store( $out_html, '/perf-demo/', 'example.com', true );
+$run_dropin  = static function ( string $etag = '' ) use ( $dropin_runner ): array {
+	$cmd = escapeshellarg( PHP_BINARY ) . ' -d html_errors=0 ' . escapeshellarg( $dropin_runner ) . ( '' !== $etag ? ' ' . escapeshellarg( $etag ) : '' ) . ' 2>&1';
+	return array( (string) shell_exec( $cmd ) );
+};
+$dropin_out = $run_dropin()[0];
+wpst_assert( str_contains( $dropin_out, "\x1f\x8b\x08" ) && ! str_contains( $dropin_out, 'CODE:304' ), 'Drop-in serves the pre-compressed .gz file to gzip-capable clients' );
+$etag_val   = '"' . dechex( (int) filemtime( (string) $cached_file ) ) . '-' . dechex( (int) filesize( (string) $cached_file ) ) . '"';
+$dropin_304 = $run_dropin( $etag_val )[0];
+wpst_assert( str_contains( $dropin_304, 'CODE:304' ) && ! str_contains( $dropin_304, "\x1f\x8b" ), 'Drop-in answers 304 Not Modified with no body when ETag matches' );
+wpst_assert( str_contains( (string) file_get_contents( WP_CONTENT_DIR . '/advanced-cache.php' ), 'WPST_DROPIN_VERSION ' . WPST_Page_Cache::DROPIN_VERSION ), 'Deployed drop-in carries current version marker' );
+file_put_contents( WP_CONTENT_DIR . '/advanced-cache.php', "<?php\n// WP_SUPER_TOOLKIT_ADVANCED_CACHE old\n" );
+wpst_assert( true === $page_cache->maybe_upgrade_advanced_cache() && str_contains( (string) file_get_contents( WP_CONTENT_DIR . '/advanced-cache.php' ), 'WPST_DROPIN_VERSION' ), 'Outdated drop-in is upgraded automatically' );
+
+// 6f. RUCSS: selector extraction is shared and results are cached on disk.
+$used_sel = $html_opt->extract_used_selectors( $sample_html );
+wpst_assert( isset( $used_sel['classes']['hero'], $used_sel['tags']['img'] ) && ! isset( $used_sel['classes']['unused-xyz'] ), 'extract_used_selectors collects classes and tags used in the page' );
+$rucss_dir = WP_CONTENT_DIR . '/cache/wpst-min/rucss';
+$rucss_before = is_dir( $rucss_dir ) ? count( glob( $rucss_dir . '/*.css' ) ?: array() ) : 0;
+$out_again    = $html_opt->optimize_html( $sample_html );
+$rucss_after  = count( glob( $rucss_dir . '/*.css' ) ?: array() );
+wpst_assert( $rucss_before > 0 && $rucss_before === $rucss_after && $out_again === $out_html, 'Second render reuses cached RUCSS output (no new files, identical HTML)' );
+$light_html = $html_opt->optimize_html( $sample_html, array( 'light' => true ) );
+wpst_assert( str_contains( $light_html, 'regular html comment to strip' ) && str_contains( $light_html, 'assets/style.css' ) && str_contains( $light_html, 'loading="lazy"' ), 'Logged-in light pipeline skips CSS/JS/HTML minification but keeps lazyload' );
+
+// 6g. Preloader: purged URLs are queued for re-warming.
+update_option( 'wpst_preloader_status', array() );
+$q_len = $preloader->queue_urls( array( 'https://example.com/', 'https://example.com/category/news/' ) );
+$q_len = $preloader->queue_urls( array( 'https://example.com/' ) );
+wpst_assert( 2 === $q_len, 'Preloader de-duplicates re-warm queue for purged URLs' );
+
 // DB Cleaner test.
 $wpdb->insert( $wpdb->posts, array( 'post_title' => 'Rev', 'post_content' => '', 'post_type' => 'revision', 'post_status' => 'inherit' ) );
+$rev_id = (int) $wpdb->insert_id;
+$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $rev_id, 'meta_key' => '_rev_meta', 'meta_value' => 'x' ) );
 $db_cleaner = new WPST_DB_Cleaner();
 $counts_before = $db_cleaner->get_counts();
 $cleaned       = $db_cleaner->clean( array( 'revisions', 'optimize_tables' ) );
 wpst_assert( 1 === $counts_before['revisions'] && 1 === $cleaned['revisions'], 'DB Cleaner accurately counts and cleans post revisions' );
+wpst_assert( 0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = {$rev_id}" ), 'DB Cleaner removes orphaned postmeta of deleted revisions' );
 
 // =========================================================================
 // TEST 8: GitHub Releases One-Click Auto-Updater (`WPST_GitHub_Updater`)

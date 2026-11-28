@@ -44,8 +44,13 @@ class WPST_DB_Cleaner {
 			return;
 		}
 
+		$recurrence = 'daily' === $freq ? 'daily' : 'weekly';
+		// Frequency changed (e.g. daily -> weekly): drop the old event so the new interval applies.
+		if ( $next && function_exists( 'wp_get_schedule' ) && wp_get_schedule( 'wpst_db_scheduled_cleanup' ) !== $recurrence ) {
+			wp_clear_scheduled_hook( 'wpst_db_scheduled_cleanup' );
+			$next = false;
+		}
 		if ( ! $next ) {
-			$recurrence = 'daily' === $freq ? 'daily' : 'weekly';
 			wp_schedule_event( time() + 3600, $recurrence, 'wpst_db_scheduled_cleanup' );
 		}
 	}
@@ -93,21 +98,25 @@ class WPST_DB_Cleaner {
 		$now     = time();
 
 		if ( in_array( 'revisions', $targets, true ) ) {
-			$results['revisions'] = (int) $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE post_type = 'revision'" );
+			$results['revisions'] = $this->delete_posts_where( "post_type = 'revision'" );
 		}
 		if ( in_array( 'auto_drafts', $targets, true ) ) {
-			$results['auto_drafts'] = (int) $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE post_status = 'auto-draft'" );
+			$results['auto_drafts'] = $this->delete_posts_where( "post_status = 'auto-draft'" );
 		}
 		if ( in_array( 'trashed_posts', $targets, true ) ) {
-			$results['trashed_posts'] = (int) $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE post_status = 'trash'" );
+			$results['trashed_posts'] = $this->delete_posts_where( "post_status = 'trash'", true );
 		}
 		if ( in_array( 'spam_comments', $targets, true ) ) {
-			$results['spam_comments'] = (int) $wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_approved = 'spam'" );
+			$results['spam_comments'] = $this->delete_comments_where( 'spam' );
 		}
 		if ( in_array( 'trashed_comments', $targets, true ) ) {
-			$results['trashed_comments'] = (int) $wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_approved = 'trash'" );
+			$results['trashed_comments'] = $this->delete_comments_where( 'trash' );
 		}
-		if ( in_array( 'expired_transients', $targets, true ) ) {
+		if ( in_array( 'expired_transients', $targets, true ) && function_exists( 'delete_expired_transients' ) ) {
+			$before = $this->get_counts()['expired_transients'];
+			delete_expired_transients( true );
+			$results['expired_transients'] = $before;
+		} elseif ( in_array( 'expired_transients', $targets, true ) ) {
 			$expired = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST(option_value AS UNSIGNED) < %d",
@@ -130,8 +139,8 @@ class WPST_DB_Cleaner {
 			$results['all_transients'] = (int) $wpdb->query(
 				$wpdb->prepare(
 					"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
-					'_transient_%',
-					'_site_transient_%'
+					$wpdb->esc_like( '_transient_' ) . '%',
+					$wpdb->esc_like( '_site_transient_' ) . '%'
 				)
 			);
 		}
@@ -150,6 +159,27 @@ class WPST_DB_Cleaner {
 			$results['optimize_tables'] = $opt;
 		}
 
+		if ( in_array( 'optimize_fragmented_tables', $targets, true ) ) {
+			$opt  = 0;
+			$rows = $wpdb->get_results( $wpdb->prepare( 'SHOW TABLE STATUS LIKE %s', $wpdb->esc_like( $wpdb->prefix ) . '%' ), ARRAY_A );
+			if ( is_array( $rows ) ) {
+				foreach ( $rows as $row ) {
+					$free = (int) ( $row['Data_free'] ?? 0 );
+					$size = (int) ( $row['Data_length'] ?? 0 ) + (int) ( $row['Index_length'] ?? 0 );
+					// Only worth it with >= 10 MB reclaimable and >= 20% fragmentation.
+					if ( $free < 10 * 1024 * 1024 || $free < 0.2 * max( 1, $size ) ) {
+						continue;
+					}
+					$safe = preg_replace( '/[^a-zA-Z0-9_]/', '', (string) ( $row['Name'] ?? '' ) );
+					if ( '' !== $safe ) {
+						$wpdb->query( "OPTIMIZE TABLE `{$safe}`" );
+						++$opt;
+					}
+				}
+			}
+			$results['optimize_fragmented_tables'] = $opt;
+		}
+
 		update_option( 'wpst_db_cleaner_last_run', gmdate( 'Y-m-d H:i:s' ), false );
 		return $results;
 	}
@@ -160,6 +190,80 @@ class WPST_DB_Cleaner {
 	 * @return void
 	 */
 	public function run_scheduled_cleanup(): void {
-		$this->clean( array( 'revisions', 'auto_drafts', 'trashed_posts', 'spam_comments', 'trashed_comments', 'expired_transients', 'optimize_tables' ) );
+		// OPTIMIZE TABLE rebuilds InnoDB tables and can lock large tables for minutes,
+		// so the unattended run only optimizes tables with significant reclaimable space.
+		$this->clean( array( 'revisions', 'auto_drafts', 'trashed_posts', 'spam_comments', 'trashed_comments', 'expired_transients', 'optimize_fragmented_tables' ) );
+	}
+
+	/**
+	 * Delete posts matching a fixed WHERE clause in chunks, together with their metadata.
+	 *
+	 * @param string $where       Trusted, constant SQL condition on the posts table.
+	 * @param bool   $full_delete Use wp_delete_post() so terms, comments and attachments are cleaned too.
+	 * @return int Deleted post count.
+	 */
+	private function delete_posts_where( string $where, bool $full_delete = false ): int {
+		global $wpdb;
+		$deleted = 0;
+
+		for ( $guard = 0; $guard < 200; $guard++ ) {
+			$ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE {$where} LIMIT 500" ) );
+			if ( empty( $ids ) ) {
+				break;
+			}
+
+			if ( $full_delete && function_exists( 'wp_delete_post' ) ) {
+				foreach ( $ids as $id ) {
+					if ( wp_delete_post( $id, true ) ) {
+						++$deleted;
+					} else {
+						// Avoid looping forever on a post that refuses to delete.
+						$wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID = {$id}" );
+						++$deleted;
+					}
+				}
+				continue;
+			}
+
+			$in = implode( ',', $ids );
+			$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ({$in})" );
+			if ( ! empty( $wpdb->term_relationships ) ) {
+				$wpdb->query( "DELETE FROM {$wpdb->term_relationships} WHERE object_id IN ({$in})" );
+			}
+			$deleted += (int) $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID IN ({$in})" );
+			if ( function_exists( 'clean_post_cache' ) ) {
+				foreach ( $ids as $id ) {
+					clean_post_cache( $id );
+				}
+			}
+		}
+
+		return $deleted;
+	}
+
+	/**
+	 * Delete comments with the given status in chunks, together with their metadata.
+	 *
+	 * @param string $status `spam` or `trash`.
+	 * @return int Deleted comment count.
+	 */
+	private function delete_comments_where( string $status ): int {
+		global $wpdb;
+		$status  = 'spam' === $status ? 'spam' : 'trash';
+		$deleted = 0;
+
+		for ( $guard = 0; $guard < 200; $guard++ ) {
+			$ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT comment_ID FROM {$wpdb->comments} WHERE comment_approved = '{$status}' LIMIT 500" ) );
+			if ( empty( $ids ) ) {
+				break;
+			}
+			$in = implode( ',', $ids );
+			if ( ! empty( $wpdb->commentmeta ) ) {
+				$wpdb->query( "DELETE FROM {$wpdb->commentmeta} WHERE comment_id IN ({$in})" );
+			}
+			$deleted += (int) $wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_ID IN ({$in})" );
+		}
+
+		return $deleted;
 	}
 }
