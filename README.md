@@ -39,7 +39,7 @@
 7. **本机反垃圾评论（类 Akismet，无需 API 密钥）**
    - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。
    - 默认开启（不影响真人访客）：隐藏蜜罐字段、关闭 Trackback / Pingback；拦截的评论放入「垃圾评论」，误判可一键恢复。
-   - 可选规则（默认关闭）：最短提交时间、JavaScript 验证（兼容页面缓存）、链接数上限转待审、关键词 / 邮箱 / IP 黑名单、必须包含中文、拦截西里尔字母、同一 IP 频率限制、登录注册页与 Contact Form 7 / WPForms 蜜罐保护。
+   - 可选规则（默认关闭）：最短提交时间、JavaScript 验证（兼容页面缓存）、链接数上限转待审、关键词 / 邮箱 / IP 黑名单、拦截含中文的评论（适合英文站）、同一 IP 频率限制、登录注册页与 Contact Form 7 / WPForms 蜜罐保护。
 
 8. **基础安全防护（Security）**
    - 默认开启（不影响访客）：隐藏 WordPress 版本号、模糊登录错误提示、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`。
