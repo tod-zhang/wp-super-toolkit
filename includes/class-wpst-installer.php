@@ -42,6 +42,8 @@ class WPST_Installer {
 			'wpst_db_scheduled_cleanup',
 			'wpst_cache_rewarm_sitemap',
 			'wpst_image_opt_queue_run',
+			'wpst_image_bulk_run',
+			'wpst_af_bulk_run',
 		);
 
 		foreach ( $cron_hooks as $hook ) {

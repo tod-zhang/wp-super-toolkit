@@ -817,37 +817,100 @@
 	 * 7. Bulk auto featured image backfill
 	 * ------------------------------------------------------------------ */
 
+	function sleep(ms) {
+		return new Promise(function (r) { setTimeout(r, ms); });
+	}
+
+	function formatBytes(n) {
+		n = Number(n) || 0;
+		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+		let i = 0;
+		while (n >= 1024 && i < units.length - 1) {
+			n /= 1024;
+			i++;
+		}
+		return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : 1)) + ' ' + units[i];
+	}
+
+	/**
+	 * Drive a server-side bulk job: the server keeps working via WP-Cron, the page just
+	 * nudges it forward and shows progress. Reloading the page resumes the display.
+	 */
+	async function pollBulkJob(action, firstOp, render, shouldStop) {
+		let res = await ajaxCall(action, { op: firstOp });
+		let wasRunning = !!res.running;
+		render(res);
+		while (res.running && !(shouldStop && shouldStop())) {
+			// The step itself works for several seconds; a short pause avoids hammering when the cron worker holds the lock.
+			await sleep(1500);
+			if (shouldStop && shouldStop()) break;
+			res = await ajaxCall(action, { op: 'step' });
+			render(res);
+		}
+		return { res: res, wasRunning: wasRunning };
+	}
+
 	const bulkThumbBtn = document.getElementById('wpst-run-bulk-featured');
 	if (bulkThumbBtn) {
-		bulkThumbBtn.addEventListener('click', async function () {
-			const prog = document.getElementById('wpst-featured-progress');
-			const bar = prog.querySelector('.wpst-progress-bar');
-			const log = document.getElementById('wpst-featured-log');
-			const countEl = document.getElementById('wpst-missing-thumb-count');
-			const startTotal = parseInt(countEl.textContent || '0', 10) || 0;
-			prog.hidden = false;
-			bar.style.width = '0%';
-			let totalUpdated = 0;
+		const prog = document.getElementById('wpst-featured-progress');
+		const bar = prog.querySelector('.wpst-progress-bar');
+		const log = document.getElementById('wpst-featured-log');
+		const countEl = document.getElementById('wpst-missing-thumb-count');
+		const skippedBox = document.getElementById('wpst-featured-skipped');
+
+		const renderSkipped = function (st) {
+			const items = st.skipped_items || [];
+			if (!skippedBox) return;
+			if (!items.length) {
+				skippedBox.hidden = true;
+				skippedBox.innerHTML = '';
+				return;
+			}
+			skippedBox.innerHTML = '<p>以下文章正文没有图片，或图片不在媒体库中（外链图片需开启「下载外部图片」，也可设置一张兜底默认图片）：</p><ul>' +
+				items.map(function (it) {
+					const t = escapeHtml(it.title);
+					return '<li>' + (it.edit ? '<a href="' + escapeHtml(it.edit) + '" target="_blank" rel="noopener">' + t + '</a>' : t) + '</li>';
+				}).join('') + '</ul>' +
+				(st.skipped > items.length ? '<p>…另有 ' + (st.skipped - items.length) + ' 篇未列出</p>' : '');
+			skippedBox.hidden = false;
+		};
+
+		const renderThumb = function (st) {
+			countEl.textContent = String(st.missing);
+			const total = Number(st.total) || 0;
+			const checked = Math.max(0, total - (Number(st.remaining) || 0));
+			if (st.running) {
+				prog.hidden = false;
+				const pct = total > 0 ? Math.round((checked / total) * 100) : 100;
+				bar.style.width = Math.max(5, Math.min(100, pct)) + '%';
+				log.textContent = '后台处理中：已检查 ' + checked + ' / ' + total + ' 篇，补全 ' + st.updated + ' 篇，找不到可用图片 ' + st.skipped + ' 篇…';
+			} else if (st.finished) {
+				prog.hidden = false;
+				bar.style.width = '100%';
+				log.textContent = '上次运行完成：补全 ' + st.updated + ' 篇' + (st.skipped ? '，' + st.skipped + ' 篇正文里找不到可用图片，已跳过' : '') + '。';
+			}
+			renderSkipped(st);
+		};
+
+		const runThumb = async function (firstOp) {
 			await withBusy(bulkThumbBtn, async function () {
 				try {
-					while (true) {
-						const res = await ajaxCall('wpst_bulk_featured', {});
-						totalUpdated += res.updated;
-						countEl.textContent = String(res.remaining);
-						log.textContent = '本批处理 ' + res.processed + ' 篇，累计补全 ' + totalUpdated + ' 篇，剩余 ' + res.remaining + ' 篇…';
-						const pct = startTotal > 0 ? Math.round((1 - res.remaining / startTotal) * 100) : 100;
-						bar.style.width = Math.max(5, Math.min(100, pct)) + '%';
-						if (res.processed === 0 || res.remaining === 0) {
-							bar.style.width = '100%';
-							break;
-						}
+					const out = await pollBulkJob('wpst_bulk_featured', firstOp, renderThumb);
+					const st = out.res;
+					if (out.wasRunning && !st.running) {
+						toast('批量补全完成：补全 ' + st.updated + ' 篇' + (st.skipped ? '，跳过 ' + st.skipped + ' 篇' : ''));
 					}
-					toast('批量补全完成，共设置 ' + totalUpdated + ' 篇特色图片');
 				} catch (err) {
 					toast(err.message, true);
 				}
 			});
+		};
+
+		bulkThumbBtn.addEventListener('click', function () {
+			runThumb('start');
 		});
+		// Resume progress (or show last summary) after navigating away / reloading.
+		runThumb('status');
 	}
 
 	/* ------------------------------------------------------------------
@@ -857,41 +920,63 @@
 	const bulkImgBtn = document.getElementById('wpst-run-bulk-images');
 	const stopImgBtn = document.getElementById('wpst-stop-bulk-images');
 	if (bulkImgBtn) {
-		bulkImgBtn.addEventListener('click', async function () {
+		const prog = document.getElementById('wpst-img-progress');
+		const bar = prog.querySelector('.wpst-progress-bar');
+		const log = document.getElementById('wpst-img-bulk-log');
+
+		const renderImg = function (res) {
+			const st = res.stats || {};
+			document.getElementById('wpst-img-total').textContent = String(st.total_images || 0);
+			document.getElementById('wpst-img-done').textContent = String(st.optimized_images || 0);
+			document.getElementById('wpst-img-pending').textContent = String(st.pending_images || 0);
+			const savedEl = document.getElementById('wpst-img-saved');
+			if (savedEl) savedEl.textContent = formatBytes(st.saved_bytes);
+			prog.hidden = false;
+			const pct = st.total_images > 0 ? Math.round(((st.optimized_images + (st.failed_images || 0)) / st.total_images) * 100) : 100;
+			bar.style.width = pct + '%';
+			let line = (res.running ? '后台优化中：' : '') + '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）';
+			if (st.failed_images) line += '，' + st.failed_images + ' 张失败（可在媒体库重试）';
+			log.textContent = line;
+		};
+
+		const runImg = async function (firstOp) {
 			stopBulkImg = false;
 			bulkImgBtn.disabled = true;
 			if (stopImgBtn) stopImgBtn.hidden = false;
-			const prog = document.getElementById('wpst-img-progress');
-			const bar = prog.querySelector('.wpst-progress-bar');
-			const log = document.getElementById('wpst-img-bulk-log');
-			prog.hidden = false;
-
 			try {
-				while (!stopBulkImg) {
-					const res = await ajaxCall('wpst_bulk_optimize_images', {});
-					const st = res.stats || {};
-					document.getElementById('wpst-img-done').textContent = String(st.optimized_images || 0);
-					document.getElementById('wpst-img-pending').textContent = String(st.pending_images || 0);
-					const pct = st.total_images > 0 ? Math.round((st.optimized_images / st.total_images) * 100) : 100;
-					bar.style.width = pct + '%';
-					let line = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）';
-					if (st.failed_images) line += '，' + st.failed_images + ' 张失败（可在媒体库重试）';
-					log.textContent = line;
-					if (!res.processed || !st.pending_images) {
-						break;
-					}
+				const out = await pollBulkJob('wpst_bulk_optimize_images', firstOp, renderImg, function () { return stopBulkImg; });
+				if (stopBulkImg) {
+					toast('已暂停批量优化');
+				} else if (!out.res.running) {
+					toast('媒体库图片已全部优化完成');
 				}
-				toast(stopBulkImg ? '已暂停批量优化' : '媒体库图片已全部优化完成');
 			} catch (err) {
 				toast(err.message, true);
 			} finally {
 				bulkImgBtn.disabled = false;
 				if (stopImgBtn) stopImgBtn.hidden = true;
 			}
+		};
+
+		bulkImgBtn.addEventListener('click', function () {
+			runImg('start');
 		});
+		if (bulkImgBtn.getAttribute('data-running') === '1') {
+			runImg('status');
+		}
 	}
 	if (stopImgBtn) {
-		stopImgBtn.addEventListener('click', function () { stopBulkImg = true; });
+		stopImgBtn.addEventListener('click', async function () {
+			stopBulkImg = true;
+			stopImgBtn.disabled = true;
+			try {
+				await ajaxCall('wpst_bulk_optimize_images', { op: 'stop' });
+			} catch (err) {
+				toast(err.message, true);
+			} finally {
+				stopImgBtn.disabled = false;
+			}
+		});
 	}
 
 	// Media Library inline single-image buttons.

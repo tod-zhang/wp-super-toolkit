@@ -28,6 +28,8 @@ class WPST_Auto_Featured_Image {
 	 * @return void
 	 */
 	public function init(): void {
+		add_action( self::BULK_HOOK, array( $this, 'run_bulk_worker' ) );
+
 		$settings = $this->get_settings();
 		if ( empty( $settings['enabled'] ) ) {
 			return;
@@ -458,67 +460,269 @@ class WPST_Auto_Featured_Image {
 	}
 
 	/**
+	 * Meta key marking posts the current bulk run could not find any usable image for.
+	 */
+	const NO_IMAGE_META = '_wpst_af_no_image';
+
+	/** Option holding the server-side bulk backfill state (survives page reloads). */
+	const BULK_STATE_OPTION = 'wpst_af_bulk_state';
+
+	/** Lock so the cron worker and the admin page never run the same step twice. */
+	const BULK_LOCK_OPTION = 'wpst_af_bulk_lock';
+
+	/** Cron hook that keeps a bulk run going after the admin page is closed. */
+	const BULK_HOOK = 'wpst_af_bulk_run';
+
+	/** Maximum skipped posts remembered for the summary list. */
+	const SKIPPED_LIST_MAX = 300;
+
+	/**
 	 * Bulk backfill featured images for existing posts/pages missing `_thumbnail_id`.
 	 *
-	 * @param int $limit Batch size.
-	 * @return array{processed: int, updated: int, skipped: int, remaining: int}
+	 * Posts where no usable image can be resolved are marked with NO_IMAGE_META so the
+	 * next batch moves on instead of re-selecting them forever. Passing $reset = true
+	 * (first batch of a new run) clears those marks so every post is retried once,
+	 * e.g. after the default image or external sideload setting changed.
+	 *
+	 * @param int  $limit Batch size.
+	 * @param bool $reset Start a fresh run by clearing previous "no image" marks.
+	 * @return array{processed: int, updated: int, skipped: int, remaining: int, missing: int, unfillable: int, skipped_items: array<int, array{id: int, title: string, edit: string}>}
 	 */
-	public function process_bulk_batch( int $limit = 20 ): array {
+	public function process_bulk_batch( int $limit = 20, bool $reset = false ): array {
 		global $wpdb;
 		$settings   = $this->get_settings();
 		$post_types = is_array( $settings['post_types'] ) ? $settings['post_types'] : array( 'post', 'page' );
 		if ( empty( $post_types ) ) {
 			return array(
-				'processed' => 0,
-				'updated'   => 0,
-				'skipped'   => 0,
-				'remaining' => 0,
+				'processed'     => 0,
+				'updated'       => 0,
+				'skipped'       => 0,
+				'remaining'     => 0,
+				'missing'       => 0,
+				'unfillable'    => 0,
+				'skipped_items' => array(),
 			);
+		}
+
+		if ( $reset ) {
+			if ( function_exists( 'delete_post_meta_by_key' ) ) {
+				delete_post_meta_by_key( self::NO_IMAGE_META );
+			} else {
+				$wpdb->delete( $wpdb->postmeta, array( 'meta_key' => self::NO_IMAGE_META ) );
+			}
 		}
 
 		$placeholders = implode( ',', array_fill( 0, count( $post_types ), '%s' ) );
 		$params       = array_merge( $post_types, array( max( 1, $limit ) ) );
 
-		$sql = "SELECT p.ID
+		$sql = $this->pending_sql( $placeholders, 'p.ID' ) . ' ORDER BY p.ID DESC LIMIT %d';
+
+		$ids           = $wpdb->get_col( $wpdb->prepare( $sql, $params ) );
+		$processed     = 0;
+		$updated       = 0;
+		$skipped       = 0;
+		$skipped_items = array();
+		$started       = microtime( true );
+		$sideload      = ! empty( $settings['sideload_external'] );
+
+		if ( is_array( $ids ) ) {
+			foreach ( $ids as $post_id ) {
+				// External downloads can be slow; stop early so the AJAX request never times out.
+				if ( $processed > 0 && $sideload && ( microtime( true ) - $started ) > 20 ) {
+					break;
+				}
+				++$processed;
+				$post_id = (int) $post_id;
+				$post    = get_post( $post_id );
+				$att_id  = $post ? $this->resolve_first_image_attachment_id( $post, $sideload ) : 0;
+				if ( $att_id > 0 ) {
+					set_post_thumbnail( $post_id, $att_id );
+					delete_post_meta( $post_id, self::NO_IMAGE_META );
+					++$updated;
+					continue;
+				}
+
+				update_post_meta( $post_id, self::NO_IMAGE_META, '1' );
+				++$skipped;
+				$title = $post ? trim( (string) ( $post->post_title ?? '' ) ) : '';
+				$skipped_items[] = array(
+					'id'    => $post_id,
+					'title' => '' !== $title ? $title : sprintf( '#%d', $post_id ),
+					'edit'  => function_exists( 'admin_url' ) ? admin_url( 'post.php?post=' . $post_id . '&action=edit' ) : '',
+				);
+			}
+		}
+
+		$missing   = $this->count_missing_thumbnails();
+		$remaining = (int) $wpdb->get_var( $wpdb->prepare( $this->pending_sql( $placeholders, 'COUNT(p.ID)' ), $post_types ) );
+
+		return array(
+			'processed'     => $processed,
+			'updated'       => $updated,
+			'skipped'       => $skipped,
+			'remaining'     => $remaining,
+			'missing'       => $missing,
+			'unfillable'    => max( 0, $missing - $remaining ),
+			'skipped_items' => $skipped_items,
+		);
+	}
+
+	/**
+	 * Saved bulk state with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function get_bulk_state(): array {
+		$state = get_option( self::BULK_STATE_OPTION, array() );
+		return wp_parse_args(
+			is_array( $state ) ? $state : array(),
+			array(
+				'running'       => false,
+				'total'         => 0,
+				'updated'       => 0,
+				'skipped'       => 0,
+				'skipped_items' => array(),
+				'finished'      => 0,
+			)
+		);
+	}
+
+	/**
+	 * Start a background bulk run: forget earlier "no image" marks and retry every post once.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function start_bulk(): array {
+		if ( function_exists( 'delete_post_meta_by_key' ) ) {
+			delete_post_meta_by_key( self::NO_IMAGE_META );
+		} else {
+			global $wpdb;
+			$wpdb->delete( $wpdb->postmeta, array( 'meta_key' => self::NO_IMAGE_META ) );
+		}
+		update_option(
+			self::BULK_STATE_OPTION,
+			array(
+				'running'       => true,
+				'total'         => $this->count_missing_thumbnails(),
+				'updated'       => 0,
+				'skipped'       => 0,
+				'skipped_items' => array(),
+				'finished'      => 0,
+			),
+			false
+		);
+		$this->schedule_bulk_run( 1 );
+		return $this->bulk_step();
+	}
+
+	/**
+	 * Current bulk state for the admin page.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function bulk_status(): array {
+		global $wpdb;
+		$state            = $this->get_bulk_state();
+		$state['missing'] = $this->count_missing_thumbnails();
+		$post_types       = is_array( $this->get_settings()['post_types'] ) ? $this->get_settings()['post_types'] : array( 'post', 'page' );
+		$state['remaining'] = 0;
+		if ( ! empty( $post_types ) ) {
+			$placeholders       = implode( ',', array_fill( 0, count( $post_types ), '%s' ) );
+			$state['remaining'] = (int) $wpdb->get_var( $wpdb->prepare( $this->pending_sql( $placeholders, 'COUNT(p.ID)' ), $post_types ) );
+		}
+		return $state;
+	}
+
+	/**
+	 * Process batches for up to $time_budget seconds while a bulk run is active.
+	 *
+	 * @param int $time_budget Seconds to spend.
+	 * @return array<string, mixed>
+	 */
+	public function bulk_step( int $time_budget = 8 ): array {
+		$state = $this->get_bulk_state();
+		if ( empty( $state['running'] ) ) {
+			return $this->bulk_status();
+		}
+		$lock = (int) get_option( self::BULK_LOCK_OPTION, 0 );
+		if ( $lock > 0 && ( time() - $lock ) < 120 ) {
+			return $this->bulk_status();
+		}
+		update_option( self::BULK_LOCK_OPTION, time(), false );
+
+		$started = microtime( true );
+		try {
+			while ( ( microtime( true ) - $started ) < max( 1, $time_budget ) ) {
+				$res               = $this->process_bulk_batch( 20 );
+				$state['updated'] += (int) $res['updated'];
+				$state['skipped'] += (int) $res['skipped'];
+				$room              = self::SKIPPED_LIST_MAX - count( $state['skipped_items'] );
+				if ( $room > 0 && ! empty( $res['skipped_items'] ) ) {
+					$state['skipped_items'] = array_merge( $state['skipped_items'], array_slice( $res['skipped_items'], 0, $room ) );
+				}
+				if ( 0 === (int) $res['processed'] || 0 === (int) $res['remaining'] ) {
+					$state['running']  = false;
+					$state['finished'] = time();
+					break;
+				}
+			}
+		} finally {
+			update_option( self::BULK_STATE_OPTION, $state, false );
+			update_option( self::BULK_LOCK_OPTION, 0, false );
+		}
+
+		if ( ! empty( $state['running'] ) ) {
+			$this->schedule_bulk_run( 2 );
+		}
+		return $this->bulk_status();
+	}
+
+	/**
+	 * WP-Cron entry point for the bulk run.
+	 *
+	 * @return void
+	 */
+	public function run_bulk_worker(): void {
+		$this->bulk_step( 20 );
+	}
+
+	/**
+	 * Schedule the bulk worker if not already pending.
+	 *
+	 * @param int $delay Seconds from now.
+	 * @return void
+	 */
+	private function schedule_bulk_run( int $delay ): void {
+		if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( self::BULK_HOOK ) ) {
+			return;
+		}
+		wp_schedule_single_event( time() + $delay, self::BULK_HOOK );
+	}
+
+	/**
+	 * SQL selecting published posts that still lack a featured image and have not been
+	 * opted out or already found to have no usable image in the current run.
+	 *
+	 * @param string $placeholders Post type placeholders.
+	 * @param string $select       SELECT expression.
+	 * @return string
+	 */
+	private function pending_sql( string $placeholders, string $select ): string {
+		global $wpdb;
+		$no_image = self::NO_IMAGE_META;
+		return "SELECT {$select}
 				FROM {$wpdb->posts} p
 				LEFT JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id AND pm.meta_key = '_thumbnail_id'
 				LEFT JOIN {$wpdb->postmeta} sk ON p.ID = sk.post_id AND sk.meta_key = '_wpst_skip_auto_thumb'
+				LEFT JOIN {$wpdb->postmeta} ni ON p.ID = ni.post_id AND ni.meta_key = '{$no_image}'
 				WHERE p.post_status = 'publish'
 				  AND p.post_type IN ({$placeholders})
 				  AND (pm.meta_value IS NULL OR pm.meta_value = '' OR pm.meta_value = '0')
 				  AND (sk.meta_value IS NULL OR sk.meta_value != 'yes')
-				ORDER BY p.ID DESC
-				LIMIT %d";
-
-		$ids       = $wpdb->get_col( $wpdb->prepare( $sql, $params ) );
-		$processed = 0;
-		$updated   = 0;
-		$skipped   = 0;
-
-		if ( is_array( $ids ) ) {
-			foreach ( $ids as $post_id ) {
-				++$processed;
-				$post = get_post( (int) $post_id );
-				if ( ! $post ) {
-					++$skipped;
-					continue;
-				}
-				$att_id = $this->resolve_first_image_attachment_id( $post, ! empty( $settings['sideload_external'] ) );
-				if ( $att_id > 0 ) {
-					set_post_thumbnail( (int) $post_id, $att_id );
-					++$updated;
-				} else {
-					++$skipped;
-				}
-			}
-		}
-
-		return array(
-			'processed' => $processed,
-			'updated'   => $updated,
-			'skipped'   => $skipped,
-			'remaining' => max( 0, $this->count_missing_thumbnails() - $skipped ),
-		);
+				  AND ni.meta_value IS NULL";
 	}
 
 	/**

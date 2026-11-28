@@ -679,6 +679,8 @@ $nav_sections = array(
 			<div class="wpst-card-body">
 				<div class="wpst-progress" id="wpst-featured-progress" hidden><div class="wpst-progress-bar"></div></div>
 				<p id="wpst-featured-log" class="wpst-log" aria-live="polite"></p>
+				<div id="wpst-featured-skipped" class="wpst-log wpst-featured-skipped" hidden></div>
+				<p class="wpst-log">批量任务在服务器后台运行，可以离开或刷新本页，回来后会自动显示进度。</p>
 				<div><button type="button" class="wpst-btn is-primary" id="wpst-run-bulk-featured">扫描并批量补全</button></div>
 			</div>
 		</section>
@@ -709,8 +711,9 @@ $nav_sections = array(
 				</div>
 				<div class="wpst-progress" id="wpst-img-progress" hidden><div class="wpst-progress-bar"></div></div>
 				<p id="wpst-img-bulk-log" class="wpst-log" aria-live="polite"></p>
+				<p class="wpst-log">批量任务在服务器后台运行，可以离开或刷新本页，回来后会自动显示进度。</p>
 				<div class="wpst-head-actions">
-					<button type="button" class="wpst-btn is-primary" id="wpst-run-bulk-images">开始批量优化</button>
+					<button type="button" class="wpst-btn is-primary" id="wpst-run-bulk-images" data-running="<?php echo ! empty( $img_bulk_running ) ? '1' : '0'; ?>">开始批量优化</button>
 					<button type="button" class="wpst-btn" id="wpst-stop-bulk-images" hidden>暂停</button>
 				</div>
 			</div>
