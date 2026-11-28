@@ -2,7 +2,7 @@
 
 一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 六大核心模块
+## 七大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -35,6 +35,11 @@
    - JS 压缩、Defer JS、**Delay JS Execution**（延迟执行 JS 直到用户首次交互）。
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
+
+7. **本机反垃圾评论（类 Akismet，无需 API 密钥）**
+   - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。
+   - 默认开启（不影响真人访客）：隐藏蜜罐字段、关闭 Trackback / Pingback；拦截的评论放入「垃圾评论」，误判可一键恢复。
+   - 可选规则（默认关闭）：最短提交时间、JavaScript 验证（兼容页面缓存）、链接数上限转待审、关键词 / 邮箱 / IP 黑名单、必须包含中文、拦截西里尔字母、同一 IP 频率限制、登录注册页与 Contact Form 7 / WPForms 蜜罐保护。
 
 ## 旧站平滑切换指南（零迁移）
 

@@ -264,6 +264,7 @@ class WPST_Installer {
 				'auto_featured_image' => true,
 				'image_optimizer'     => true,
 				'performance'         => true,
+				'antispam'            => true,
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall'        => false,
@@ -356,6 +357,11 @@ class WPST_Installer {
 				'db_auto_clean'       => 'off',
 			),
 		);
+
+		if ( ! class_exists( 'WPST_Antispam' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/antispam/class-wpst-antispam.php';
+		}
+		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
 
 		foreach ( $defaults as $key => $value ) {
 			if ( false === get_option( $key, false ) ) {
