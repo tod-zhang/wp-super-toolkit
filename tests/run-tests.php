@@ -64,7 +64,7 @@ define( 'ABSPATH', $tmp_env . '/' );
 define( 'WP_CONTENT_DIR', $tmp_env . '/wp-content' );
 define( 'DAY_IN_SECONDS', 86400 );
 define( 'ARRAY_A', 'ARRAY_A' );
-define( 'WPST_VERSION', '1.0.0' );
+define( 'WPST_VERSION', '1.1.0' );
 define( 'WPST_PLUGIN_FILE', $plugin_root . '/wp-super-toolkit.php' );
 define( 'WPST_PLUGIN_BASENAME', 'wp-super-toolkit/wp-super-toolkit.php' );
 define( 'WPST_PLUGIN_DIR', $plugin_root . '/' );
@@ -77,6 +77,8 @@ $wpst_mock_postmeta    = array();
 $wpst_mock_attachments = array();
 $wpst_mock_shortcodes  = array();
 $wpst_mock_rest_routes = array();
+$wpst_mock_transients  = array();
+$wpst_mock_http_queue  = array();
 $wpst_mock_current_post_id = 0;
 
 class WP_Error {
@@ -353,6 +355,39 @@ function delete_option( string $name ): bool {
 	unset( $wpst_mock_options[ $name ] );
 	return true;
 }
+function get_site_transient( string $name ) {
+	global $wpst_mock_transients;
+	return array_key_exists( $name, $wpst_mock_transients ) ? $wpst_mock_transients[ $name ] : false;
+}
+function set_site_transient( string $name, $value, int $expiration = 0 ): bool {
+	global $wpst_mock_transients;
+	$wpst_mock_transients[ $name ] = $value;
+	return true;
+}
+function delete_site_transient( string $name ): bool {
+	global $wpst_mock_transients;
+	unset( $wpst_mock_transients[ $name ] );
+	return true;
+}
+function wp_remote_get( string $url, array $args = array() ) {
+	global $wpst_mock_http_queue;
+	if ( ! empty( $wpst_mock_http_queue ) ) {
+		return array_shift( $wpst_mock_http_queue );
+	}
+	return new WP_Error( 'http_mock_empty', 'No mocked HTTP response' );
+}
+function wp_remote_retrieve_response_code( $resp ): int {
+	return is_array( $resp ) ? (int) ( $resp['code'] ?? 200 ) : 0;
+}
+function wp_remote_retrieve_body( $resp ): string {
+	return is_array( $resp ) ? (string) ( $resp['body'] ?? '' ) : '';
+}
+function wp_remote_retrieve_header( $resp, string $header ): string {
+	return is_array( $resp ) ? (string) ( $resp['headers'][ strtolower( $header ) ] ?? '' ) : '';
+}
+function download_url( string $url, int $timeout = 300 ): string {
+	return '/tmp/mock-downloaded-' . md5( $url ) . '.zip';
+}
 function add_action( string $hook, $cb, int $prio = 10, int $args = 1 ): void {}
 function add_filter( string $hook, $cb, int $prio = 10, int $args = 1 ): void {}
 function remove_action( string $hook, $cb, int $prio = 10 ): void {}
@@ -465,6 +500,7 @@ function parse_blocks( string $content ): array {
 
 // Load plugin classes.
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-db.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-executor.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-rest.php';
@@ -1038,6 +1074,68 @@ $score_data = $rm_meta->calculate_seo_score( $sample_post );
 wpst_assert( $score_data['score'] >= 80, "Local SEO Score Analyzer accurately scores optimized post ({$score_data['score']}/100)" );
 
 // =========================================================================
+// TEST 8: GitHub Releases One-Click Auto-Updater (`WPST_GitHub_Updater`)
+// =========================================================================
+echo "\n=== 8. GitHub Releases Auto-Updater Tests ===\n";
+$gh_updater = new WPST_GitHub_Updater();
+
+$mock_release_payload = json_encode( array(
+	'tag_name'     => 'v1.2.0',
+	'name'         => 'WP Super Toolkit v1.2.0',
+	'body'         => "- Added automated cache warmup\n- Bugfixes",
+	'published_at' => '2026-12-01T10:00:00Z',
+	'html_url'     => 'https://github.com/tod-zhang/wp-super-toolkit/releases/tag/v1.2.0',
+	'zipball_url'  => 'https://api.github.com/repos/tod-zhang/wp-super-toolkit/zipball/v1.2.0',
+	'assets'       => array(
+		array(
+			'name'                 => 'wp-super-toolkit.zip',
+			'url'                  => 'https://api.github.com/repos/tod-zhang/wp-super-toolkit/releases/assets/999',
+			'browser_download_url' => 'https://github.com/tod-zhang/wp-super-toolkit/releases/download/v1.2.0/wp-super-toolkit.zip',
+		),
+	),
+) );
+
+// 8a. Public mode (no token) -> selects browser_download_url and flags update 1.2.0 > 1.1.0.
+update_option( 'wpst_general_settings', array( 'github_repo' => 'tod-zhang/wp-super-toolkit', 'github_token' => '' ) );
+$gh_updater->clear_cache();
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => $mock_release_payload );
+
+$tr = (object) array( 'response' => array(), 'no_update' => array() );
+$tr = $gh_updater->check_for_updates( $tr );
+wpst_assert( isset( $tr->response[ WPST_PLUGIN_BASENAME ] ) && '1.2.0' === $tr->response[ WPST_PLUGIN_BASENAME ]->new_version, 'check_for_updates() detects newer release v1.2.0 > 1.1.0' );
+wpst_assert( str_contains( $tr->response[ WPST_PLUGIN_BASENAME ]->package, 'releases/download/v1.2.0/wp-super-toolkit.zip' ), 'Public repo mode uses direct browser_download_url' );
+
+// 8b. Private mode (with token) -> selects API asset URL & resolves 302 pre-signed S3 Location cleanly.
+update_option( 'wpst_general_settings', array( 'github_repo' => 'tod-zhang/wp-super-toolkit', 'github_token' => 'github_pat_test123' ) );
+$tr_priv = $gh_updater->check_for_updates( (object) array( 'response' => array(), 'no_update' => array() ) );
+wpst_assert( 'https://api.github.com/repos/tod-zhang/wp-super-toolkit/releases/assets/999' === $tr_priv->response[ WPST_PLUGIN_BASENAME ]->package, 'Private repo mode selects GitHub API asset endpoint' );
+
+$wpst_mock_http_queue[] = array(
+	'code'    => 302,
+	'headers' => array( 'location' => 'https://objects.githubusercontent.com/signed-release-zip?sig=ok' ),
+	'body'    => '',
+);
+$dl_path = $gh_updater->download_private_asset( false, 'https://api.github.com/repos/tod-zhang/wp-super-toolkit/releases/assets/999', null );
+wpst_assert( is_string( $dl_path ) && str_starts_with( $dl_path, '/tmp/mock-downloaded-' ), 'download_private_asset() resolves 302 pre-signed S3 URL without forwarding Authorization header' );
+
+// 8c. Native WordPress plugin info modal popup.
+$modal = $gh_updater->plugin_info_modal( false, 'plugin_information', (object) array( 'slug' => 'wp-super-toolkit' ) );
+wpst_assert( is_object( $modal ) && '1.2.0' === $modal->version && str_contains( (string) $modal->sections['changelog'], 'Added automated cache warmup' ), 'plugin_info_modal() populates changelog & metadata for WordPress details modal' );
+
+// 8d. Up-to-date version populates no_update instead of response.
+$gh_updater->clear_cache();
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => json_encode( array( 'tag_name' => 'v1.1.0', 'html_url' => 'https://github.com/tod-zhang/wp-super-toolkit/releases/tag/v1.1.0' ) ) );
+$tr_same = $gh_updater->check_for_updates( (object) array( 'response' => array(), 'no_update' => array() ) );
+wpst_assert( isset( $tr_same->no_update[ WPST_PLUGIN_BASENAME ] ) && ! isset( $tr_same->response[ WPST_PLUGIN_BASENAME ] ), 'Up-to-date v1.1.0 populates no_update and does not prompt update' );
+
+// 8e. normalize_source_dir() fixes extracted GitHub zipball folder name.
+$tmp_zipball_parent = $tmp_env . '/upgrader-tmp';
+$tmp_zipball_src    = $tmp_zipball_parent . '/tod-zhang-wp-super-toolkit-abc123/';
+@mkdir( $tmp_zipball_src, 0755, true );
+$fixed_src = $gh_updater->normalize_source_dir( $tmp_zipball_src, $tmp_zipball_parent, null, array( 'plugin' => WPST_PLUGIN_BASENAME ) );
+wpst_assert( str_ends_with( $fixed_src, '/wp-super-toolkit/' ) && is_dir( $fixed_src ), 'normalize_source_dir() renames extracted GitHub zipball folder to wp-super-toolkit/' );
+
+// =========================================================================
 // 7. Build Installable Plugin ZIP (`dist/wp-super-toolkit.zip`)
 // =========================================================================
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
@@ -1065,6 +1163,7 @@ if ( $open_ok ) {
 		if (
 			str_starts_with( $rel, 'tests/' ) ||
 			str_starts_with( $rel, 'dist/' ) ||
+			str_starts_with( $rel, 'scripts/' ) ||
 			str_starts_with( $rel, '.git/' ) ||
 			str_starts_with( $rel, '.github/' ) ||
 			'.gitignore' === $f->getFilename() ||

@@ -196,6 +196,13 @@ class WPST_Loader {
 			}
 		}
 
+		// Native GitHub Releases One-Click Auto-Updater.
+		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
+			$updater = new WPST_GitHub_Updater();
+			$updater->init();
+			$this->modules['github_updater'] = $updater;
+		}
+
 		// Admin Dashboard & Notices.
 		if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
 			require_once WPST_PLUGIN_DIR . 'admin/class-wpst-admin.php';

@@ -50,3 +50,14 @@
    ```php
    define( 'WP_CACHE', true );
    ```
+
+## GitHub Releases 后台一键自动更新（v1.1.0+）
+
+本插件内置 WordPress 原生 `Update URI` 自动更新引擎（`WPST_GitHub_Updater`），以后只要向 GitHub 推送新版本标签（如 `v1.2.0`），GitHub Actions 会自动测试并打包 `wp-super-toolkit.zip` 附加到 Release，您的所有 WordPress 站点后台「插件」页都会自动弹出更新提示并支持一键升级：
+
+- **公开仓库**：零配置，安装后直接自动检测与升级。
+- **私有仓库**：在后台 **超级工具箱 → 总览与模块开关 → GitHub Releases 后台一键自动更新** 中填入仅授予 `Contents: Read-only` 权限的 GitHub Fine-Grained Token，或在 `wp-config.php` 中定义：
+  ```php
+  define( 'WPST_GITHUB_TOKEN', 'github_pat_xxxxxxxxxxxx' );
+  ```
+  内置 S3 预签名重定向处理，确保私有仓库 Release 安装包在 WordPress 后台稳定一键下载更新。

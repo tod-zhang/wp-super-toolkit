@@ -116,6 +116,7 @@ foreach ( $iter as $file ) {
 
 	if (
 		str_starts_with( $rel, 'includes/modules/code-snippets/' ) ||
+		'includes/class-wpst-github-updater.php' === $rel ||
 		'includes/modules/redirection/compat-classes.php' === $rel ||
 		'includes/modules/rank-math/compat-functions.php' === $rel ||
 		str_starts_with( $rel, 'tests/' ) ||
@@ -141,6 +142,8 @@ foreach ( $iter as $file ) {
 		$dest_rel = $slug . '.php';
 		$content  = (string) preg_replace( '/^\s*\*\s*Plugin Name:.*$/m', ' * Plugin Name:       Xiaxia Site Toolkit', $content );
 		$content  = (string) preg_replace( '/^\s*\*\s*Plugin URI:.*(?:\r?\n)/m', '', $content );
+		$content  = (string) preg_replace( '/^\s*\*\s*Update URI:.*(?:\r?\n)/m', '', $content );
+		$content  = str_replace( "require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';\n", '', $content );
 		$content  = (string) preg_replace( '/^\s*\*\s*Description:.*$/m', ' * Description:       All-in-one self-hosted toolkit featuring redirection and 404 monitor, SEO metadata and XML sitemaps, last modified info, auto featured image, local WebP/AVIF image optimization, and static page caching.', $content );
 		$content  = (string) preg_replace( '/^\s*\*\s*Requires at least:.*$/m', ' * Requires at least: 6.2', $content );
 		$content  = (string) preg_replace( '/^\s*\*\s*Author:.*$/m', ' * Author:            ' . $contributor, $content );
@@ -159,6 +162,12 @@ foreach ( $iter as $file ) {
 		$content = (string) preg_replace(
 			'#// 1\. Code Snippets module.*?// 2\. Redirection module\.#s',
 			'// 1. Redirection module.',
+			$content
+		);
+		// Remove GitHub auto-updater block (WordPress.org Guideline 8).
+		$content = (string) preg_replace(
+			'#// Native GitHub Releases One-Click Auto-Updater\..*?// Admin Dashboard & Notices\.#s',
+			'// Admin Dashboard & Notices.',
 			$content
 		);
 		// Remove compat-classes.php & compat-functions.php require lines for Redirection & Rank Math.
@@ -199,6 +208,8 @@ foreach ( $iter as $file ) {
 	if ( 'admin/views/dashboard.php' === $rel ) {
 		$content = (string) preg_replace( "/\t*'snippets'\s*=>[^\n]+\n/", '', $content );
 		$content = (string) preg_replace( "/\t*'code_snippets'\s*=>[^\n]+\n/", '', $content );
+		$content = (string) preg_replace( '#<!-- WPST_GH_UPDATER_UI_START -->.*?<!-- WPST_GH_UPDATER_UI_END -->#s', '', $content );
+		$content = (string) preg_replace( '#<!-- WPST_GH_UPDATER_BTN_START -->.*?<!-- WPST_GH_UPDATER_BTN_END -->#s', '', $content );
 		$content = str_replace(
 			array(
 				'WP Super Toolkit',

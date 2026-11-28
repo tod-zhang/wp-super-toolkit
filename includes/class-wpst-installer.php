@@ -269,6 +269,8 @@ class WPST_Installer {
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall' => false,
+				'github_repo'          => 'tod-zhang/wp-super-toolkit',
+				'github_token'         => '',
 			),
 			'wpst_last_modified_settings'   => array(
 				'enabled'            => true,

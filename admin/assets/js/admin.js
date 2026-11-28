@@ -502,4 +502,24 @@
 			}
 		});
 	}
+
+	// 8. Check GitHub Releases for newer plugin version.
+	const ghCheckBtn = document.getElementById('wpst-check-gh-update');
+	if (ghCheckBtn) {
+		ghCheckBtn.addEventListener('click', async function () {
+			ghCheckBtn.disabled = true;
+			const statusEl = document.getElementById('wpst-gh-update-status');
+			if (statusEl) statusEl.textContent = '正在连接 GitHub API 检查最新 Release...';
+			try {
+				const res = await ajaxCall('wpst_check_github_update', {});
+				if (statusEl) statusEl.textContent = res.message || '';
+				toast(res.message || '检查完成');
+			} catch (err) {
+				if (statusEl) statusEl.textContent = err.message;
+				toast(err.message, true);
+			} finally {
+				ghCheckBtn.disabled = false;
+			}
+		});
+	}
 })();

@@ -46,6 +46,7 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
 		add_action( 'wp_ajax_wpst_import_rm_redirects', array( $this, 'ajax_import_rm_redirects' ) );
+		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
 	}
 
 	/**
@@ -274,6 +275,10 @@ class WPST_Admin {
 		$merged   = array_merge( is_array( $existing ) ? $existing : array(), $data );
 		update_option( $opt_name, $merged );
 
+		if ( 'general' === $group && isset( $this->loader->modules['github_updater'] ) ) {
+			$this->loader->modules['github_updater']->clear_cache();
+		}
+
 		// Sync page cache drop-in & DB cron schedule if performance settings changed.
 		if ( 'performance' === $group && isset( $this->loader->modules['page_cache'] ) ) {
 			if ( ! empty( $merged['page_cache'] ) ) {
@@ -432,6 +437,49 @@ class WPST_Admin {
 			array(
 				'imported' => $count,
 				'message'  => sprintf( __( '已成功从 Rank Math 重定向表导入 %d 条规则！', 'wp-super-toolkit' ), $count ),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Force-check GitHub Releases for a newer version of WP Super Toolkit.
+	 *
+	 * @return void
+	 */
+	public function ajax_check_github_update(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['github_updater'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'GitHub 自动更新模块未加载。', 'wp-super-toolkit' ) ) );
+		}
+
+		$updater = $this->loader->modules['github_updater'];
+		$updater->clear_cache();
+		$release = $updater->fetch_latest_release( true );
+		if ( function_exists( 'delete_site_transient' ) ) {
+			delete_site_transient( 'update_plugins' );
+		}
+
+		if ( null === $release ) {
+			wp_send_json_error(
+				array(
+					'message' => __( '未能获取 GitHub Release 信息。若仓库为私有，请确认已填写具有 Contents: Read-only 权限的 GitHub Token。', 'wp-super-toolkit' ),
+				)
+			);
+		}
+
+		$latest     = (string) $release['version'];
+		$has_update = version_compare( $latest, WPST_VERSION, '>' );
+
+		wp_send_json_success(
+			array(
+				'current_version' => WPST_VERSION,
+				'latest_version'  => $latest,
+				'has_update'      => $has_update,
+				'html_url'        => (string) $release['html_url'],
+				'published_at'    => (string) $release['published_at'],
+				'message'         => $has_update
+					? sprintf( __( '发现新版本 v%s！请前往「插件」页面点击「立即更新」即可一键升级。', 'wp-super-toolkit' ), $latest )
+					: sprintf( __( '当前已是最新版本 (v%s)。', 'wp-super-toolkit' ), WPST_VERSION ),
 			)
 		);
 	}

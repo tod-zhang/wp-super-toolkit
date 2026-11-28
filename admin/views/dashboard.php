@@ -110,10 +110,31 @@ $tabs = array(
 			<form id="wpst-form-general" class="wpst-settings-form" data-group="general">
 				<label class="wpst-check">
 					<input type="checkbox" name="cleanup_on_uninstall" <?php checked( ! empty( $general_settings['cleanup_on_uninstall'] ) ); ?> />
-					卸载插件时清理本插件自身的选项配置与缓存入口（不会影响 snippets 与 redirection 数据表）
+					卸载插件时清理本插件自身的选项配置与缓存入口（不会影响 snippets、redirection 数据表及 rank_math_* 元数据）
 				</label>
+
+				<!-- WPST_GH_UPDATER_UI_START -->
+				<hr style="margin:18px 0;" />
+				<h3>GitHub Releases 后台一键自动更新</h3>
+				<p class="description">绑定 GitHub 仓库后，WordPress 后台「插件」与「更新」页面将像官方商店插件一样自动接收新版本推送并支持一键升级。</p>
+				<div class="wpst-form-grid-2">
+					<div class="wpst-form-row">
+						<label>GitHub 仓库（格式：owner/repo）</label>
+						<input type="text" name="github_repo" value="<?php echo esc_attr( (string) ( $general_settings['github_repo'] ?? 'tod-zhang/wp-super-toolkit' ) ); ?>" placeholder="tod-zhang/wp-super-toolkit" />
+					</div>
+					<div class="wpst-form-row">
+						<label>GitHub Read-Only Token（私有仓库必填，公开仓库可留空）</label>
+						<input type="password" name="github_token" value="<?php echo esc_attr( (string) ( $general_settings['github_token'] ?? '' ) ); ?>" placeholder="<?php echo defined( 'WPST_GITHUB_TOKEN' ) ? '已通过 wp-config.php WPST_GITHUB_TOKEN 常量配置' : 'github_pat_... (仅需 Contents: Read-only 权限)'; ?>" autocomplete="new-password" />
+					</div>
+				</div>
+				<p id="wpst-gh-update-status" class="description"></p>
+				<!-- WPST_GH_UPDATER_UI_END -->
+
 				<div class="wpst-actions">
-					<button type="submit" class="button">保存通用设置</button>
+					<button type="submit" class="button button-primary">保存通用与更新设置</button>
+					<!-- WPST_GH_UPDATER_BTN_START -->
+					<button type="button" class="button" id="wpst-check-gh-update">立即检查 GitHub 新版本</button>
+					<!-- WPST_GH_UPDATER_BTN_END -->
 				</div>
 			</form>
 		</div>
