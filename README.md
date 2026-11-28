@@ -56,3 +56,7 @@
   define( 'WPST_GITHUB_TOKEN', 'github_pat_xxxxxxxxxxxx' );
   ```
   内置 S3 预签名重定向处理，确保私有仓库 Release 安装包在 WordPress 后台稳定一键下载更新。
+
+## 关闭自动更新邮件通知
+
+在 **超级工具箱 → 设置与更新 → 自动更新邮件通知** 中可分别关闭 WordPress 核心、插件、主题的自动更新邮件（对应 `auto_core_update_send_email`、`auto_plugin_update_send_email`、`auto_theme_update_send_email` 过滤器）。默认开启「更新失败时仍然发送」，成功的更新不再打扰，失败时照常收到提醒。
