@@ -45,7 +45,6 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_restore_image', array( $this, 'ajax_restore_image' ) );
 		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
-		add_action( 'wp_ajax_wpst_import_rm_redirects', array( $this, 'ajax_import_rm_redirects' ) );
 		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
 	}
 
@@ -72,7 +71,6 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
 			'wp-super-toolkit-images'      => __( '图片智能优化', 'wp-super-toolkit' ),
 			'wp-super-toolkit-performance' => __( '性能与缓存加速', 'wp-super-toolkit' ),
-			'wp-super-toolkit-seo'         => __( 'SEO 优化 (Rank Math)', 'wp-super-toolkit' ),
 		);
 
 		foreach ( $submenus as $slug => $label ) {
@@ -185,7 +183,6 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => 'content',
 			'wp-super-toolkit-images'      => 'images',
 			'wp-super-toolkit-performance' => 'performance',
-			'wp-super-toolkit-seo'         => 'seo',
 		);
 		return $map[ $page ] ?? 'overview';
 	}
@@ -218,7 +215,6 @@ class WPST_Admin {
 		$auto_feat_settings = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->get_settings() : get_option( 'wpst_auto_featured_settings', array() );
 		$img_opt_settings   = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_settings() : get_option( 'wpst_image_optimizer_settings', array() );
 		$perf_settings      = get_option( 'wpst_performance_settings', array() );
-		$seo_settings       = isset( $loader->modules['rank_math_meta'] ) ? $loader->modules['rank_math_meta']->get_settings() : get_option( 'wpst_rankmath_settings', array() );
 
 		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
 		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
@@ -263,7 +259,6 @@ class WPST_Admin {
 			'auto_featured' => 'wpst_auto_featured_settings',
 			'image_opt'     => 'wpst_image_optimizer_settings',
 			'performance'   => 'wpst_performance_settings',
-			'seo'           => 'wpst_rankmath_settings',
 		);
 
 		if ( ! isset( $option_map[ $group ] ) ) {
@@ -418,25 +413,6 @@ class WPST_Admin {
 				'message' => __( '数据库清理完成！', 'wp-super-toolkit' ),
 				'cleaned' => $cleaned,
 				'counts'  => $this->loader->modules['db_cleaner']->get_counts(),
-			)
-		);
-	}
-
-	/**
-	 * AJAX: Import legacy redirects from `wp_rank_math_redirections` into Redirection module.
-	 *
-	 * @return void
-	 */
-	public function ajax_import_rm_redirects(): void {
-		$this->verify_ajax();
-		if ( ! isset( $this->loader->modules['rank_math_meta'], $this->loader->modules['redirection_db'] ) ) {
-			wp_send_json_error( array( 'message' => __( '请先确保 SEO 与重定向模块均已启用。', 'wp-super-toolkit' ) ) );
-		}
-		$count = $this->loader->modules['rank_math_meta']->import_rankmath_redirections( $this->loader->modules['redirection_db'] );
-		wp_send_json_success(
-			array(
-				'imported' => $count,
-				'message'  => sprintf( __( '已成功从 Rank Math 重定向表导入 %d 条规则！', 'wp-super-toolkit' ), $count ),
 			)
 		);
 	}

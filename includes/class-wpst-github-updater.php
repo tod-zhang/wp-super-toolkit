@@ -273,7 +273,7 @@ class WPST_GitHub_Updater {
 			'last_updated'  => (string) $release['published_at'],
 			'download_link' => (string) $update_obj->package,
 			'sections'      => array(
-				'description' => '<p>' . esc_html__( '一站式集成 Code Snippets、Redirection、Rank Math SEO（原数据表与 REST API 完全兼容）、最后修改时间、自动提取首图特色图、本机自适应 WebP/AVIF 压缩以及全套静态页面缓存加速。', 'wp-super-toolkit' ) . '</p>',
+				'description' => '<p>' . esc_html__( '一站式集成 Code Snippets、Redirection（原数据表与 REST API 完全兼容）、最后修改时间、自动提取首图特色图、本机自适应 WebP/AVIF 压缩以及全套静态页面缓存加速。', 'wp-super-toolkit' ) . '</p>',
 				'changelog'   => '<h4>' . esc_html( (string) $release['name'] ) . '</h4><p>' . $changelog . '</p>',
 			),
 		);
