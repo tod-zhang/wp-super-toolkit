@@ -20,6 +20,7 @@ $tabs = array(
 	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图', 'icon' => 'file', 'modules' => array( 'last_modified', 'auto_featured_image' ) ),
 	'images'      => array( 'slug' => 'wp-super-toolkit-images', 'label' => '图片优化', 'icon' => 'image', 'modules' => array( 'image_optimizer' ) ),
 	'performance' => array( 'slug' => 'wp-super-toolkit-performance', 'label' => '性能与缓存', 'icon' => 'zap', 'modules' => array( 'performance' ) ),
+	'antispam'    => array( 'slug' => 'wp-super-toolkit-antispam', 'label' => '反垃圾评论', 'icon' => 'shield', 'modules' => array( 'antispam' ) ),
 	'security'    => array( 'slug' => 'wp-super-toolkit-security', 'label' => '安全防护', 'icon' => 'shield', 'modules' => array( 'security' ) ),
 	'settings'    => array( 'slug' => 'wp-super-toolkit-settings', 'label' => '设置与更新', 'icon' => 'sliders', 'modules' => array() ),
 );
@@ -118,7 +119,7 @@ $img_pct   = $img_total > 0 ? (int) round( $img_done / $img_total * 100 ) : 0;
 
 $nav_sections = array(
 	''     => array( 'overview' ),
-	'功能模块' => array( 'snippets', 'redirection', 'content', 'images', 'performance', 'security' ),
+	'功能模块' => array( 'snippets', 'redirection', 'content', 'images', 'performance', 'antispam', 'security' ),
 	'系统'   => array( 'settings' ),
 );
 ?>
@@ -171,7 +172,7 @@ $nav_sections = array(
 	</aside>
 
 	<main class="wpst-main">
-		<div class="wpst-container <?php echo 'performance' === $active_tab || 'security' === $active_tab || 'content' === $active_tab || 'images' === $active_tab || 'settings' === $active_tab ? 'is-narrow' : ''; ?>">
+		<div class="wpst-container <?php echo 'performance' === $active_tab || 'content' === $active_tab || 'images' === $active_tab || 'antispam' === $active_tab || 'security' === $active_tab || 'settings' === $active_tab ? 'is-narrow' : ''; ?>">
 		<hr class="wp-header-end" />
 
 	<?php if ( 'overview' === $active_tab ) : ?>
@@ -258,6 +259,7 @@ $nav_sections = array(
 						'auto_featured_image' => array( 'title' => '自动特色图', 'icon' => 'image', 'tab' => 'content', 'desc' => '未设置特色图时自动提取正文第一张图片，支持一键批量补全历史文章。' ),
 						'image_optimizer'     => array( 'title' => '图片优化', 'icon' => 'image', 'tab' => 'images', 'desc' => '本地智能压缩，自动生成 WebP / AVIF，可备份并一键还原原图。' ),
 						'performance'         => array( 'title' => '性能与缓存', 'icon' => 'zap', 'tab' => 'performance', 'desc' => '静态页面缓存、CSS/JS 优化、延迟 JS、懒加载与数据库清理。' ),
+						'antispam'            => array( 'title' => '反垃圾评论', 'icon' => 'shield', 'tab' => 'antispam', 'desc' => '本机运行的蜜罐、关闭 Pingback 与可选规则，无需 API 密钥。' ),
 						'security'            => array( 'title' => '安全防护', 'icon' => 'shield', 'tab' => 'security', 'desc' => '隐藏版本号、模糊登录错误、安全响应头；登录次数限制等进阶防护可按需开启。' ),
 					);
 					foreach ( $module_cards as $mkey => $card ) :
@@ -304,6 +306,17 @@ $nav_sections = array(
 			<section class="wpst-card">
 				<div class="wpst-card-head"><h2>通用</h2></div>
 				<?php $wpst_toggle_row( 'cleanup_on_uninstall', ! empty( $general_settings['cleanup_on_uninstall'] ), '卸载时清理插件配置', '删除本插件自己的选项与缓存入口；不会影响 snippets、redirection 数据表。' ); ?>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>自动更新邮件通知</h2>
+					<p>WordPress 自动更新后默认会给管理员发邮件，可按类型关闭；只影响自动更新通知邮件，不影响更新本身。</p>
+				</div>
+				<?php $wpst_toggle_row( 'disable_core_update_email', ! empty( $general_settings['disable_core_update_email'] ), '关闭 WordPress 核心更新邮件', '核心自动更新成功、或有新版本可手动更新时不再发信。' ); ?>
+				<?php $wpst_toggle_row( 'disable_plugin_update_email', ! empty( $general_settings['disable_plugin_update_email'] ), '关闭插件更新邮件' ); ?>
+				<?php $wpst_toggle_row( 'disable_theme_update_email', ! empty( $general_settings['disable_theme_update_email'] ), '关闭主题更新邮件' ); ?>
+				<?php $wpst_toggle_row( 'update_email_on_failure', ! empty( $general_settings['update_email_on_failure'] ?? true ), '更新失败时仍然发送', '已关闭的类型若更新失败，照常发邮件提醒，方便及时处理。' ); ?>
 			</section>
 
 			<!-- WPST_GH_UPDATER_UI_START -->
@@ -1118,6 +1131,92 @@ $nav_sections = array(
 			</div>
 			<?php endif; ?>
 
+		</form>
+
+	<?php elseif ( 'antispam' === $active_tab ) : ?>
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">反垃圾评论</h1>
+				<p class="wpst-lead">完全在本机运行的反垃圾保护，不需要 API 密钥，也不会把评论发送到第三方。</p>
+			</div>
+		</header>
+
+		<section class="wpst-stats" aria-label="拦截统计">
+			<div class="wpst-stat">
+				<div class="wpst-stat-top"><span>今日拦截</span><?php echo $wpst_badge( '今天', 'neutral' ); // phpcs:ignore ?></div>
+				<div class="wpst-stat-value"><?php echo esc_html( (string) (int) ( $antispam_stats['today'] ?? 0 ) ); ?> <small>次</small></div>
+			</div>
+			<div class="wpst-stat">
+				<div class="wpst-stat-top"><span>累计拦截</span><?php echo $wpst_badge( '全部', 'neutral' ); // phpcs:ignore ?></div>
+				<div class="wpst-stat-value"><?php echo esc_html( (string) (int) ( $antispam_stats['total'] ?? 0 ) ); ?> <small>次</small></div>
+				<div class="wpst-stat-foot"><a class="wpst-link" href="<?php echo esc_url( admin_url( 'edit-comments.php?comment_status=spam' ) ); ?>">查看垃圾评论<?php echo $wpst_icon( 'arrow', 'is-sm' ); // phpcs:ignore ?></a></div>
+			</div>
+		</section>
+
+		<form class="wpst-settings-form" data-group="antispam">
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>基础防护</h2>
+					<p>以下选项不会影响真人访客，默认开启。已登录用户的评论始终不做检查。</p>
+				</div>
+				<?php $wpst_toggle_row( 'honeypot', ! empty( $antispam_settings['honeypot'] ), '隐藏蜜罐字段', '在评论表单中加入一个访客看不到的字段，机器人填写后即判定为垃圾评论。' ); ?>
+				<?php $wpst_toggle_row( 'disable_pingbacks', ! empty( $antispam_settings['disable_pingbacks'] ), '关闭 Trackback / Pingback', '拒绝其他网站发来的引用通告，这是垃圾评论的主要来源之一。' ); ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-as-act">拦截后的处理</label><span>放入「垃圾评论」可在误判时一键恢复。</span></div>
+					<select id="wpst-as-act" name="spam_action" class="wpst-input">
+						<option value="spam" <?php selected( $antispam_settings['spam_action'] ?? 'spam', 'spam' ); ?>>放入垃圾评论（推荐）</option>
+						<option value="discard" <?php selected( $antispam_settings['spam_action'] ?? 'spam', 'discard' ); ?>>直接拒绝，不保存</option>
+					</select>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>进阶规则</h2>
+					<p>拦截力更强，但在特定情况下可能误伤真人访客，默认关闭，请按需开启。</p>
+				</div>
+				<?php $wpst_toggle_row( 'min_time', ! empty( $antispam_settings['min_time'] ), '最短提交时间', '页面打开后过快提交的评论判定为机器人。', '', '打字极快或使用自动填充的访客可能被误判。' ); ?>
+				<div data-wpst-depends="min_time" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-as-mt">最短时间</label></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-as-mt" name="min_time_seconds" class="wpst-input is-num" min="1" value="<?php echo esc_attr( (string) ( $antispam_settings['min_time_seconds'] ?? 3 ) ); ?>" /><span>秒</span></div>
+					</div>
+				</div>
+				<?php $wpst_toggle_row( 'js_token', ! empty( $antispam_settings['js_token'] ), 'JavaScript 验证', '提交时由浏览器脚本附加验证码，不执行 JS 的机器人会被拦截。', '', '禁用 JavaScript 的访客将无法评论；与页面缓存兼容。' ); ?>
+				<?php $wpst_toggle_row( 'max_links', ! empty( $antispam_settings['max_links'] ), '限制链接数量', '链接数超过上限的评论转入待审核，而不是直接判为垃圾。', '', '正常分享多个链接的访客需要等待审核。' ); ?>
+				<div data-wpst-depends="max_links" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-as-ml">最多链接数</label></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-as-ml" name="max_links_count" class="wpst-input is-num" min="0" value="<?php echo esc_attr( (string) ( $antispam_settings['max_links_count'] ?? 3 ) ); ?>" /><span>个</span></div>
+					</div>
+				</div>
+				<?php $wpst_toggle_row( 'blocklist', ! empty( $antispam_settings['blocklist'] ), '关键词 / 邮箱 / IP 黑名单', '名称、邮箱、网址、内容或 IP 包含任意一项即判为垃圾评论。', '', '过短的关键词可能匹配到正常评论。' ); ?>
+				<div data-wpst-depends="blocklist" class="wpst-sub">
+					<div class="wpst-row is-stacked">
+						<div class="wpst-row-label"><label for="wpst-as-bl">黑名单</label><span>每行一个，不区分大小写。</span></div>
+						<textarea id="wpst-as-bl" name="blocklist_terms" rows="5" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $antispam_settings['blocklist_terms'] ?? '' ) ); ?></textarea>
+					</div>
+				</div>
+				<?php $wpst_toggle_row( 'require_cjk', ! empty( $antispam_settings['require_cjk'] ), '评论必须包含中文', '不含任何汉字的评论判为垃圾评论。', '', '只写英文或其他语言的真人访客会被拦截。' ); ?>
+				<?php $wpst_toggle_row( 'block_cyrillic', ! empty( $antispam_settings['block_cyrillic'] ), '拦截含俄文字母的评论', '名称或内容含西里尔字母的评论判为垃圾评论。', '', '俄语等使用西里尔字母的访客会被拦截。' ); ?>
+				<?php $wpst_toggle_row( 'rate_limit', ! empty( $antispam_settings['rate_limit'] ), '同一 IP 评论频率限制', '同一 IP 在设定时间内只能发表一条评论。', '', '共用网络（公司、学校）的访客可能被暂时限制。' ); ?>
+				<div data-wpst-depends="rate_limit" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-as-rl">间隔时间</label></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-as-rl" name="rate_limit_seconds" class="wpst-input is-num" min="5" value="<?php echo esc_attr( (string) ( $antispam_settings['rate_limit_seconds'] ?? 60 ) ); ?>" /><span>秒</span></div>
+					</div>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>扩展保护</h2>
+					<p>把蜜罐防护套用到评论以外的表单，默认关闭。</p>
+				</div>
+				<?php $wpst_toggle_row( 'protect_login', ! empty( $antispam_settings['protect_login'] ), '保护登录与注册页', '在 wp-login.php 的登录和注册表单加入蜜罐字段。', '', '少数密码管理器可能自动填写隐藏字段，导致登录被拒。' ); ?>
+				<?php $wpst_toggle_row( 'protect_forms', ! empty( $antispam_settings['protect_forms'] ), '保护表单插件', '为 Contact Form 7 与 WPForms 的表单加入蜜罐字段。', '', '少数浏览器自动填充可能误填隐藏字段。' ); ?>
+			</section>
 		</form>
 
 	<?php endif; ?>

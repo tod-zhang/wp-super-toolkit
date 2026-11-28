@@ -264,12 +264,17 @@ class WPST_Installer {
 				'auto_featured_image' => true,
 				'image_optimizer'     => true,
 				'performance'         => true,
+				'antispam'            => true,
 				'security'            => true,
 			),
 			'wpst_general_settings'         => array(
-				'cleanup_on_uninstall' => false,
-				'github_repo'          => 'tod-zhang/wp-super-toolkit',
-				'github_token'         => '',
+				'cleanup_on_uninstall'        => false,
+				'github_repo'                 => 'tod-zhang/wp-super-toolkit',
+				'github_token'                => '',
+				'disable_core_update_email'   => false,
+				'disable_plugin_update_email' => false,
+				'disable_theme_update_email'  => false,
+				'update_email_on_failure'     => true,
 			),
 			'wpst_last_modified_settings'   => array(
 				'enabled'            => true,
@@ -353,6 +358,11 @@ class WPST_Installer {
 				'db_auto_clean'       => 'off',
 			),
 		);
+
+		if ( ! class_exists( 'WPST_Antispam' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/antispam/class-wpst-antispam.php';
+		}
+		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
 
 		foreach ( $defaults as $key => $value ) {
 			if ( false === get_option( $key, false ) ) {

@@ -39,6 +39,8 @@ $options_to_delete = array(
 	'wpst_image_bulk_lock',
 	'wpst_af_bulk_state',
 	'wpst_af_bulk_lock',
+	'wpst_antispam_settings',
+	'wpst_antispam_stats',
 	'wpst_security_settings',
 	'wpst_security_login_log',
 );

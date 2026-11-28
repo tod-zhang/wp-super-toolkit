@@ -2,7 +2,7 @@
 
 一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 七大核心模块
+## 八大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -36,7 +36,12 @@
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
 
-7. **基础安全防护（Security）**
+7. **本机反垃圾评论（类 Akismet，无需 API 密钥）**
+   - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。
+   - 默认开启（不影响真人访客）：隐藏蜜罐字段、关闭 Trackback / Pingback；拦截的评论放入「垃圾评论」，误判可一键恢复。
+   - 可选规则（默认关闭）：最短提交时间、JavaScript 验证（兼容页面缓存）、链接数上限转待审、关键词 / 邮箱 / IP 黑名单、必须包含中文、拦截西里尔字母、同一 IP 频率限制、登录注册页与 Contact Form 7 / WPForms 蜜罐保护。
+
+8. **基础安全防护（Security）**
    - 默认开启（不影响访客）：隐藏 WordPress 版本号、模糊登录错误提示、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`。
    - 默认关闭（按需开启，后台带风险提示）：限制登录尝试次数（默认同一 IP 30 分钟内失败 10 次封锁 30 分钟，支持 IP/网段白名单、Cloudflare/反向代理 IP 来源与一键解锁）、防止用户名枚举（`?author=N`、REST `/wp/v2/users`、用户站点地图、oEmbed 作者）、停用 XML-RPC、`X-Frame-Options: SAMEORIGIN`、HSTS、管理员新 IP 登录邮件通知。
    - 安全响应头同样作用于静态缓存命中的页面。
@@ -61,3 +66,7 @@
   define( 'WPST_GITHUB_TOKEN', 'github_pat_xxxxxxxxxxxx' );
   ```
   内置 S3 预签名重定向处理，确保私有仓库 Release 安装包在 WordPress 后台稳定一键下载更新。
+
+## 关闭自动更新邮件通知
+
+在 **超级工具箱 → 设置与更新 → 自动更新邮件通知** 中可分别关闭 WordPress 核心、插件、主题的自动更新邮件（对应 `auto_core_update_send_email`、`auto_plugin_update_send_email`、`auto_theme_update_send_email` 过滤器）。默认开启「更新失败时仍然发送」，成功的更新不再打扰，失败时照常收到提醒。

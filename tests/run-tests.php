@@ -1505,6 +1505,25 @@ $tmp_zipball_src    = $tmp_zipball_parent . '/tod-zhang-wp-super-toolkit-abc123/
 $fixed_src = $gh_updater->normalize_source_dir( $tmp_zipball_src, $tmp_zipball_parent, null, array( 'plugin' => WPST_PLUGIN_BASENAME ) );
 wpst_assert( str_ends_with( $fixed_src, '/wp-super-toolkit/' ) && is_dir( $fixed_src ), 'normalize_source_dir() renames extracted GitHub zipball folder to wp-super-toolkit/' );
 
+echo "\n=== 9. Auto-Update Email Notification Switches ===\n";
+require_once $plugin_root . '/includes/class-wpst-update-emails.php';
+$upd_mail = new WPST_Update_Emails();
+$ok_item   = (object) array( 'result' => true );
+$fail_item = (object) array( 'result' => new WP_Error( 'update_failed', 'x' ) );
+
+update_option( 'wpst_general_settings', array( 'github_repo' => 'tod-zhang/wp-super-toolkit' ) );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'success' ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $ok_item ) ), 'Defaults keep every auto-update email' );
+
+update_option( 'wpst_general_settings', array( 'disable_core_update_email' => true, 'disable_plugin_update_email' => true, 'disable_theme_update_email' => true ) );
+wpst_assert( false === $upd_mail->filter_core_email( true, 'success' ) && false === $upd_mail->filter_core_email( true, 'manual' ), 'Core success/manual emails disabled' );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'fail' ) && true === $upd_mail->filter_core_email( true, 'critical' ), 'Core failure emails still sent (on_failure defaults to true for old installs)' );
+wpst_assert( false === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item, $fail_item ) ), 'Plugin email suppressed on success, kept when any update failed' );
+wpst_assert( false === $upd_mail->filter_theme_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $fail_item ) ), 'Theme email suppressed on success, kept on failure' );
+
+update_option( 'wpst_general_settings', array( 'disable_core_update_email' => true, 'disable_plugin_update_email' => true, 'disable_theme_update_email' => false, 'update_email_on_failure' => false ) );
+wpst_assert( false === $upd_mail->filter_core_email( true, 'critical' ) && false === $upd_mail->filter_plugin_email( true, array( $fail_item ) ), 'With on_failure off, failure emails are suppressed too' );
+wpst_assert( true === $upd_mail->filter_theme_email( true, array( $ok_item ) ) && false === $upd_mail->filter_theme_email( false, array( $fail_item ) ), 'Non-disabled type passes the original value through' );
+
 // =========================================================================
 // TEST 9: Basic Security Module (`WPST_Security`)
 // =========================================================================
@@ -1639,6 +1658,85 @@ $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 // =========================================================================
 // 7. Build Installable Plugin ZIP (`dist/wp-super-toolkit.zip`)
 // =========================================================================
+echo "\n=== 9. Anti-spam Module Tests ===\n";
+if ( ! function_exists( 'get_transient' ) ) {
+	function get_transient( string $name ) { global $wpst_mock_transients; return $wpst_mock_transients[ $name ] ?? false; }
+}
+if ( ! function_exists( 'set_transient' ) ) {
+	function set_transient( string $name, $value, int $exp = 0 ): bool { global $wpst_mock_transients; $wpst_mock_transients[ $name ] = $value; return true; }
+}
+require_once $plugin_root . '/includes/modules/antispam/class-wpst-antispam.php';
+delete_option( 'wpst_antispam_settings' );
+$as  = new WPST_Antispam();
+$cd  = array( 'comment_author' => '张三', 'comment_author_email' => 'a@b.cn', 'comment_author_url' => '', 'comment_content' => '写得很好，谢谢分享！', 'comment_type' => 'comment', 'user_id' => 0 );
+$def = WPST_Antispam::defaults();
+
+// Defaults: only checks that can never block a real visitor are on.
+$risky_off = true;
+foreach ( array( 'min_time', 'js_token', 'max_links', 'blocklist', 'require_cjk', 'block_cyrillic', 'rate_limit', 'protect_login', 'protect_forms' ) as $k ) {
+	$risky_off = $risky_off && false === $def[ $k ];
+}
+wpst_assert( $risky_off && true === $def['honeypot'] && true === $def['disable_pingbacks'] && 'spam' === $def['spam_action'], 'Defaults: honeypot + pingback off ON, every rule that may affect real visitors OFF, spam queue action' );
+
+wpst_assert( '' === $as->evaluate( $cd, array(), '1.2.3.4' )['verdict'], 'Normal comment with no extra fields passes (theme without our hooks is never blocked)' );
+wpst_assert( '' === $as->evaluate( $cd, array( WPST_Antispam::HP_FIELD => '' ), '1.2.3.4' )['verdict'], 'Empty honeypot passes' );
+$r = $as->evaluate( $cd, array( WPST_Antispam::HP_FIELD => 'http://spam.example' ), '1.2.3.4' );
+wpst_assert( 'spam' === $r['verdict'] && 'honeypot' === $r['reason'], 'Filled honeypot -> spam' );
+wpst_assert( '' === $as->evaluate( array_merge( $cd, array( 'user_id' => 5 ) ), array( WPST_Antispam::HP_FIELD => 'x' ), '1.2.3.4' )['verdict'], 'Logged-in users are never checked' );
+wpst_assert( 'reject' === $as->evaluate( array_merge( $cd, array( 'comment_type' => 'pingback' ) ), array(), '1.2.3.4' )['verdict'], 'Pingback rejected when pingbacks disabled' );
+wpst_assert( '' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Nice post http://a.com http://b.com http://c.com http://d.com' ) ), array(), '1.2.3.4' )['verdict'], 'Opt-in rules (links, language) inactive by default' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'spam_action' => 'discard' ) ) );
+wpst_assert( 'reject' === $as->evaluate( $cd, array( WPST_Antispam::HP_FIELD => 'x' ), '1.2.3.4' )['verdict'], 'Discard action -> reject' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'min_time' => true, 'min_time_seconds' => 3 ) ) );
+ob_start();
+$as->render_comment_fields();
+$html = (string) ob_get_clean();
+preg_match( '/name="wpst_hp_ts" value="([^"]+)"/', $html, $m );
+$sig_val = $m[1] ?? '';
+wpst_assert( '' !== $sig_val && false !== strpos( $html, WPST_Antispam::HP_FIELD ), 'Comment form renders honeypot + signed timestamp' );
+wpst_assert( 'too_fast' === $as->evaluate( $cd, array( WPST_Antispam::TIME_FIELD => $sig_val ), '1.2.3.4' )['reason'], 'Instant submit -> too_fast' );
+$old = (string) ( time() - 30 );
+wpst_assert( 'time_forged' === $as->evaluate( $cd, array( WPST_Antispam::TIME_FIELD => $old . '.deadbeef' ), '1.2.3.4' )['reason'], 'Tampered timestamp -> time_forged' );
+$ref = new ReflectionMethod( $as, 'sign' );
+$ref->setAccessible( true );
+wpst_assert( '' === $as->evaluate( $cd, array( WPST_Antispam::TIME_FIELD => $old . '.' . $ref->invoke( $as, $old ) ), '1.2.3.4' )['verdict'], 'Submit after 30s (or from cached page) passes' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'js_token' => true ) ) );
+wpst_assert( 'no_js' === $as->evaluate( $cd, array(), '1.2.3.4' )['reason'], 'JS token missing -> no_js' );
+wpst_assert( '' === $as->evaluate( $cd, array( WPST_Antispam::JS_FIELD => strrev( $as->js_token() ) ), '1.2.3.4' )['verdict'], 'Correct JS token passes' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'max_links' => true, 'max_links_count' => 2 ) ) );
+$links = array_merge( $cd, array( 'comment_content' => 'http://a.com https://b.com www.c.com' ) );
+wpst_assert( 'hold' === $as->evaluate( $links, array(), '1.2.3.4' )['verdict'], '3 links over limit 2 -> held for moderation' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'blocklist' => true, 'blocklist_terms' => "casino\n9.9.9.9" ) ) );
+wpst_assert( 'blocklist' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Best CASINO bonus' ) ), array(), '1.2.3.4' )['reason'], 'Blocklist keyword (case-insensitive) -> spam' );
+wpst_assert( 'blocklist' === $as->evaluate( $cd, array(), '9.9.9.9' )['reason'], 'Blocklist IP -> spam' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'require_cjk' => true, 'block_cyrillic' => true ) ) );
+wpst_assert( 'no_cjk' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Great article' ) ), array(), '1.2.3.4' )['reason'], 'require_cjk blocks English-only comment' );
+wpst_assert( 'cyrillic' === $as->evaluate( array_merge( $cd, array( 'comment_content' => 'Привет 你好' ) ), array(), '1.2.3.4' )['reason'], 'block_cyrillic blocks Cyrillic' );
+wpst_assert( '' === $as->evaluate( $cd, array(), '1.2.3.4' )['verdict'], 'Chinese comment passes language rules' );
+
+update_option( 'wpst_antispam_settings', array_merge( $def, array( 'rate_limit' => true, 'rate_limit_seconds' => 60 ) ) );
+$_SERVER['REMOTE_ADDR'] = '5.6.7.8';
+wpst_assert( '' === $as->evaluate( $cd, array(), '5.6.7.8' )['verdict'], 'First comment from IP passes rate limit' );
+$as->after_comment_post( 1, 1, array() );
+wpst_assert( 'rate' === $as->evaluate( $cd, array(), '5.6.7.8' )['verdict'], 'Second comment within window -> rate limited' );
+wpst_assert( '' === $as->evaluate( $cd, array(), '5.6.7.9' )['verdict'], 'Other IP unaffected' );
+
+delete_option( 'wpst_antispam_stats' );
+$as->record_block();
+$as->record_block();
+$st = $as->get_stats();
+wpst_assert( 2 === $st['total'] && 2 === $st['today'], 'Block stats counted' );
+update_option( 'wpst_antispam_stats', array( 'total' => 5, 'today' => 3, 'date' => '2000-01-01' ) );
+$st = $as->get_stats();
+wpst_assert( 5 === $st['total'] && 0 === $st['today'], 'Today counter rolls over on new day' );
+delete_option( 'wpst_antispam_settings' );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );
