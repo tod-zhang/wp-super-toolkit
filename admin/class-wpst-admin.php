@@ -1,0 +1,438 @@
+<?php
+/**
+ * Unified Simplified Chinese Admin Dashboard, Admin Bar quick actions, and AJAX handlers.
+ *
+ * @package WP_Super_Toolkit
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPST_Admin {
+
+	/**
+	 * Main plugin loader.
+	 *
+	 * @var WPST_Loader
+	 */
+	private WPST_Loader $loader;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param WPST_Loader $loader Loader instance.
+	 */
+	public function __construct( WPST_Loader $loader ) {
+		$this->loader = $loader;
+	}
+
+	/**
+	 * Register admin menus, assets, admin bar, and AJAX endpoints.
+	 *
+	 * @return void
+	 */
+	public function init(): void {
+		add_action( 'admin_menu', array( $this, 'register_menus' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
+		add_action( 'admin_bar_menu', array( $this, 'register_admin_bar' ), 100 );
+
+		// Settings & tool AJAX endpoints.
+		add_action( 'wp_ajax_wpst_save_settings', array( $this, 'ajax_save_settings' ) );
+		add_action( 'wp_ajax_wpst_bulk_featured', array( $this, 'ajax_bulk_featured' ) );
+		add_action( 'wp_ajax_wpst_bulk_optimize_images', array( $this, 'ajax_bulk_optimize_images' ) );
+		add_action( 'wp_ajax_wpst_single_optimize_image', array( $this, 'ajax_single_optimize_image' ) );
+		add_action( 'wp_ajax_wpst_restore_image', array( $this, 'ajax_restore_image' ) );
+		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
+		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
+		add_action( 'wp_ajax_wpst_import_rm_redirects', array( $this, 'ajax_import_rm_redirects' ) );
+	}
+
+	/**
+	 * Register top-level admin menu and submenus.
+	 *
+	 * @return void
+	 */
+	public function register_menus(): void {
+		add_menu_page(
+			__( 'WP Super Toolkit 超级工具箱', 'wp-super-toolkit' ),
+			__( '超级工具箱', 'wp-super-toolkit' ),
+			'manage_options',
+			'wp-super-toolkit',
+			array( $this, 'render_page' ),
+			'dashicons-superhero-alt',
+			60
+		);
+
+		$submenus = array(
+			'wp-super-toolkit'             => __( '总览与模块开关', 'wp-super-toolkit' ),
+			'wp-super-toolkit-snippets'    => __( '代码片段 (Snippets)', 'wp-super-toolkit' ),
+			'wp-super-toolkit-redirection' => __( '重定向与 404', 'wp-super-toolkit' ),
+			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
+			'wp-super-toolkit-images'      => __( '图片智能优化', 'wp-super-toolkit' ),
+			'wp-super-toolkit-performance' => __( '性能与缓存加速', 'wp-super-toolkit' ),
+			'wp-super-toolkit-seo'         => __( 'SEO 优化 (Rank Math)', 'wp-super-toolkit' ),
+		);
+
+		foreach ( $submenus as $slug => $label ) {
+			add_submenu_page(
+				'wp-super-toolkit',
+				$label,
+				$label,
+				'manage_options',
+				$slug,
+				array( $this, 'render_page' )
+			);
+		}
+	}
+
+	/**
+	 * Enqueue dashboard CSS, JS, and CodeMirror editor.
+	 *
+	 * @param string $hook Current admin hook.
+	 * @return void
+	 */
+	public function enqueue_assets( string $hook ): void {
+		$is_media = ( 'upload.php' === $hook );
+		$is_wpst  = ( strpos( $hook, 'wp-super-toolkit' ) !== false );
+
+		if ( ! $is_wpst && ! $is_media ) {
+			return;
+		}
+
+		wp_enqueue_style( 'wpst-admin-css', WPST_PLUGIN_URL . 'admin/assets/css/admin.css', array(), WPST_VERSION );
+		wp_enqueue_script( 'wpst-admin-js', WPST_PLUGIN_URL . 'admin/assets/js/admin.js', array(), WPST_VERSION, true );
+
+		$cm_settings = null;
+		if ( $is_wpst && function_exists( 'wp_enqueue_code_editor' ) ) {
+			$cm_settings = wp_enqueue_code_editor( array( 'type' => 'application/x-httpd-php' ) );
+		}
+
+		wp_localize_script(
+			'wpst-admin-js',
+			'WPSTAdmin',
+			array(
+				'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
+				'restBase'     => esc_url_raw( rest_url() ),
+				'restNonce'    => wp_create_nonce( 'wp_rest' ),
+				'ajaxNonce'    => wp_create_nonce( 'wpst_admin_nonce' ),
+				'codeMirror'   => $cm_settings,
+				'conflicts'    => $this->loader->conflicts,
+				'activeTab'    => $this->resolve_active_tab(),
+			)
+		);
+	}
+
+	/**
+	 * Register Admin Bar quick actions for cache management & Safe Mode.
+	 *
+	 * @param WP_Admin_Bar $wp_admin_bar Admin bar object.
+	 * @return void
+	 */
+	public function register_admin_bar( $wp_admin_bar ): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$wp_admin_bar->add_node(
+			array(
+				'id'    => 'wpst-toolbar',
+				'title' => '⚡ ' . __( '超级工具箱', 'wp-super-toolkit' ),
+				'href'  => admin_url( 'admin.php?page=wp-super-toolkit' ),
+			)
+		);
+
+		$wp_admin_bar->add_node(
+			array(
+				'id'     => 'wpst-clear-cache',
+				'parent' => 'wpst-toolbar',
+				'title'  => __( '清除所有页面缓存', 'wp-super-toolkit' ),
+				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_all' ),
+			)
+		);
+
+		$wp_admin_bar->add_node(
+			array(
+				'id'     => 'wpst-preload-cache',
+				'parent' => 'wpst-toolbar',
+				'title'  => __( '立即预加载站点缓存', 'wp-super-toolkit' ),
+				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=preload' ),
+			)
+		);
+
+		$wp_admin_bar->add_node(
+			array(
+				'id'     => 'wpst-safe-mode',
+				'parent' => 'wpst-toolbar',
+				'title'  => __( '代码片段安全模式入口', 'wp-super-toolkit' ),
+				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-snippets&snippets-safe-mode=1' ),
+			)
+		);
+	}
+
+	/**
+	 * Resolve active UI tab from page slug or query param.
+	 *
+	 * @return string
+	 */
+	public function resolve_active_tab(): string {
+		$page = sanitize_key( (string) ( $_GET['page'] ?? 'wp-super-toolkit' ) );
+		$map  = array(
+			'wp-super-toolkit'             => 'overview',
+			'wp-super-toolkit-snippets'    => 'snippets',
+			'wp-super-toolkit-redirection' => 'redirection',
+			'wp-super-toolkit-content'     => 'content',
+			'wp-super-toolkit-images'      => 'images',
+			'wp-super-toolkit-performance' => 'performance',
+			'wp-super-toolkit-seo'         => 'seo',
+		);
+		return $map[ $page ] ?? 'overview';
+	}
+
+	/**
+	 * Render main dashboard view.
+	 *
+	 * @return void
+	 */
+	public function render_page(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( '您没有权限访问此页面。', 'wp-super-toolkit' ) );
+		}
+
+		// Handle admin bar quick actions safely.
+		$quick = sanitize_key( (string) ( $_GET['wpst_quick'] ?? '' ) );
+		if ( 'purge_all' === $quick && isset( $this->loader->modules['page_cache'] ) ) {
+			$this->loader->modules['page_cache']->purge_all( true );
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已清除所有静态页面缓存与压缩静态资源。', 'wp-super-toolkit' ) . '</p></div>';
+		} elseif ( 'preload' === $quick && isset( $this->loader->modules['preloader'] ) ) {
+			$this->loader->modules['preloader']->start_sitemap_preload();
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已启动站点地图缓存预加载队列。', 'wp-super-toolkit' ) . '</p></div>';
+		}
+
+		$loader             = $this->loader;
+		$active_tab         = $this->resolve_active_tab();
+		$modules_settings   = $loader->get_module_switches();
+		$general_settings   = get_option( 'wpst_general_settings', array() );
+		$last_mod_settings  = isset( $loader->modules['last_modified'] ) ? $loader->modules['last_modified']->get_settings() : get_option( 'wpst_last_modified_settings', array() );
+		$auto_feat_settings = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->get_settings() : get_option( 'wpst_auto_featured_settings', array() );
+		$img_opt_settings   = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_settings() : get_option( 'wpst_image_optimizer_settings', array() );
+		$perf_settings      = get_option( 'wpst_performance_settings', array() );
+		$seo_settings       = isset( $loader->modules['rank_math_meta'] ) ? $loader->modules['rank_math_meta']->get_settings() : get_option( 'wpst_rankmath_settings', array() );
+
+		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
+		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
+		$missing_thumb = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->count_missing_thumbnails() : 0;
+		$cache_stats   = isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_cache_stats() : array();
+		$db_counts     = isset( $loader->modules['db_cleaner'] ) ? $loader->modules['db_cleaner']->get_counts() : array();
+
+		require WPST_PLUGIN_DIR . 'admin/views/dashboard.php';
+	}
+
+	/**
+	 * Verify AJAX nonce and administrator capability.
+	 *
+	 * @return void
+	 */
+	private function verify_ajax(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( '权限不足。', 'wp-super-toolkit' ) ), 403 );
+		}
+	}
+
+	/**
+	 * AJAX: Save settings for any settings group.
+	 *
+	 * @return void
+	 */
+	public function ajax_save_settings(): void {
+		$this->verify_ajax();
+
+		$group = sanitize_key( (string) ( $_POST['group'] ?? '' ) );
+		$raw   = (string) wp_unslash( $_POST['data'] ?? '{}' );
+		$data  = json_decode( $raw, true );
+		if ( ! is_array( $data ) ) {
+			wp_send_json_error( array( 'message' => __( '无效的配置格式。', 'wp-super-toolkit' ) ), 400 );
+		}
+
+		$option_map = array(
+			'modules'       => 'wpst_modules_settings',
+			'general'       => 'wpst_general_settings',
+			'last_modified' => 'wpst_last_modified_settings',
+			'auto_featured' => 'wpst_auto_featured_settings',
+			'image_opt'     => 'wpst_image_optimizer_settings',
+			'performance'   => 'wpst_performance_settings',
+			'seo'           => 'wpst_rankmath_settings',
+		);
+
+		if ( ! isset( $option_map[ $group ] ) ) {
+			wp_send_json_error( array( 'message' => __( '未知的配置分组。', 'wp-super-toolkit' ) ), 400 );
+		}
+
+		$opt_name = $option_map[ $group ];
+		$existing = get_option( $opt_name, array() );
+		$merged   = array_merge( is_array( $existing ) ? $existing : array(), $data );
+		update_option( $opt_name, $merged );
+
+		// Sync page cache drop-in & DB cron schedule if performance settings changed.
+		if ( 'performance' === $group && isset( $this->loader->modules['page_cache'] ) ) {
+			if ( ! empty( $merged['page_cache'] ) ) {
+				$this->loader->modules['page_cache']->deploy_advanced_cache();
+			} else {
+				$this->loader->modules['page_cache']->write_config_file();
+			}
+			if ( isset( $this->loader->modules['db_cleaner'] ) ) {
+				$this->loader->modules['db_cleaner']->sync_cron_schedule();
+			}
+		}
+
+		wp_send_json_success(
+			array(
+				'message'  => __( '设置已保存！', 'wp-super-toolkit' ),
+				'settings' => $merged,
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Bulk backfill featured images from first image in Posts/Pages.
+	 *
+	 * @return void
+	 */
+	public function ajax_bulk_featured(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['auto_featured_image'] ) ) {
+			wp_send_json_error( array( 'message' => __( '自动特色图片模块未启用。', 'wp-super-toolkit' ) ) );
+		}
+		$res = $this->loader->modules['auto_featured_image']->process_bulk_batch( 20 );
+		wp_send_json_success( $res );
+	}
+
+	/**
+	 * AJAX: Bulk optimize Media Library images in chunks.
+	 *
+	 * @return void
+	 */
+	public function ajax_bulk_optimize_images(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['image_optimizer'] ) ) {
+			wp_send_json_error( array( 'message' => __( '图片优化模块未启用。', 'wp-super-toolkit' ) ) );
+		}
+		$res = $this->loader->modules['image_optimizer']->process_bulk_batch( 5 );
+		wp_send_json_success( $res );
+	}
+
+	/**
+	 * AJAX: Optimize a single attachment from Media Library.
+	 *
+	 * @return void
+	 */
+	public function ajax_single_optimize_image(): void {
+		$this->verify_ajax();
+		$id = absint( $_POST['id'] ?? 0 );
+		if ( $id <= 0 || ! isset( $this->loader->modules['image_optimizer'] ) ) {
+			wp_send_json_error( array( 'message' => __( '参数无效。', 'wp-super-toolkit' ) ) );
+		}
+		$res = $this->loader->modules['image_optimizer']->optimize_attachment( $id );
+		if ( ! empty( $res['success'] ) ) {
+			wp_send_json_success( $res );
+		}
+		wp_send_json_error( $res );
+	}
+
+	/**
+	 * AJAX: Restore original image from backup.
+	 *
+	 * @return void
+	 */
+	public function ajax_restore_image(): void {
+		$this->verify_ajax();
+		$id = absint( $_POST['id'] ?? 0 );
+		if ( $id <= 0 || ! isset( $this->loader->modules['image_optimizer'] ) ) {
+			wp_send_json_error( array( 'message' => __( '参数无效。', 'wp-super-toolkit' ) ) );
+		}
+		$ok = $this->loader->modules['image_optimizer']->restore_attachment( $id );
+		wp_send_json_success( array( 'restored' => $ok ) );
+	}
+
+	/**
+	 * AJAX: Page cache purge / deploy / preload actions.
+	 *
+	 * @return void
+	 */
+	public function ajax_cache_action(): void {
+		$this->verify_ajax();
+		$act = sanitize_key( (string) ( $_POST['cache_action'] ?? '' ) );
+
+		if ( 'purge_all' === $act && isset( $this->loader->modules['page_cache'] ) ) {
+			$cnt = $this->loader->modules['page_cache']->purge_all( true );
+			wp_send_json_success(
+				array(
+					'message' => sprintf( __( '已清除 %d 个缓存与压缩资源文件。', 'wp-super-toolkit' ), $cnt ),
+					'stats'   => $this->loader->modules['page_cache']->get_cache_stats(),
+				)
+			);
+		}
+
+		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
+			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
+			wp_send_json_success( $res );
+		}
+
+		if ( 'preload' === $act && isset( $this->loader->modules['preloader'] ) ) {
+			$res = $this->loader->modules['preloader']->start_sitemap_preload();
+			wp_send_json_success(
+				array(
+					'message' => sprintf( __( '已加入 %d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['queued'] ),
+					'data'    => $res,
+				)
+			);
+		}
+
+		wp_send_json_error( array( 'message' => __( '未知的缓存操作。', 'wp-super-toolkit' ) ) );
+	}
+
+	/**
+	 * AJAX: Run database cleanup.
+	 *
+	 * @return void
+	 */
+	public function ajax_db_clean(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['db_cleaner'] ) ) {
+			wp_send_json_error( array( 'message' => __( '数据库清理模块未启用。', 'wp-super-toolkit' ) ) );
+		}
+		$raw     = (string) wp_unslash( $_POST['targets'] ?? '[]' );
+		$targets = json_decode( $raw, true );
+		if ( ! is_array( $targets ) || empty( $targets ) ) {
+			wp_send_json_error( array( 'message' => __( '请至少选择一项要清理的数据。', 'wp-super-toolkit' ) ) );
+		}
+		$cleaned = $this->loader->modules['db_cleaner']->clean( $targets );
+		wp_send_json_success(
+			array(
+				'message' => __( '数据库清理完成！', 'wp-super-toolkit' ),
+				'cleaned' => $cleaned,
+				'counts'  => $this->loader->modules['db_cleaner']->get_counts(),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Import legacy redirects from `wp_rank_math_redirections` into Redirection module.
+	 *
+	 * @return void
+	 */
+	public function ajax_import_rm_redirects(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['rank_math_meta'], $this->loader->modules['redirection_db'] ) ) {
+			wp_send_json_error( array( 'message' => __( '请先确保 SEO 与重定向模块均已启用。', 'wp-super-toolkit' ) ) );
+		}
+		$count = $this->loader->modules['rank_math_meta']->import_rankmath_redirections( $this->loader->modules['redirection_db'] );
+		wp_send_json_success(
+			array(
+				'imported' => $count,
+				'message'  => sprintf( __( '已成功从 Rank Math 重定向表导入 %d 条规则！', 'wp-super-toolkit' ), $count ),
+			)
+		);
+	}
+}

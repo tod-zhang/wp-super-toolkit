@@ -1,0 +1,273 @@
+.wpst-wrap {
+	max-width: 1240px;
+	margin: 20px 20px 40px 0;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.wpst-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	background: linear-gradient(135deg, #1d2327 0%, #2c3338 100%);
+	color: #fff;
+	padding: 20px 24px;
+	border-radius: 10px;
+	margin-bottom: 18px;
+}
+
+.wpst-header h1 {
+	margin: 0;
+	color: #fff;
+	font-size: 22px;
+	font-weight: 600;
+}
+
+.wpst-ver {
+	font-size: 12px;
+	background: rgba(255, 255, 255, 0.16);
+	padding: 2px 8px;
+	border-radius: 999px;
+	vertical-align: middle;
+	margin-left: 6px;
+}
+
+.wpst-subtitle {
+	margin: 6px 0 0;
+	color: #c3c4c7;
+	font-size: 13px;
+}
+
+.wpst-toast {
+	padding: 8px 14px;
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	background: #00a32a;
+	color: #fff;
+}
+
+.wpst-toast.is-error {
+	background: #d63638;
+}
+
+.wpst-nav-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 18px;
+}
+
+.wpst-tab {
+	padding: 9px 16px;
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-radius: 8px;
+	text-decoration: none;
+	color: #2c3338;
+	font-weight: 500;
+	transition: all 0.15s ease;
+}
+
+.wpst-tab:hover {
+	border-color: #2271b1;
+	color: #2271b1;
+}
+
+.wpst-tab.is-active {
+	background: #2271b1;
+	border-color: #2271b1;
+	color: #fff;
+}
+
+.wpst-grid-4 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+	gap: 14px;
+	margin-bottom: 18px;
+}
+
+.wpst-stat-card {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-radius: 10px;
+	padding: 16px 18px;
+}
+
+.wpst-stat-label {
+	font-size: 12px;
+	color: #646970;
+	margin-bottom: 6px;
+}
+
+.wpst-stat-val {
+	font-size: 20px;
+	font-weight: 700;
+	color: #1d2327;
+	margin-bottom: 6px;
+}
+
+.wpst-stat-sub {
+	font-size: 12px;
+	color: #50575e;
+}
+
+.wpst-ok { color: #00a32a; font-weight: 600; }
+.wpst-warn { color: #d63638; font-weight: 600; }
+.wpst-muted { color: #646970; }
+
+.wpst-card {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-radius: 10px;
+	padding: 20px 24px;
+	margin-bottom: 18px;
+}
+
+.wpst-card h2 {
+	margin-top: 0;
+	font-size: 17px;
+	border-bottom: 1px solid #f0f0f1;
+	padding-bottom: 10px;
+}
+
+.wpst-card h3 {
+	margin: 22px 0 10px;
+	font-size: 15px;
+	color: #1d2327;
+}
+
+.wpst-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	border-bottom: 1px solid #f0f0f1;
+	padding-bottom: 10px;
+	margin-bottom: 14px;
+}
+
+.wpst-card-head h2 {
+	border: none;
+	padding: 0;
+	margin: 0;
+}
+
+.wpst-toggle-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+	gap: 12px;
+	margin: 14px 0;
+}
+
+.wpst-toggle-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 12px 14px;
+	border: 1px solid #e2e4e7;
+	border-radius: 8px;
+	background: #f9f9fb;
+}
+
+.wpst-toggle-row span {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.wpst-toggle-row small {
+	color: #646970;
+}
+
+.wpst-check {
+	display: block;
+	margin: 8px 0;
+}
+
+.wpst-form-row {
+	margin-bottom: 12px;
+}
+
+.wpst-form-row label {
+	display: block;
+	font-weight: 600;
+	margin-bottom: 4px;
+	font-size: 13px;
+}
+
+.wpst-form-row input[type="text"],
+.wpst-form-row input[type="number"],
+.wpst-form-row select,
+.wpst-form-row textarea {
+	width: 100%;
+	max-width: 100%;
+}
+
+.wpst-form-grid-2 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+	gap: 16px;
+}
+
+.wpst-form-grid-3 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 14px;
+}
+
+.wpst-form-inline-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.wpst-form-inline-grid input[type="text"] {
+	flex: 1 1 200px;
+}
+
+.wpst-subtabs {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 14px;
+}
+
+.wpst-actions {
+	margin-top: 14px;
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.wpst-progress {
+	width: 100%;
+	height: 12px;
+	background: #e2e4e7;
+	border-radius: 999px;
+	overflow: hidden;
+	margin: 10px 0;
+}
+
+.wpst-progress-bar {
+	width: 0%;
+	height: 100%;
+	background: linear-gradient(90deg, #2271b1, #00a32a);
+	transition: width 0.25s ease;
+}
+
+.wpst-db-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 10px;
+}
+
+.wpst-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.wpst-badge-on { background: #e7f6ea; color: #007a1f; }
+.wpst-badge-off { background: #f0f0f1; color: #646970; }

@@ -1,0 +1,393 @@
+<?php
+/**
+ * Plugin installer & safe database table provisioning.
+ *
+ * Preserves existing Code Snippets and Redirection tables and data untouched,
+ * while creating any missing tables or columns via dbDelta().
+ *
+ * @package WP_Super_Toolkit
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPST_Installer {
+
+	/**
+	 * Run on plugin activation.
+	 *
+	 * @param bool $network_wide Whether activated network-wide on multisite.
+	 * @return void
+	 */
+	public static function activate( bool $network_wide = false ): void {
+		self::create_tables( $network_wide );
+		self::seed_default_options();
+		self::ensure_directories();
+
+		update_option( 'wpst_version', WPST_VERSION );
+	}
+
+	/**
+	 * Run on plugin deactivation.
+	 *
+	 * @return void
+	 */
+	public static function deactivate(): void {
+		$cron_hooks = array(
+			'wpst_redirection_log_expire',
+			'wpst_cache_lifespan_purge',
+			'wpst_cache_preload_batch',
+			'wpst_db_scheduled_cleanup',
+		);
+
+		foreach ( $cron_hooks as $hook ) {
+			if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+				wp_clear_scheduled_hook( $hook );
+			}
+		}
+
+		// Clean up generated advanced-cache.php drop-in if it belongs to us.
+		if ( defined( 'WP_CONTENT_DIR' ) ) {
+			$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
+			if ( file_exists( $dropin ) && is_writable( $dropin ) ) {
+				$content = (string) file_get_contents( $dropin );
+				if ( strpos( $content, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
+					@unlink( $dropin );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Ensure required compatible tables exist without wiping existing rows.
+	 *
+	 * @param bool $network_wide Multisite network activation flag.
+	 * @return void
+	 */
+	public static function create_tables( bool $network_wide = false ): void {
+		global $wpdb;
+
+		if ( ! isset( $wpdb ) ) {
+			return;
+		}
+
+		if ( ! function_exists( 'dbDelta' ) && defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/upgrade.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		$charset_collate = $wpdb->get_charset_collate();
+
+		// 1. Code Snippets compatible table: {$wpdb->prefix}snippets.
+		$snippets_table = $wpdb->prefix . 'snippets';
+		$sql_snippets   = "CREATE TABLE {$snippets_table} (
+			id BIGINT(20) NOT NULL AUTO_INCREMENT,
+			name TINYTEXT NOT NULL,
+			description TEXT NOT NULL,
+			code LONGTEXT NOT NULL,
+			tags LONGTEXT NOT NULL,
+			scope VARCHAR(15) NOT NULL DEFAULT 'global',
+			priority SMALLINT NOT NULL DEFAULT 10,
+			active TINYINT(1) NOT NULL DEFAULT 0,
+			modified DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			revision BIGINT(20) NOT NULL DEFAULT 1,
+			cloud_id VARCHAR(255) NULL,
+			PRIMARY KEY  (id),
+			KEY scope (scope),
+			KEY active (active)
+		) {$charset_collate};";
+
+		// 2. Redirection compatible tables.
+		$redir_items  = $wpdb->prefix . 'redirection_items';
+		$redir_groups = $wpdb->prefix . 'redirection_groups';
+		$redir_logs   = $wpdb->prefix . 'redirection_logs';
+		$redir_404    = $wpdb->prefix . 'redirection_404';
+
+		$sql_redir_items = "CREATE TABLE {$redir_items} (
+			id INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+			url MEDIUMTEXT NOT NULL,
+			match_url VARCHAR(2000) DEFAULT NULL,
+			match_data TEXT,
+			regex INT(11) UNSIGNED NOT NULL DEFAULT 0,
+			position INT(11) UNSIGNED NOT NULL DEFAULT 0,
+			last_count INT(10) UNSIGNED NOT NULL DEFAULT 0,
+			last_access DATETIME NOT NULL DEFAULT '1970-01-01 00:00:00',
+			group_id INT(11) NOT NULL DEFAULT 1,
+			status ENUM('enabled','disabled') NOT NULL DEFAULT 'enabled',
+			action_type VARCHAR(20) NOT NULL DEFAULT 'url',
+			action_code INT(11) UNSIGNED NOT NULL DEFAULT 301,
+			action_data MEDIUMTEXT,
+			match_type VARCHAR(20) NOT NULL DEFAULT 'url',
+			title TEXT,
+			PRIMARY KEY  (id),
+			KEY url (url(191)),
+			KEY status (status),
+			KEY regex (regex),
+			KEY group_idpos (group_id, position),
+			KEY group_id (group_id),
+			KEY match_url (match_url(191))
+		) {$charset_collate};";
+
+		$sql_redir_groups = "CREATE TABLE {$redir_groups} (
+			id INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+			name VARCHAR(50) NOT NULL,
+			tracking INT(11) NOT NULL DEFAULT 1,
+			module_id INT(11) UNSIGNED NOT NULL DEFAULT 1,
+			status ENUM('enabled','disabled') NOT NULL DEFAULT 'enabled',
+			position INT(11) UNSIGNED NOT NULL DEFAULT 0,
+			PRIMARY KEY  (id),
+			KEY module_id (module_id),
+			KEY status (status)
+		) {$charset_collate};";
+
+		$sql_redir_logs = "CREATE TABLE {$redir_logs} (
+			id INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+			created DATETIME NOT NULL,
+			url MEDIUMTEXT NOT NULL,
+			domain VARCHAR(255) DEFAULT NULL,
+			sent_to MEDIUMTEXT,
+			agent MEDIUMTEXT,
+			referrer MEDIUMTEXT,
+			http_code INT(11) UNSIGNED NOT NULL DEFAULT 0,
+			request_method VARCHAR(10) DEFAULT NULL,
+			request_data MEDIUMTEXT,
+			redirect_by VARCHAR(50) DEFAULT NULL,
+			redirection_id INT(11) UNSIGNED DEFAULT NULL,
+			ip VARCHAR(45) DEFAULT NULL,
+			PRIMARY KEY  (id),
+			KEY created (created),
+			KEY redirection_id (redirection_id),
+			KEY ip (ip)
+		) {$charset_collate};";
+
+		$sql_redir_404 = "CREATE TABLE {$redir_404} (
+			id INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+			created DATETIME NOT NULL,
+			url MEDIUMTEXT NOT NULL,
+			domain VARCHAR(255) DEFAULT NULL,
+			agent VARCHAR(255) DEFAULT NULL,
+			referrer VARCHAR(255) DEFAULT NULL,
+			http_code INT(11) UNSIGNED NOT NULL DEFAULT 404,
+			request_method VARCHAR(10) DEFAULT NULL,
+			request_data MEDIUMTEXT,
+			ip VARCHAR(45) DEFAULT NULL,
+			PRIMARY KEY  (id),
+			KEY created (created),
+			KEY ip (ip)
+		) {$charset_collate};";
+
+		$tables_sql = array(
+			$snippets_table => $sql_snippets,
+			$redir_items    => $sql_redir_items,
+			$redir_groups   => $sql_redir_groups,
+			$redir_logs     => $sql_redir_logs,
+			$redir_404      => $sql_redir_404,
+		);
+
+		if ( is_multisite() && $network_wide ) {
+			$ms_snippets = $wpdb->base_prefix . 'ms_snippets';
+			$tables_sql[ $ms_snippets ] = str_replace( $snippets_table, $ms_snippets, $sql_snippets );
+		}
+
+		foreach ( $tables_sql as $table_name => $sql ) {
+			$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) );
+			if ( $exists !== $table_name ) {
+				if ( function_exists( 'dbDelta' ) ) {
+					dbDelta( $sql );
+				} else {
+					$wpdb->query( $sql );
+				}
+			}
+		}
+
+		// Seed default redirection groups ONLY if the table is completely empty.
+		$group_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$redir_groups}" );
+		if ( 0 === $group_count ) {
+			$wpdb->insert(
+				$redir_groups,
+				array(
+					'name'      => 'Redirections',
+					'tracking'  => 1,
+					'module_id' => 1,
+					'status'    => 'enabled',
+					'position'  => 0,
+				)
+			);
+			$wpdb->insert(
+				$redir_groups,
+				array(
+					'name'      => 'Modified Posts',
+					'tracking'  => 1,
+					'module_id' => 1,
+					'status'    => 'enabled',
+					'position'  => 1,
+				)
+			);
+		}
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return void
+	 */
+	public static function seed_default_options(): void {
+		$defaults = array(
+			'wpst_modules_settings'         => array(
+				'code_snippets'       => true,
+				'redirection'         => true,
+				'last_modified'       => true,
+				'auto_featured_image' => true,
+				'image_optimizer'     => true,
+				'performance'         => true,
+				'rank_math'           => true,
+			),
+			'wpst_rankmath_settings'        => array(
+				'headless_support'     => true,
+				'sitemap_enabled'      => true,
+				'breadcrumbs_enabled'  => true,
+				'breadcrumb_sep'       => '»',
+				'breadcrumb_home'      => '首页',
+				'image_auto_alt'       => true,
+				'image_auto_title'     => false,
+				'ext_links_nofollow'   => false,
+				'ext_links_new_tab'    => false,
+				'ext_links_whitelist'  => '',
+				'indexnow_enabled'     => false,
+				'indexnow_key'         => '',
+				'title_separator'      => '-',
+				'homepage_title'       => '%sitename% %sep% %sitedesc%',
+				'homepage_description' => '%sitedesc%',
+				'post_title_tpl'       => '%title% %sep% %sitename%',
+				'page_title_tpl'       => '%title% %sep% %sitename%',
+				'default_robots'       => array( 'index' ),
+				'schema_org_type'      => 'Organization',
+				'schema_org_name'      => '',
+				'schema_org_logo'      => '',
+				'default_og_image'     => '',
+				'custom_robots_txt'    => '',
+			),
+			'wpst_general_settings'         => array(
+				'cleanup_on_uninstall' => false,
+			),
+			'wpst_last_modified_settings'   => array(
+				'enabled'            => true,
+				'position'           => 'before_content', // before_content, after_content, replace_date, manual
+				'post_types'         => array( 'post', 'page' ),
+				'template'           => '最后更新于 %post_modified% · 作者：%author_name%',
+				'time_format_mode'   => 'default', // default, custom, human
+				'custom_date_format' => 'Y年m月d日 H:i',
+				'min_gap_minutes'    => 60,
+				'schema_mode'        => 'auto', // auto, inline, off
+				'show_admin_column'  => true,
+				'show_author_link'   => false,
+			),
+			'wpst_auto_featured_settings'   => array(
+				'enabled'            => true,
+				'post_types'         => array( 'post', 'page' ),
+				'on_save'            => true,
+				'runtime_fallback'   => true,
+				'sideload_external'  => false,
+				'min_width'          => 120,
+				'min_height'         => 120,
+				'default_image_id'   => 0,
+				'skip_domains'       => '',
+			),
+			'wpst_image_optimizer_settings' => array(
+				'auto_optimize'      => true,
+				'mode'               => 'smart', // smart, lossless, ultra
+				'generate_webp'      => true,
+				'generate_avif'      => true,
+				'backup_originals'   => true,
+				'strip_exif'         => true,
+				'max_width'          => 2560,
+				'max_height'         => 2560,
+				'delivery_mode'      => 'picture', // picture, rewrite, off
+				'optimize_thumbs'    => true,
+				'exclude_classes'    => 'no-webp,skip-lazy',
+			),
+			'wpst_performance_settings'     => array(
+				'page_cache'          => false,
+				'mobile_cache'        => false,
+				'cache_lifespan_hrs'  => 10,
+				'ignored_query_args'  => "utm_source\nutm_medium\nutm_campaign\nutm_term\nutm_content\nfbclid\ngclid\nmsclkid",
+				'excluded_urls'       => "/cart/*\n/checkout/*\n/my-account/*",
+				'excluded_cookies'    => "woocommerce_items_in_cart\nwp_woocommerce_session_",
+				'minify_html'         => true,
+				'minify_css'          => true,
+				'combine_css'         => false,
+				'async_css'           => false,
+				'critical_css'        => '',
+				'rucss_enabled'       => false,
+				'rucss_safelist'      => "active\nopen\nshow\nhide\nis-.*\nhas-.*\nswiper-.*\nelementor-.*\nwp-block-.*\nmodal.*\nmenu.*\nsub-menu.*",
+				'minify_js'           => true,
+				'defer_js'            => true,
+				'defer_js_exclude'    => "jquery.min.js\njquery.js",
+				'delay_js'            => false,
+				'delay_js_timeout'    => 10,
+				'delay_js_exclude'    => "jquery.min.js\njquery.js\nwp-includes/js/dist",
+				'lazyload_images'     => true,
+				'lazyload_iframes'    => true,
+				'lazyload_skip_first' => 2,
+				'hero_fetchpriority'  => true,
+				'youtube_facade'      => true,
+				'add_image_dims'      => true,
+				'disable_emojis'      => true,
+				'disable_embeds'      => false,
+				'preload_sitemap'     => true,
+				'preload_hover_links' => true,
+				'dns_prefetch'        => '',
+				'preconnect'          => '',
+				'preload_fonts'       => '',
+				'cdn_enabled'         => false,
+				'cdn_cname'           => '',
+				'cdn_dirs'            => 'wp-content,wp-includes',
+				'heartbeat_dashboard' => 'reduce',
+				'heartbeat_editor'    => 'reduce',
+				'heartbeat_frontend'  => 'disable',
+				'db_auto_clean'       => 'off',
+			),
+		);
+
+		foreach ( $defaults as $key => $value ) {
+			if ( false === get_option( $key, false ) ) {
+				add_option( $key, $value );
+			}
+		}
+	}
+
+	/**
+	 * Ensure cache and backup directories exist and are writable.
+	 *
+	 * @return void
+	 */
+	public static function ensure_directories(): void {
+		if ( ! defined( 'WP_CONTENT_DIR' ) ) {
+			return;
+		}
+
+		$dirs = array(
+			WP_CONTENT_DIR . '/cache/wpst-cache',
+			WP_CONTENT_DIR . '/cache/wpst-min',
+			WP_CONTENT_DIR . '/cache/wpst-min/css',
+			WP_CONTENT_DIR . '/cache/wpst-min/js',
+		);
+
+		if ( function_exists( 'wp_upload_dir' ) ) {
+			$upload = wp_upload_dir();
+			if ( ! empty( $upload['basedir'] ) ) {
+				$dirs[] = trailingslashit( $upload['basedir'] ) . 'wpst-backup';
+			}
+		}
+
+		foreach ( $dirs as $dir ) {
+			if ( ! is_dir( $dir ) ) {
+				if ( function_exists( 'wp_mkdir_p' ) ) {
+					wp_mkdir_p( $dir );
+				} else {
+					@mkdir( $dir, 0755, true );
+				}
+			}
+		}
+	}
+}

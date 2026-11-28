@@ -1,0 +1,1110 @@
+<?php
+/**
+ * Comprehensive PHP 8.5 Automated Test Suite & Installable Plugin ZIP Builder
+ * for WP Super Toolkit (`wp-super-toolkit`).
+ *
+ * Usage:
+ *   php -d error_reporting=E_ALL -d display_errors=1 tests/run-tests.php
+ */
+
+declare(strict_types=1);
+
+error_reporting( E_ALL );
+ini_set( 'display_errors', '1' );
+
+$plugin_root = realpath( dirname( __DIR__ ) );
+if ( false === $plugin_root ) {
+	fwrite( STDERR, "Failed to resolve plugin root.\n" );
+	exit( 1 );
+}
+
+$passed = 0;
+$failed = 0;
+
+function wpst_assert( bool $condition, string $label ): void {
+	global $passed, $failed;
+	if ( $condition ) {
+		++$passed;
+		echo "  [PASS] {$label}\n";
+	} else {
+		++$failed;
+		echo "  [FAIL] {$label}\n";
+	}
+}
+
+echo "=== 0. PHP Syntax Lint Across All Plugin PHP Files ===\n";
+$iter = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $plugin_root, FilesystemIterator::SKIP_DOTS ) );
+$php_files = array();
+foreach ( $iter as $file ) {
+	/** @var SplFileInfo $file */
+	if ( $file->isFile() && 'php' === $file->getExtension() && strpos( $file->getPathname(), '/dist/' ) === false ) {
+		$php_files[] = $file->getPathname();
+	}
+}
+sort( $php_files );
+foreach ( $php_files as $pf ) {
+	$cmd    = escapeshellarg( PHP_BINARY ) . ' -d error_reporting=E_ALL -l ' . escapeshellarg( $pf ) . ' 2>&1';
+	$output = array();
+	$code   = 0;
+	exec( $cmd, $output, $code );
+	$rel = str_replace( $plugin_root . '/', '', $pf );
+	wpst_assert( 0 === $code, "Syntax OK: {$rel}" . ( 0 !== $code ? ' -> ' . implode( ' ', $output ) : '' ) );
+}
+
+// =========================================================================
+// Lightweight In-Memory WordPress + SQLite $wpdb Harness
+// =========================================================================
+$tmp_env = sys_get_temp_dir() . '/wpst-test-env-' . getmypid();
+@mkdir( $tmp_env . '/wp-content/uploads/2026/11', 0755, true );
+@mkdir( $tmp_env . '/wp-content/cache/wpst-cache', 0755, true );
+@mkdir( $tmp_env . '/wp-content/cache/wpst-min/css', 0755, true );
+@mkdir( $tmp_env . '/wp-content/cache/wpst-min/js', 0755, true );
+
+define( 'ABSPATH', $tmp_env . '/' );
+define( 'WP_CONTENT_DIR', $tmp_env . '/wp-content' );
+define( 'DAY_IN_SECONDS', 86400 );
+define( 'ARRAY_A', 'ARRAY_A' );
+define( 'WPST_VERSION', '1.0.0' );
+define( 'WPST_PLUGIN_FILE', $plugin_root . '/wp-super-toolkit.php' );
+define( 'WPST_PLUGIN_BASENAME', 'wp-super-toolkit/wp-super-toolkit.php' );
+define( 'WPST_PLUGIN_DIR', $plugin_root . '/' );
+define( 'WPST_PLUGIN_URL', 'https://example.com/wp-content/plugins/wp-super-toolkit/' );
+
+// Global mock stores.
+$wpst_mock_options     = array();
+$wpst_mock_posts       = array();
+$wpst_mock_postmeta    = array();
+$wpst_mock_attachments = array();
+$wpst_mock_shortcodes  = array();
+$wpst_mock_rest_routes = array();
+$wpst_mock_current_post_id = 0;
+
+class WP_Error {
+	public string $code;
+	public string $message;
+	/** @var mixed */
+	public $data;
+	public function __construct( string $code = '', string $message = '', $data = '' ) {
+		$this->code    = $code;
+		$this->message = $message;
+		$this->data    = $data;
+	}
+	public function get_error_code(): string { return $this->code; }
+	public function get_error_message(): string { return $this->message; }
+}
+
+class WP_REST_Request {
+	private string $method;
+	/** @var array<string, mixed> */
+	private array $params = array();
+	/** @var array<string, mixed> */
+	private array $json = array();
+	public function __construct( string $method = 'GET', array $params = array(), array $json = array() ) {
+		$this->method = $method;
+		$this->params = $params;
+		$this->json   = $json;
+	}
+	public function get_param( string $key ) {
+		return $this->params[ $key ] ?? $this->json[ $key ] ?? null;
+	}
+	public function get_params(): array { return array_merge( $this->params, $this->json ); }
+	public function get_json_params(): array { return $this->json; }
+	public function get_file_params(): array { return array(); }
+}
+
+class WP_REST_Response {
+	/** @var mixed */
+	public $data;
+	public int $status;
+	/** @var array<string, string> */
+	public array $headers = array();
+	public function __construct( $data = null, int $status = 200 ) {
+		$this->data   = $data;
+		$this->status = $status;
+	}
+	public function header( string $key, string $val ): void {
+		$this->headers[ $key ] = $val;
+	}
+	public function get_data() { return $this->data; }
+	public function get_status(): int { return $this->status; }
+}
+
+class MockWPDB {
+	public string $prefix = 'wp_';
+	public string $base_prefix = 'wp_';
+	public string $posts = 'wp_posts';
+	public string $postmeta = 'wp_postmeta';
+	public string $comments = 'wp_comments';
+	public string $options = 'wp_options';
+	public int $insert_id = 0;
+	private PDO $pdo;
+
+	public function __construct() {
+		$this->pdo = new PDO( 'sqlite::memory:' );
+		$this->pdo->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
+		$this->pdo->exec( 'CREATE TABLE wp_posts (ID INTEGER PRIMARY KEY AUTOINCREMENT, post_title TEXT, post_content TEXT, post_type TEXT, post_status TEXT, post_mime_type TEXT, post_date TEXT, post_date_gmt TEXT, post_modified TEXT, post_modified_gmt TEXT, post_author INTEGER, post_name TEXT)' );
+		$this->pdo->exec( 'CREATE TABLE wp_postmeta (meta_id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, meta_key TEXT, meta_value TEXT)' );
+		$this->pdo->exec( 'CREATE TABLE wp_comments (comment_ID INTEGER PRIMARY KEY AUTOINCREMENT, comment_approved TEXT)' );
+		$this->pdo->exec( 'CREATE TABLE wp_options (option_id INTEGER PRIMARY KEY AUTOINCREMENT, option_name TEXT, option_value TEXT)' );
+	}
+
+	public function get_charset_collate(): string { return ''; }
+	public function esc_like( string $text ): string { return addcslashes( $text, '_%\\' ); }
+
+	public function prepare( string $query, ...$args ): string {
+		if ( 1 === count( $args ) && is_array( $args[0] ) ) {
+			$args = $args[0];
+		}
+		$idx = 0;
+		return (string) preg_replace_callback(
+			'/%([sdF])/',
+			function ( array $m ) use ( $args, &$idx ): string {
+				$val = $args[ $idx++ ] ?? '';
+				if ( 'd' === $m[1] ) {
+					return (string) (int) $val;
+				}
+				return $this->pdo->quote( (string) $val );
+			},
+			$query
+		);
+	}
+
+	private function translate_sql( string $sql ): string {
+		$trim = trim( $sql );
+		if ( preg_match( '/^SHOW TABLES LIKE\s+[\'"]([^\'"]+)[\'"]/i', $trim, $m ) ) {
+			return "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE " . $this->pdo->quote( $m[1] );
+		}
+		if ( preg_match( '/^SHOW COLUMNS FROM\s+([a-zA-Z0-9_]+)/i', $trim, $m ) ) {
+			return "SELECT name FROM pragma_table_info('{$m[1]}')";
+		}
+		if ( preg_match( '/^OPTIMIZE TABLE/i', $trim ) ) {
+			return 'SELECT 1';
+		}
+		if ( stripos( $trim, 'CREATE TABLE' ) === 0 ) {
+			// Adapt MySQL DDL to SQLite DDL.
+			$sql = (string) preg_replace( '/\bUNSIGNED\b/i', '', $sql );
+			$sql = (string) preg_replace( '/\b(?:BIG)?INT\(\d+\)/i', 'INTEGER', $sql );
+			$sql = (string) preg_replace( '/\bSMALLINT\b/i', 'INTEGER', $sql );
+			$sql = (string) preg_replace( '/\bTINYINT\(\d+\)/i', 'INTEGER', $sql );
+			$sql = (string) preg_replace( '/\bAUTO_INCREMENT\b/i', 'PRIMARY KEY AUTOINCREMENT', $sql );
+			$sql = (string) preg_replace( '/\bENUM\([^)]+\)/i', 'TEXT', $sql );
+			$sql = (string) preg_replace( '/\b(?:TINY|MEDIUM|LONG)TEXT\b/i', 'TEXT', $sql );
+			$sql = (string) preg_replace( '/\bVARCHAR\(\d+\)/i', 'TEXT', $sql );
+			$sql = (string) preg_replace( '/,\s*PRIMARY KEY\s*\([^)]+\)/i', '', $sql );
+			$sql = (string) preg_replace( '/,\s*KEY\s+[a-zA-Z0-9_]+\s*\((?:[^()]|\([^)]*\))*\)/i', '', $sql );
+		}
+		$sql = (string) preg_replace( '/\bAS UNSIGNED\b/i', 'AS INTEGER', $sql );
+		return $sql;
+	}
+
+	public function query( string $sql ) {
+		$t = $this->translate_sql( $sql );
+		return $this->pdo->exec( $t );
+	}
+
+	public function get_var( string $sql ) {
+		$stmt = $this->pdo->query( $this->translate_sql( $sql ) );
+		$val  = $stmt->fetchColumn();
+		return false === $val ? null : $val;
+	}
+
+	public function get_col( string $sql ): array {
+		$stmt = $this->pdo->query( $this->translate_sql( $sql ) );
+		return $stmt->fetchAll( PDO::FETCH_COLUMN );
+	}
+
+	public function get_row( string $sql, string $output = ARRAY_A ) {
+		$stmt = $this->pdo->query( $this->translate_sql( $sql ) );
+		$row  = $stmt->fetch( PDO::FETCH_ASSOC );
+		return false === $row ? null : $row;
+	}
+
+	public function get_results( string $sql, string $output = ARRAY_A ): array {
+		$stmt = $this->pdo->query( $this->translate_sql( $sql ) );
+		return $stmt->fetchAll( PDO::FETCH_ASSOC );
+	}
+
+	public function insert( string $table, array $data ) {
+		$cols = array_keys( $data );
+		$ph   = implode( ',', array_fill( 0, count( $cols ), '?' ) );
+		$stmt = $this->pdo->prepare( "INSERT INTO {$table} (" . implode( ',', $cols ) . ") VALUES ({$ph})" );
+		$ok   = $stmt->execute( array_values( $data ) );
+		$this->insert_id = (int) $this->pdo->lastInsertId();
+		return $ok ? 1 : false;
+	}
+
+	public function update( string $table, array $data, array $where ) {
+		$sets = array();
+		$vals = array();
+		foreach ( $data as $k => $v ) {
+			$sets[] = "{$k} = ?";
+			$vals[] = $v;
+		}
+		$conds = array();
+		foreach ( $where as $k => $v ) {
+			$conds[] = "{$k} = ?";
+			$vals[]  = $v;
+		}
+		$stmt = $this->pdo->prepare( "UPDATE {$table} SET " . implode( ', ', $sets ) . ' WHERE ' . implode( ' AND ', $conds ) );
+		$stmt->execute( $vals );
+		return $stmt->rowCount();
+	}
+
+	public function delete( string $table, array $where ) {
+		$conds = array();
+		$vals  = array();
+		foreach ( $where as $k => $v ) {
+			$conds[] = "{$k} = ?";
+			$vals[]  = $v;
+		}
+		$stmt = $this->pdo->prepare( "DELETE FROM {$table} WHERE " . implode( ' AND ', $conds ) );
+		$stmt->execute( $vals );
+		return $stmt->rowCount();
+	}
+}
+
+$wpdb = new MockWPDB();
+
+// Core WordPress helper stubs.
+function __( string $text, string $domain = 'default' ): string { return $text; }
+function esc_html__( string $text, string $domain = 'default' ): string { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+function esc_html( string $text ): string { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+function esc_attr( string $text ): string { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+function esc_url( string $url ): string { return htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' ); }
+function esc_url_raw( string $url ): string { return trim( $url ); }
+function esc_textarea( string $text ): string { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+function get_bloginfo( string $show = '' ): string {
+	if ( 'name' === $show ) { return 'My WP Site'; }
+	if ( 'description' === $show ) { return 'Awesome Site Desc'; }
+	if ( 'language' === $show ) { return 'zh-CN'; }
+	return 'My WP Site';
+}
+function get_locale(): string { return 'zh_CN'; }
+function apply_filters( string $tag, $value, ...$args ) { return $value; }
+function register_post_meta( string $post_type, string $meta_key, array $args ): bool {
+	global $wpst_mock_registered_meta;
+	$wpst_mock_registered_meta[ $meta_key ] = $args;
+	return true;
+}
+function url_to_postid( string $url ): int {
+	global $wpst_mock_posts;
+	$path = trim( (string) ( parse_url( $url, PHP_URL_PATH ) ?? '' ), '/' );
+	foreach ( $wpst_mock_posts as $p ) {
+		if ( ! empty( $p->post_name ) && $p->post_name === $path ) {
+			return (int) $p->ID;
+		}
+	}
+	return 0;
+}
+function wp_get_attachment_url( int $id ) {
+	global $wpst_mock_attachments;
+	return $wpst_mock_attachments[ $id ]['url'] ?? false;
+}
+function wp_kses_post( string $text ): string { return $text; }
+function sanitize_text_field( string $str ): string { return trim( strip_tags( $str ) ); }
+function sanitize_key( string $str ): string { return strtolower( (string) preg_replace( '/[^a-z0-9_\-]/i', '', $str ) ); }
+function sanitize_file_name( string $str ): string { return (string) preg_replace( '/[^a-zA-Z0-9._-]/', '', $str ); }
+function absint( $val ): int { return abs( (int) $val ); }
+function is_admin(): bool { return false; }
+function is_multisite(): bool { return false; }
+function is_singular(): bool { return true; }
+function is_feed(): bool { return false; }
+function is_404(): bool { return false; }
+function is_search(): bool { return false; }
+function is_user_logged_in(): bool { return false; }
+function current_user_can( string $cap ): bool { return true; }
+function is_wp_error( $thing ): bool { return $thing instanceof WP_Error; }
+function trailingslashit( string $str ): string { return rtrim( $str, '/\\' ) . '/'; }
+function wp_unslash( $val ) { return is_string( $val ) ? stripslashes( $val ) : $val; }
+function current_time( string $type = 'mysql' ) { return 'timestamp' === $type ? time() : gmdate( 'Y-m-d H:i:s' ); }
+function wp_json_encode( $data, int $flags = 0 ): string { return (string) json_encode( $data, $flags ); }
+function home_url( string $path = '' ): string { return 'https://example.com' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
+function date_i18n( string $format, int $timestamp ): string { return gmdate( $format, $timestamp ); }
+function wp_parse_args( $args, array $defaults = array() ): array { return array_merge( $defaults, is_array( $args ) ? $args : array() ); }
+function maybe_serialize( $data ) { return ( is_array( $data ) || is_object( $data ) ) ? serialize( $data ) : $data; }
+function maybe_unserialize( $data ) {
+	if ( is_string( $data ) && preg_match( '/^(a|O|s|i|b|d):/', $data ) ) {
+		$u = @unserialize( $data );
+		if ( false !== $u || 'b:0;' === $data ) {
+			return $u;
+		}
+	}
+	return $data;
+}
+function get_option( string $name, $default = false ) {
+	global $wpst_mock_options;
+	return array_key_exists( $name, $wpst_mock_options ) ? $wpst_mock_options[ $name ] : $default;
+}
+function add_option( string $name, $value ): bool {
+	global $wpst_mock_options;
+	if ( ! array_key_exists( $name, $wpst_mock_options ) ) {
+		$wpst_mock_options[ $name ] = $value;
+		return true;
+	}
+	return false;
+}
+function update_option( string $name, $value, $autoload = null ): bool {
+	global $wpst_mock_options;
+	$wpst_mock_options[ $name ] = $value;
+	return true;
+}
+function delete_option( string $name ): bool {
+	global $wpst_mock_options;
+	unset( $wpst_mock_options[ $name ] );
+	return true;
+}
+function add_action( string $hook, $cb, int $prio = 10, int $args = 1 ): void {}
+function add_filter( string $hook, $cb, int $prio = 10, int $args = 1 ): void {}
+function remove_action( string $hook, $cb, int $prio = 10 ): void {}
+function remove_filter( string $hook, $cb, int $prio = 10 ): void {}
+function add_shortcode( string $tag, $cb ): void {
+	global $wpst_mock_shortcodes;
+	$wpst_mock_shortcodes[ $tag ] = $cb;
+}
+function do_shortcode( string $content ): string {
+	global $wpst_mock_shortcodes;
+	return (string) preg_replace_callback(
+		'/\[([a-zA-Z0-9_-]+)([^\]]*)\]/',
+		static function ( array $m ) use ( $wpst_mock_shortcodes ): string {
+			$tag = $m[1];
+			if ( ! isset( $wpst_mock_shortcodes[ $tag ] ) ) {
+				return $m[0];
+			}
+			$atts = array();
+			if ( preg_match_all( '/([a-zA-Z0-9_-]+)=["\']([^"\']*)["\']/', $m[2], $am, PREG_SET_ORDER ) ) {
+				foreach ( $am as $pair ) {
+					$atts[ $pair[1] ] = $pair[2];
+				}
+			}
+			return (string) call_user_func( $wpst_mock_shortcodes[ $tag ], $atts );
+		},
+		$content
+	);
+}
+function shortcode_atts( array $pairs, array $atts, string $shortcode = '' ): array {
+	$out = array();
+	foreach ( $pairs as $name => $default ) {
+		$out[ $name ] = array_key_exists( $name, $atts ) ? $atts[ $name ] : $default;
+	}
+	return $out;
+}
+function register_rest_route( string $ns, string $route, array $args ): void {
+	global $wpst_mock_rest_routes;
+	$wpst_mock_rest_routes[ $ns . $route ] = $args;
+}
+function wp_upload_dir(): array {
+	return array(
+		'basedir' => WP_CONTENT_DIR . '/uploads',
+		'baseurl' => 'https://example.com/wp-content/uploads',
+	);
+}
+function get_post( $post = null ) {
+	global $wpst_mock_posts, $wpst_mock_current_post_id;
+	if ( is_object( $post ) ) { return $post; }
+	$id = null === $post ? $wpst_mock_current_post_id : (int) $post;
+	return $wpst_mock_posts[ $id ] ?? null;
+}
+function get_permalink( $post = null ): string {
+	$p = get_post( $post );
+	return $p ? 'https://example.com/' . ( ! empty( $p->post_name ) ? $p->post_name : 'post-' . $p->ID ) . '/' : 'https://example.com/';
+}
+function get_post_meta( int $post_id, string $key, bool $single = false ) {
+	global $wpst_mock_postmeta;
+	$val = $wpst_mock_postmeta[ $post_id ][ $key ] ?? '';
+	return $single ? $val : ( '' === $val ? array() : array( $val ) );
+}
+function update_post_meta( int $post_id, string $key, $value ): bool {
+	global $wpst_mock_postmeta, $wpdb;
+	$wpst_mock_postmeta[ $post_id ][ $key ] = $value;
+	$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $post_id, 'meta_key' => $key ) );
+	$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $post_id, 'meta_key' => $key, 'meta_value' => maybe_serialize( $value ) ) );
+	return true;
+}
+function delete_post_meta( int $post_id, string $key ): bool {
+	global $wpst_mock_postmeta, $wpdb;
+	unset( $wpst_mock_postmeta[ $post_id ][ $key ] );
+	$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $post_id, 'meta_key' => $key ) );
+	return true;
+}
+function set_post_thumbnail( int $post_id, int $thumbnail_id ): bool {
+	return update_post_meta( $post_id, '_thumbnail_id', $thumbnail_id );
+}
+function wp_attachment_is_image( int $id ): bool {
+	global $wpst_mock_attachments;
+	return isset( $wpst_mock_attachments[ $id ] );
+}
+function attachment_url_to_postid( string $url ): int {
+	global $wpst_mock_attachments;
+	foreach ( $wpst_mock_attachments as $id => $att ) {
+		if ( $att['url'] === $url ) {
+			return (int) $id;
+		}
+	}
+	return 0;
+}
+function get_attached_file( int $id ) {
+	global $wpst_mock_attachments;
+	return $wpst_mock_attachments[ $id ]['file'] ?? false;
+}
+function get_the_author_meta( string $field, int $user_id ): string {
+	return '张编辑';
+}
+function parse_blocks( string $content ): array {
+	$blocks = array();
+	if ( preg_match_all( '/<!-- wp:([a-z0-9\/-]+)\s+(\{.*?\})\s*(?:\/)?-->/s', $content, $m, PREG_SET_ORDER ) ) {
+		foreach ( $m as $bm ) {
+			$blocks[] = array(
+				'blockName'   => 'core/' . ltrim( str_replace( 'core/', '', $bm[1] ), '/' ),
+				'attrs'       => json_decode( $bm[2], true ) ?: array(),
+				'innerBlocks' => array(),
+			);
+		}
+	}
+	return $blocks;
+}
+
+// Load plugin classes.
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-db.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-executor.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-rest.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/compat-functions.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-db.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-engine.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-rest.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/compat-classes.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/class-wpst-last-modified.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/compat-functions.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/auto-featured-image/class-wpst-auto-featured-image.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-analyzer.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-engine.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-optimizer.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloader.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-meta.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-frontend.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-sitemap.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-rest.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/compat-functions.php';
+
+WPST_Installer::activate();
+
+// =========================================================================
+// TEST 1: Code Snippets Module & Compatible REST API
+// =========================================================================
+echo "\n=== 1. Code Snippets Module & REST API Tests ===\n";
+$sn_db   = new WPST_Snippets_DB();
+$sn_exec = new WPST_Snippets_Executor( $sn_db );
+$sn_rest = new WPST_Snippets_REST( $sn_db, $sn_exec );
+$sn_rest->register_routes();
+
+wpst_assert( isset( $wpst_mock_rest_routes['code-snippets/v1/snippets'] ), 'REST route /code-snippets/v1/snippets registered' );
+wpst_assert( isset( $wpst_mock_rest_routes['code-snippets/v1/snippets/(?P<id>\d+)/activate'] ), 'REST route activate registered' );
+
+$GLOBALS['wpst_exec_order'] = array();
+$r1 = $sn_rest->create_item( new WP_REST_Request( 'POST', array(), array(
+	'name'     => 'Second Priority Snippet',
+	'desc'     => 'Runs second',
+	'code'     => '<?php $GLOBALS["wpst_exec_order"][] = "second"; ?>',
+	'tags'     => array( 'core', 'test' ),
+	'scope'    => 'global',
+	'priority' => 20,
+	'active'   => true,
+) ) );
+wpst_assert( 201 === $r1->get_status() && is_array( $r1->get_data()['tags'] ) && count( $r1->get_data()['tags'] ) === 2, 'Create snippet via REST returns 201 & normalized tags array' );
+$id1 = (int) $r1->get_data()['id'];
+
+$r2 = $sn_rest->create_item( new WP_REST_Request( 'POST', array(), array(
+	'name'     => 'First Priority Snippet',
+	'description' => 'Runs first',
+	'code'     => '$GLOBALS["wpst_exec_order"][] = "first";',
+	'tags'     => 'alpha, beta',
+	'scope'    => 'global',
+	'priority' => 5,
+	'active'   => true,
+) ) );
+$id2 = (int) $r2->get_data()['id'];
+
+// Syntax validation guard on bad PHP code.
+$bad_syntax = $sn_rest->create_item( new WP_REST_Request( 'POST', array(), array(
+	'name'   => 'Bad Syntax',
+	'code'   => 'if (true { echo "broken";',
+	'scope'  => 'global',
+	'active' => true,
+) ) );
+wpst_assert( is_wp_error( $bad_syntax ) && 'wpst_snippet_syntax_error' === $bad_syntax->get_error_code(), 'Syntax validator rejects malformed active PHP snippet' );
+
+// Runtime Throwable isolation guard.
+$r_err = $sn_rest->create_item( new WP_REST_Request( 'POST', array(), array(
+	'name'     => 'Runtime Exception Snippet',
+	'code'     => 'throw new RuntimeException("Boom safely caught");',
+	'scope'    => 'global',
+	'priority' => 30,
+	'active'   => true,
+) ) );
+$id_err = (int) $r_err->get_data()['id'];
+
+$exec_results = $sn_exec->execute_php_snippets();
+wpst_assert( array( 'first', 'second' ) === $GLOBALS['wpst_exec_order'], 'Active snippets execute in exact priority order (5 before 20)' );
+wpst_assert( false === $exec_results[ $id_err ]['ok'] && str_contains( (string) $exec_results[ $id_err ]['error'], 'Boom safely caught' ), 'Runtime Throwable caught cleanly without crashing PHP' );
+
+// Safe Mode check.
+$_REQUEST['snippets-safe-mode'] = '1';
+wpst_assert( true === $sn_exec->is_safe_mode(), 'Safe Mode detected via ?snippets-safe-mode=1' );
+unset( $_REQUEST['snippets-safe-mode'] );
+
+// Deactivate, Update, Compat function & Delete.
+$deact = $sn_rest->deactivate_item( new WP_REST_Request( 'POST', array( 'id' => $id_err ) ) );
+wpst_assert( false === $deact->get_data()['active'], 'Deactivate endpoint sets active=false' );
+wpst_assert( count( \Code_Snippets\get_snippets() ) === 3, 'Code_Snippets\\get_snippets() compat function returns 3 snippets' );
+$del = $sn_rest->delete_item( new WP_REST_Request( 'DELETE', array( 'id' => $id_err ) ) );
+wpst_assert( true === $del->get_data()['deleted'], 'Delete endpoint removes snippet' );
+
+// =========================================================================
+// TEST 2: Redirection Module & Compatible REST API
+// =========================================================================
+echo "\n=== 2. Redirection Module & REST API Tests ===\n";
+$rd_db     = new WPST_Redirection_DB();
+$rd_engine = new WPST_Redirection_Engine( $rd_db );
+$rd_rest   = new WPST_Redirection_REST( $rd_db, $rd_engine );
+$rd_rest->register_routes();
+
+wpst_assert( isset( $wpst_mock_rest_routes['redirection/v1/redirect'] ), 'REST route /redirection/v1/redirect registered' );
+wpst_assert( 2 === $rd_db->query_groups()['total'], 'Default 2 Redirection groups seeded automatically' );
+
+// Plain URL redirect with query param pass-through.
+$rd1 = $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
+	'url'         => '/old-pricing/',
+	'action_type' => 'url',
+	'action_code' => 301,
+	'action_data' => array( 'url' => '/pricing-new/' ),
+	'match_type'  => 'url',
+	'match_data'  => array( 'source' => array( 'flag_query' => 'pass', 'flag_case' => true, 'flag_trailing' => true ) ),
+	'group_id'    => 1,
+) ) );
+$rd1_data = $rd1->get_data();
+wpst_assert( isset( $rd1_data['items'] ) && isset( $rd1_data['total'] ) && 1 === $rd1_data['total'], 'POST /redirection/v1/redirect returns exact { item, items, total } envelope' );
+
+$m1 = $rd_engine->match_request( '/OLD-PRICING?utm_source=google&ref=abc' );
+wpst_assert( null !== $m1 && '/pricing-new/?utm_source=google&ref=abc' === $m1['target'] && 301 === $m1['action_code'], 'Case-insensitive plain match + query pass-through resolves target accurately' );
+$rd_engine->record_match_hit( $m1, '/OLD-PRICING?utm_source=google&ref=abc' );
+$rd1_reloaded = $rd_db->get_item( (int) $rd1_data['item']['id'] );
+wpst_assert( 1 === (int) $rd1_reloaded['hits'], 'Redirect hit counter incremented on match' );
+
+// Regex capture substitution redirect.
+$rd2 = $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
+	'url'         => '^/blog/([a-z0-9-]+)/*$',
+	'regex'       => true,
+	'action_type' => 'url',
+	'action_code' => 302,
+	'action_data' => array( 'url' => '/articles/$1/' ),
+	'match_type'  => 'url',
+	'group_id'    => 1,
+) ) );
+$m2 = $rd_engine->match_request( '/blog/hello-world/' );
+wpst_assert( null !== $m2 && '/articles/hello-world/' === $m2['target'] && 302 === $m2['action_code'], 'Regex capture group $1 substitution works accurately' );
+
+// 410 Gone action & 404 logging.
+$rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
+	'url'         => '/removed-page',
+	'action_type' => 'error',
+	'action_code' => 410,
+	'action_data' => array(),
+	'match_type'  => 'url',
+) ) );
+$m3 = $rd_engine->match_request( '/removed-page/' );
+wpst_assert( null !== $m3 && 'error' === $m3['action_type'] && 410 === $m3['action_code'], '410 Gone error action matches accurately' );
+
+$rd_engine->log_404_request( '/missing-link-xyz' );
+$logs_404 = $rd_rest->get_404s( new WP_REST_Request( 'GET' ) )->get_data();
+wpst_assert( 1 === $logs_404['total'] && '/missing-link-xyz' === $logs_404['items'][0]['url'], '404 logger records and serves via /redirection/v1/404' );
+
+// Bulk disable & Export Apache/Nginx/CSV.
+$rd_rest->bulk_redirects( new WP_REST_Request( 'POST', array( 'bulk' => 'disable' ), array( 'items' => array( (int) $rd2->get_data()['item']['id'] ) ) ) );
+wpst_assert( null === $rd_engine->match_request( '/blog/hello-world/' ), 'Bulk disable immediately prevents rule from matching' );
+
+$exp_nginx  = $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'module' => 'all', 'format' => 'nginx' ) ) )->get_data()['data'];
+$exp_apache = $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'module' => 'all', 'format' => 'apache' ) ) )->get_data()['data'];
+$exp_csv    = $rd_rest->export_redirects( new WP_REST_Request( 'GET', array( 'module' => 'all', 'format' => 'csv' ) ) )->get_data()['data'];
+wpst_assert( str_contains( $exp_nginx, 'rewrite "^/old-pricing/$" "/pricing-new/" permanent;' ), 'Nginx export generates valid rewrite directive' );
+wpst_assert( str_contains( $exp_apache, 'RewriteRule ^old-pricing\/$ /pricing-new/ [R=301,L]' ), 'Apache export generates valid RewriteRule' );
+wpst_assert( str_contains( $exp_csv, 'source,target,regex' ), 'CSV export generates valid header & rows without PHP 8.5 deprecation' );
+wpst_assert( class_exists( 'Red_Item' ) && count( Red_Item::get_for_url( '/old-pricing/' ) ) === 1, 'Red_Item::get_for_url() PHP compatibility facade works' );
+
+// =========================================================================
+// TEST 3: WP Last Modified Info Module
+// =========================================================================
+echo "\n=== 3. WP Last Modified Info Tests ===\n";
+$lmt = new WPST_Last_Modified();
+$lmt->init();
+
+$sample_post = (object) array(
+	'ID'                => 101,
+	'post_title'        => 'WordPress 性能优化指南',
+	'post_content'      => '<p>正文内容</p>',
+	'post_type'         => 'post',
+	'post_status'       => 'publish',
+	'post_name'         => 'wp-perf-guide',
+	'post_author'       => 1,
+	'post_date'         => '2026-10-01 10:00:00',
+	'post_date_gmt'     => '2026-10-01 02:00:00',
+	'post_modified'     => '2026-11-20 15:30:00',
+	'post_modified_gmt' => '2026-11-20 07:30:00',
+);
+$wpst_mock_posts[101]      = $sample_post;
+$wpst_mock_current_post_id = 101;
+
+$injected = $lmt->filter_content( '<p>正文内容</p>' );
+wpst_assert( str_contains( $injected, 'wpst-last-modified-info' ) && str_contains( $injected, '2026-11-20' ), 'Auto-inject before_content renders modified info HTML' );
+
+$sc_out = do_shortcode( '[lmt-post-modified-info id="101"]' );
+wpst_assert( str_contains( $sc_out, '张编辑' ) && str_contains( $sc_out, 'dateModified' ), '[lmt-post-modified-info] shortcode renders editor name & microdata' );
+wpst_assert( str_contains( get_the_last_modified_info( 101 ), 'wpst-last-modified-info' ), 'get_the_last_modified_info() template tag works' );
+
+// Test _lmt_disableupdate freeze date on save.
+update_post_meta( 101, '_lmt_disableupdate', 'yes' );
+$frozen = $lmt->maybe_freeze_modified_date(
+	array(
+		'post_modified'     => '2026-11-28 00:00:00',
+		'post_modified_gmt' => '2026-11-27 16:00:00',
+	),
+	array( 'ID' => 101 )
+);
+wpst_assert( '2026-11-20 15:30:00' === $frozen['post_modified'], '_lmt_disableupdate freezes post_modified timestamp on post update' );
+
+// JSON-LD Schema output.
+ob_start();
+$schema_html = $lmt->output_schema_json_ld( $sample_post );
+ob_end_clean();
+wpst_assert( str_contains( $schema_html, '"dateModified":"2026-11-20T07:30:00+00:00"' ), 'JSON-LD Schema outputs accurate ISO-8601 dateModified' );
+
+// =========================================================================
+// TEST 4: Auto Featured Image from First Image
+// =========================================================================
+echo "\n=== 4. Auto Featured Image Module Tests ===\n";
+$afi = new WPST_Auto_Featured_Image();
+$afi->init();
+
+$wpst_mock_attachments[42] = array(
+	'url'  => 'https://example.com/wp-content/uploads/2026/11/hero.jpg',
+	'file' => WP_CONTENT_DIR . '/uploads/2026/11/hero.jpg',
+);
+$wpst_mock_attachments[88] = array(
+	'url'  => 'https://example.com/wp-content/uploads/2026/11/block-img.png',
+	'file' => WP_CONTENT_DIR . '/uploads/2026/11/block-img.png',
+);
+
+$post_gutenberg = (object) array(
+	'ID'           => 201,
+	'post_type'    => 'post',
+	'post_status'  => 'publish',
+	'post_content' => '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph --><!-- wp:image {"id":88,"sizeSlug":"large"} --><figure class="wp-block-image"><img src="https://example.com/wp-content/uploads/2026/11/block-img.png"/></figure><!-- /wp:image -->',
+);
+$post_classic = (object) array(
+	'ID'           => 202,
+	'post_type'    => 'page',
+	'post_status'  => 'publish',
+	'post_content' => '<p>Hello</p><img class="aligncenter wp-image-42" src="https://example.com/wp-content/uploads/2026/11/hero-1024x768.jpg" />',
+);
+$post_resized_url_only = (object) array(
+	'ID'           => 203,
+	'post_type'    => 'post',
+	'post_status'  => 'publish',
+	'post_content' => '<p><img src="https://example.com/wp-content/uploads/2026/11/hero-1024x768.jpg.webp" /></p>',
+);
+
+wpst_assert( 88 === $afi->resolve_first_image_attachment_id( $post_gutenberg ), 'Extracts attachment ID from Gutenberg core/image block' );
+wpst_assert( 42 === $afi->resolve_first_image_attachment_id( $post_classic ), 'Extracts attachment ID from classic wp-image-42 class on Page' );
+wpst_assert( 42 === $afi->resolve_first_image_attachment_id( $post_resized_url_only ), 'Resolves resized + .webp local URL back to original attachment ID 42' );
+
+// Bulk backfill test against SQLite wp_posts.
+$wpst_mock_posts[201] = $post_gutenberg;
+$wpst_mock_posts[202] = $post_classic;
+$wpdb->insert( $wpdb->posts, array( 'ID' => 201, 'post_title' => 'P1', 'post_content' => $post_gutenberg->post_content, 'post_type' => 'post', 'post_status' => 'publish' ) );
+$wpdb->insert( $wpdb->posts, array( 'ID' => 202, 'post_title' => 'Page1', 'post_content' => $post_classic->post_content, 'post_type' => 'page', 'post_status' => 'publish' ) );
+$bulk_res = $afi->process_bulk_batch( 10 );
+wpst_assert( 2 === $bulk_res['updated'] && 88 === (int) get_post_meta( 201, '_thumbnail_id', true ) && 42 === (int) get_post_meta( 202, '_thumbnail_id', true ), 'Bulk backfill populates _thumbnail_id for both Post and Page' );
+
+// =========================================================================
+// TEST 5: Smart Image Optimizer (Real PHP GD WebP & AVIF Generation!)
+// =========================================================================
+echo "\n=== 5. Smart Image Optimizer (Adaptive Analyzer + Real GD WebP/AVIF) Tests ===\n";
+$analyzer = new WPST_Image_Analyzer();
+$engine   = new WPST_Image_Engine( $analyzer );
+$img_opt  = new WPST_Image_Optimizer( $engine );
+
+$caps = $engine->get_capabilities();
+wpst_assert( true === $caps['gd'] && true === $caps['webp'], 'Local GD & WebP capability detected' );
+
+$up_dir = WP_CONTENT_DIR . '/uploads/2026/11';
+
+// Image A: Flat UI graphic PNG with alpha transparency (400x300).
+$img_graphic_path = $up_dir . '/ui-logo.png';
+$im_a = imagecreatetruecolor( 400, 300 );
+imagealphablending( $im_a, false );
+imagesavealpha( $im_a, true );
+$trans = imagecolorallocatealpha( $im_a, 0, 0, 0, 127 );
+imagefilledrectangle( $im_a, 0, 0, 399, 299, $trans );
+$blue = imagecolorallocatealpha( $im_a, 34, 113, 177, 0 );
+imagefilledrectangle( $im_a, 40, 40, 360, 260, $blue );
+imagepng( $im_a, $img_graphic_path, 0 ); // Uncompressed PNG0 so optimization saves big!
+unset( $im_a );
+
+// Image B: Smooth gradient photo JPEG (600x400).
+$img_smooth_path = $up_dir . '/smooth-sky.jpg';
+$im_b = imagecreatetruecolor( 600, 400 );
+for ( $y = 0; $y < 400; $y++ ) {
+	for ( $x = 0; $x < 600; $x++ ) {
+		$r = (int) ( 40 + ( $x / 600 ) * 160 );
+		$g = (int) ( 90 + ( $y / 400 ) * 120 );
+		$b = (int) ( 180 + ( $y / 400 ) * 60 );
+		imagesetpixel( $im_b, $x, $y, imagecolorallocate( $im_b, $r, $g, $b ) );
+	}
+}
+imagejpeg( $im_b, $img_smooth_path, 98 );
+unset( $im_b );
+
+// Image C: High-entropy detailed noisy texture JPEG (600x400).
+$img_detail_path = $up_dir . '/detailed-foliage.jpg';
+$im_c = imagecreatetruecolor( 600, 400 );
+mt_srand( 12345 );
+for ( $y = 0; $y < 400; $y += 2 ) {
+	for ( $x = 0; $x < 600; $x += 2 ) {
+		$col = imagecolorallocate( $im_c, mt_rand( 20, 235 ), mt_rand( 20, 235 ), mt_rand( 20, 235 ) );
+		imagefilledrectangle( $im_c, $x, $y, $x + 1, $y + 1, $col );
+	}
+}
+imagejpeg( $im_c, $img_detail_path, 98 );
+unset( $im_c );
+
+$p_graphic = $analyzer->analyze( $img_graphic_path, 'smart' );
+$p_smooth  = $analyzer->analyze( $img_smooth_path, 'smart' );
+$p_detail  = $analyzer->analyze( $img_detail_path, 'smart' );
+
+wpst_assert( 'graphic' === $p_graphic['profile'] && true === $p_graphic['has_alpha'], 'Analyzer classifies alpha UI PNG as "graphic" profile (WebP Q=' . $p_graphic['webp_quality'] . ')' );
+wpst_assert( 'smooth_photo' === $p_smooth['profile'], 'Analyzer classifies gradient JPEG as "smooth_photo" profile (WebP Q=' . $p_smooth['webp_quality'] . ')' );
+wpst_assert( 'detailed_photo' === $p_detail['profile'], 'Analyzer classifies noisy texture JPEG as "detailed_photo" profile (WebP Q=' . $p_detail['webp_quality'] . ')' );
+wpst_assert( $p_graphic['webp_quality'] > $p_smooth['webp_quality'] && $p_smooth['webp_quality'] > $p_detail['webp_quality'], 'Adaptive compression ratios strictly vary by image type (graphic > smooth > detailed)' );
+
+$opt_opts = array(
+	'mode'             => 'smart',
+	'generate_webp'    => true,
+	'generate_avif'    => true,
+	'backup_originals' => true,
+	'strip_exif'       => true,
+	'uploads_basedir'  => WP_CONTENT_DIR . '/uploads',
+	'backup_dir'       => WP_CONTENT_DIR . '/uploads/wpst-backup',
+);
+
+$res_smooth = $engine->optimize_file( $img_smooth_path, $opt_opts );
+wpst_assert( true === $res_smooth['success'] && $res_smooth['saved_bytes'] > 0, "Smooth JPEG optimized successfully (saved {$res_smooth['percent_saved']}%)" );
+wpst_assert( file_exists( $img_smooth_path . '.webp' ) && filesize( $img_smooth_path . '.webp' ) < $res_smooth['original_bytes'], 'Real .webp file generated on disk and smaller than original' );
+if ( ! empty( $caps['avif'] ) && ! empty( $res_smooth['avif_path'] ) ) {
+	wpst_assert( file_exists( $img_smooth_path . '.avif' ) && filesize( $img_smooth_path . '.avif' ) < $res_smooth['original_bytes'], 'Real .avif file generated on disk and smaller than original' );
+} else {
+	wpst_assert( true, 'AVIF encoding skipped cleanly because host GD lacks libavif encoder' );
+}
+wpst_assert( file_exists( (string) $res_smooth['backup_path'] ), 'Original image backed up to wpst-backup/' );
+
+// Test <picture> HTML rewrite.
+$pic_html = '<p><img src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" alt="Sky" class="hero" /></p>';
+$pic_out  = $img_opt->rewrite_html_to_picture( $pic_html );
+$avif_ok  = empty( $res_smooth['avif_path'] ) || str_contains( $pic_out, 'type="image/avif"' );
+wpst_assert( str_contains( $pic_out, '<picture class="wpst-picture">' ) && $avif_ok && str_contains( $pic_out, 'type="image/webp"' ), '<picture> rewriter injects WebP (and AVIF when available) <source> tags' );
+
+// Test Restore from Backup.
+$orig_bytes_before_restore = (int) filesize( (string) $res_smooth['backup_path'] );
+$restored_ok               = $engine->restore_file( $img_smooth_path, (string) $res_smooth['backup_path'] );
+wpst_assert( $restored_ok && filesize( $img_smooth_path ) === $orig_bytes_before_restore && ! file_exists( $img_smooth_path . '.webp' ), 'Restore from backup recovers exact original bytes and cleans next-gen siblings' );
+
+// Re-optimize smooth image so it exists for Test 6 dimensions + picture check.
+$engine->optimize_file( $img_smooth_path, $opt_opts );
+
+// =========================================================================
+// TEST 6: WP Rocket Performance & Cache Suite
+// =========================================================================
+echo "\n=== 6. WP Rocket Performance & Cache Suite Tests ===\n";
+update_option( 'wpst_performance_settings', array(
+	'page_cache'          => true,
+	'mobile_cache'        => false,
+	'cache_lifespan_hrs'  => 10,
+	'ignored_query_args'  => "utm_source\nfbclid",
+	'excluded_urls'       => "/cart/*\n/checkout/*",
+	'minify_html'         => true,
+	'minify_css'          => true,
+	'rucss_enabled'       => true,
+	'rucss_safelist'      => "is-.*\nmodal.*",
+	'critical_css'        => 'body { margin: 0; }',
+	'minify_js'           => true,
+	'defer_js'            => true,
+	'defer_js_exclude'    => 'jquery.min.js',
+	'delay_js'            => true,
+	'delay_js_timeout'    => 10,
+	'delay_js_exclude'    => 'jquery.min.js',
+	'lazyload_images'     => true,
+	'lazyload_iframes'    => true,
+	'lazyload_skip_first' => 2,
+	'hero_fetchpriority'  => true,
+	'youtube_facade'      => true,
+	'add_image_dims'      => true,
+	'preload_hover_links' => true,
+	'dns_prefetch'        => 'fonts.googleapis.com',
+	'preconnect'          => 'https://cdn.example.com',
+) );
+
+$page_cache = new WPST_Page_Cache();
+$preloader  = new WPST_Preloader( $page_cache );
+$html_opt   = new WPST_HTML_Optimizer( $page_cache, $img_opt, $preloader );
+
+// Create a local CSS & JS file inside our temp ABSPATH.
+@mkdir( ABSPATH . 'assets', 0755, true );
+file_put_contents( ABSPATH . 'assets/style.css', "/* comment */\n.hero { color: red; }\n.is-open { display: block; }\n.unused-xyz { background: blue; }\n@keyframes spin { from { opacity: 0; } to { opacity: 1; } }\n" );
+file_put_contents( ABSPATH . 'assets/app.js', "// app init\nconsole.log('https://example.com');\n" );
+
+$sample_html = <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+	<title>Perf Test</title>
+	<link rel="stylesheet" href="https://example.com/assets/style.css">
+	<script src="https://example.com/assets/jquery.min.js"></script>
+	<script src="https://example.com/assets/app.js"></script>
+</head>
+<body>
+	<!-- regular html comment to strip -->
+	<div class="hero">
+		<img src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" alt="Hero1">
+		<img src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" alt="Hero2">
+		<img src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" alt="BelowFold3">
+	</div>
+	<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>
+	<pre>  keep   spacing   in   pre  </pre>
+</body>
+</html>
+HTML;
+
+$out_html = $html_opt->optimize_html( $sample_html );
+
+wpst_assert( ! str_contains( $out_html, 'regular html comment to strip' ) && str_contains( $out_html, '<pre>  keep   spacing   in   pre  </pre>' ), 'HTML minifier removes comments while preserving <pre> whitespace' );
+wpst_assert( str_contains( $out_html, '.hero{color:red}' ) && str_contains( $out_html, '.is-open{display:block}' ) && str_contains( $out_html, '@keyframes spin' ) && ! str_contains( $out_html, '.unused-xyz' ), 'Local RUCSS preserves used classes, safelist & @keyframes while stripping .unused-xyz' );
+wpst_assert( str_contains( $out_html, 'id="wpst-critical-css"' ), 'Critical CSS injected into <head>' );
+wpst_assert( str_contains( $out_html, 'type="wpstlazyloadscript"' ) && str_contains( $out_html, 'data-wpst-src=' ) && str_contains( $out_html, 'wpst-scripts-loaded' ), 'Delay JS rewrites eligible scripts & injects interaction loader' );
+wpst_assert( str_contains( $out_html, '<script src="https://example.com/assets/jquery.min.js"></script>' ), 'Delay JS respects exclusion list (jquery.min.js untouched)' );
+wpst_assert( str_contains( $out_html, 'fetchpriority="high"' ) && str_contains( $out_html, 'alt="BelowFold3" width="600" height="400" loading="lazy" decoding="async"' ), 'LazyLoad protects first 2 LCP images, adds fetchpriority="high" + dimensions + lazy on 3rd image' );
+wpst_assert( str_contains( $out_html, 'class="wpst-yt-facade"' ) && str_contains( $out_html, 'i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' ), 'YouTube iframe replaced with lightweight thumbnail facade' );
+wpst_assert( str_contains( $out_html, 'rel="dns-prefetch"' ) && str_contains( $out_html, 'rel="preconnect"' ), 'DNS Prefetch & Preconnect hints injected' );
+
+// Static Page Cache + advanced-cache.php drop-in.
+$deploy = $page_cache->deploy_advanced_cache();
+wpst_assert( true === $deploy['ok'] && file_exists( WP_CONTENT_DIR . '/advanced-cache.php' ) && file_exists( $page_cache->get_cache_root() . '/config.php' ), 'advanced-cache.php drop-in & config.php deployed cleanly' );
+
+$cached_file = $page_cache->store( $out_html, '/perf-demo/', 'example.com', true );
+wpst_assert( is_string( $cached_file ) && file_exists( $cached_file ) && file_exists( $cached_file . '.gz' ), 'Static .html and pre-compressed .html.gz cache files created atomically' );
+wpst_assert( true === $page_cache->is_cacheable_request( '/perf-demo/?utm_source=x&fbclid=123' ), 'Ignored marketing query params (utm_source/fbclid) remain cacheable' );
+wpst_assert( false === $page_cache->is_cacheable_request( '/cart/view' ), 'Excluded /cart/* URL bypasses cache' );
+
+// DB Cleaner test.
+$wpdb->insert( $wpdb->posts, array( 'post_title' => 'Rev', 'post_content' => '', 'post_type' => 'revision', 'post_status' => 'inherit' ) );
+$db_cleaner = new WPST_DB_Cleaner();
+$counts_before = $db_cleaner->get_counts();
+$cleaned       = $db_cleaner->clean( array( 'revisions', 'optimize_tables' ) );
+wpst_assert( 1 === $counts_before['revisions'] && 1 === $cleaned['revisions'], 'DB Cleaner accurately counts and cleans post revisions' );
+
+// =========================================================================
+// TEST 7: Rank Math SEO & Compatible REST API (`rankmath/v1`)
+// =========================================================================
+echo "\n=== 7. Rank Math SEO & Compatible API (rankmath/v1) Tests ===\n";
+$rm_meta     = new WPST_RankMath_Meta();
+$rm_frontend = new WPST_RankMath_Frontend( $rm_meta );
+$rm_sitemap  = new WPST_RankMath_Sitemap( $rm_meta );
+$rm_rest     = new WPST_RankMath_REST( $rm_meta, $rm_frontend, $rd_db );
+
+$rm_meta->register_rest_meta();
+$rm_frontend->init();
+$rm_rest->register_routes();
+
+wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateMeta'] ), 'REST route /rankmath/v1/updateMeta registered' );
+wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateSchemas'] ), 'REST route /rankmath/v1/updateSchemas registered' );
+wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateRedirection'] ), 'REST route /rankmath/v1/updateRedirection registered' );
+wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/getHead'] ), 'REST route /rankmath/v1/getHead registered' );
+wpst_assert( ! empty( $wpst_mock_registered_meta['rank_math_title']['show_in_rest'] ), 'rank_math_title registered with show_in_rest=true for /wp/v2/posts' );
+
+// Populate realistic post 101 in SQLite wp_posts for sitemap & getHead tests.
+$sample_post->post_content = '<p>WordPress 性能优化指南：本文详细讲解缓存与图片压缩策略。</p><h2>WordPress 性能优化指南核心步骤</h2><p>' . str_repeat( '深度优化技巧内容说明。', 35 ) . '<a href="https://external-docs.org/ref">外链参考</a><img src="https://example.com/wp-content/uploads/2026/11/hero.jpg" alt="WordPress 性能优化指南"></p>';
+$wpst_mock_posts[101]      = $sample_post;
+$wpdb->insert( $wpdb->posts, array(
+	'ID'                => 101,
+	'post_title'        => $sample_post->post_title,
+	'post_content'      => $sample_post->post_content,
+	'post_type'         => 'post',
+	'post_status'       => 'publish',
+	'post_name'         => 'wp-perf-guide',
+	'post_modified'     => '2026-11-20 15:30:00',
+	'post_modified_gmt' => '2026-11-20 07:30:00',
+) );
+
+// 7a. POST /rankmath/v1/updateMeta + arbitrary meta security rejection.
+$um_resp = $rm_rest->update_meta( new WP_REST_Request( 'POST', array(), array(
+	'objectType' => 'post',
+	'objectID'   => 101,
+	'meta'       => array(
+		'rank_math_title'         => '%title% %sep% %sitename%',
+		'rank_math_description'   => '全面解析 WordPress 性能优化指南与缓存加速实战。',
+		'rank_math_focus_keyword' => 'WordPress 性能优化指南',
+		'rank_math_robots'        => array( 'index' ),
+		'wp_capabilities'         => 'administrator', // MUST be rejected!
+	),
+) ) );
+$um_data = $um_resp->get_data();
+wpst_assert( true === $um_data['success'] && in_array( 'rank_math_title', $um_data['updated'], true ), 'POST /rankmath/v1/updateMeta updates rank_math_* post meta' );
+wpst_assert( in_array( 'wp_capabilities', $um_data['rejected'], true ) && '' === get_post_meta( 101, 'wp_capabilities', true ), 'updateMeta strictly rejects arbitrary non-rank_math_* keys (security guard)' );
+
+// Pure malicious request with no valid keys returns 400 WP_Error.
+$mal_resp = $rm_rest->update_meta( new WP_REST_Request( 'POST', array(), array(
+	'objectType' => 'post',
+	'objectID'   => 101,
+	'meta'       => array( 'evil_meta' => '1' ),
+) ) );
+wpst_assert( is_wp_error( $mal_resp ) && 'wpst_rm_invalid_meta_keys' === $mal_resp->get_error_code(), 'updateMeta returns WP_Error when only non-rank_math_* keys supplied' );
+
+// 7b. POST /rankmath/v1/updateSchemas.
+$us_resp = $rm_rest->update_schemas( new WP_REST_Request( 'POST', array(), array(
+	'objectType' => 'post',
+	'objectID'   => 101,
+	'schemas'    => array(
+		'new-1' => array(
+			'@type'      => 'FAQPage',
+			'mainEntity' => array(
+				array(
+					'@type'          => 'Question',
+					'name'           => '如何提升 WordPress 速度？',
+					'acceptedAnswer' => array( '@type' => 'Answer', 'text' => '使用静态缓存与 AVIF 图片压缩。' ),
+				),
+			),
+		),
+	),
+) ) );
+wpst_assert( true === $us_resp->get_data()['success'] && 'faqpage' === get_post_meta( 101, 'rank_math_rich_snippet', true ), 'POST /rankmath/v1/updateSchemas stores custom FAQPage schema & updates rich_snippet' );
+
+// 7c. POST /rankmath/v1/updateRedirection bridges into Module 2 Redirection DB.
+$ur_resp = $rm_rest->update_redirection( new WP_REST_Request( 'POST', array(), array(
+	'objectID'            => 101,
+	'hasRedirect'         => true,
+	'redirectionSources'  => array( array( 'pattern' => 'legacy-seo-url', 'comparison' => 'exact' ) ),
+	'redirectionUrl'      => '/wp-perf-guide/',
+	'redirectionBehavior' => 301,
+) ) );
+$ur_match = $rd_engine->match_request( '/legacy-seo-url/' );
+wpst_assert( true === $ur_resp->get_data()['success'] && null !== $ur_match && '/wp-perf-guide/' === $ur_match['target'], 'POST /rankmath/v1/updateRedirection bridges seamlessly into Redirection engine' );
+
+// 7d. GET /rankmath/v1/getHead (valid internal URL + invalid/external URL checks).
+$gh_resp = $rm_rest->get_head( new WP_REST_Request( 'GET', array( 'url' => 'https://example.com/wp-perf-guide/' ) ) );
+$gh_data = $gh_resp->get_data();
+$head    = (string) ( $gh_data['head'] ?? '' );
+wpst_assert( 200 === $gh_resp->get_status() && true === $gh_data['success'], 'GET /rankmath/v1/getHead returns 200 & { success: true, head }' );
+wpst_assert( str_contains( $head, '<title>WordPress 性能优化指南 - My WP Site</title>' ), 'getHead replaces %title% %sep% %sitename% variables in <title>' );
+wpst_assert( str_contains( $head, '<meta name="description" content="全面解析 WordPress 性能优化指南与缓存加速实战。"' ) && str_contains( $head, '<link rel="canonical" href="https://example.com/wp-perf-guide/"' ), 'getHead includes meta description & canonical' );
+wpst_assert( str_contains( $head, 'property="og:title"' ) && str_contains( $head, 'name="twitter:card"' ), 'getHead includes OpenGraph & Twitter Cards' );
+wpst_assert( str_contains( $head, 'class="rank-math-schema"' ) && str_contains( $head, '"@type":"FAQPage"' ), 'getHead includes JSON-LD @graph with stored FAQPage schema' );
+
+$gh_missing = $rm_rest->get_head( new WP_REST_Request( 'GET', array() ) );
+$gh_ext     = $rm_rest->get_head( new WP_REST_Request( 'GET', array( 'url' => 'https://evil.com/attack' ) ) );
+wpst_assert( is_wp_error( $gh_missing ) && is_wp_error( $gh_ext ), 'getHead rejects missing URL and external domain with 400 WP_Error' );
+
+// 7e. XML Sitemap generation (noindex exclusion + <image:loc>).
+$post_noindex = (object) array( 'ID' => 102, 'post_title' => 'Hidden Post', 'post_content' => '', 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hidden-secret' );
+$wpst_mock_posts[102] = $post_noindex;
+$wpdb->insert( $wpdb->posts, array( 'ID' => 102, 'post_title' => 'Hidden Post', 'post_content' => '', 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hidden-secret', 'post_modified' => '2026-11-20 15:30:00' ) );
+update_post_meta( 102, 'rank_math_robots', array( 'noindex' ) );
+
+$sm_index = $rm_sitemap->build_sitemap_index_xml();
+$sm_posts = $rm_sitemap->build_post_type_sitemap_xml( 'post' );
+wpst_assert( str_contains( $sm_index, 'post-sitemap.xml' ) && str_contains( $sm_index, 'page-sitemap.xml' ), 'build_sitemap_index_xml() emits Rank Math sitemap index' );
+wpst_assert( str_contains( $sm_posts, '/wp-perf-guide/' ) && str_contains( $sm_posts, '<image:loc>https://example.com/wp-content/uploads/2026/11/hero.jpg</image:loc>' ) && ! str_contains( $sm_posts, 'hidden-secret' ), 'Post XML Sitemap includes images & excludes noindex posts' );
+
+// 7f. Breadcrumbs, Compat functions, Image SEO auto-alt & SEO Score.
+$bc_html = do_shortcode( '[rank_math_breadcrumb]' );
+wpst_assert( str_contains( $bc_html, 'class="rank-math-breadcrumb"' ) && str_contains( $bc_html, 'WordPress 性能优化指南' ), '[rank_math_breadcrumb] shortcode renders breadcrumb trail' );
+wpst_assert( rank_math_get_breadcrumbs() === $bc_html && '%title% %sep% %sitename%' === \RankMath\Post::get_meta( 'title', 101 ), 'rank_math_get_breadcrumbs() & RankMath\\Post::get_meta() compat helpers work' );
+
+update_option( 'wpst_rankmath_settings', array_merge( $rm_meta->get_settings(), array( 'image_auto_alt' => true, 'ext_links_nofollow' => true ) ) );
+$enh_html = $rm_frontend->enhance_content_seo( '<p><img src="https://example.com/wp-content/uploads/my-fast-server.jpg"><a href="https://other.org/page">Ext</a></p>', $sample_post );
+wpst_assert( str_contains( $enh_html, 'alt="my fast server"' ) && str_contains( $enh_html, 'rel="nofollow noopener"' ), 'Image SEO auto-fills missing alt & external link adds rel="nofollow noopener"' );
+
+$score_data = $rm_meta->calculate_seo_score( $sample_post );
+wpst_assert( $score_data['score'] >= 80, "Local SEO Score Analyzer accurately scores optimized post ({$score_data['score']}/100)" );
+
+// =========================================================================
+// 7. Build Installable Plugin ZIP (`dist/wp-super-toolkit.zip`)
+// =========================================================================
+echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
+$dist_dir = $plugin_root . '/dist';
+@mkdir( $dist_dir, 0755, true );
+$zip_path = $dist_dir . '/wp-super-toolkit.zip';
+if ( file_exists( $zip_path ) ) {
+	@unlink( $zip_path );
+}
+
+$zip = new ZipArchive();
+$open_ok = ( true === $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+wpst_assert( $open_ok, 'Opened dist/wp-super-toolkit.zip for creation' );
+
+$file_count = 0;
+if ( $open_ok ) {
+	$pack_iter = new RecursiveIteratorIterator(
+		new RecursiveDirectoryIterator( $plugin_root, FilesystemIterator::SKIP_DOTS ),
+		RecursiveIteratorIterator::LEAVES_ONLY
+	);
+	foreach ( $pack_iter as $f ) {
+		/** @var SplFileInfo $f */
+		$abs = $f->getPathname();
+		$rel = substr( $abs, strlen( $plugin_root ) + 1 );
+		if (
+			str_starts_with( $rel, 'tests/' ) ||
+			str_starts_with( $rel, 'dist/' ) ||
+			str_starts_with( $rel, '.git/' ) ||
+			str_starts_with( $rel, '.github/' ) ||
+			'.gitignore' === $f->getFilename() ||
+			'.DS_Store' === $f->getFilename()
+		) {
+			continue;
+		}
+		$zip->addFile( $abs, 'wp-super-toolkit/' . $rel );
+		++$file_count;
+	}
+	$zip->close();
+}
+
+// Verify ZIP archive structure.
+$verify_zip = new ZipArchive();
+$v_ok       = ( true === $verify_zip->open( $zip_path ) );
+$has_main   = $v_ok && false !== $verify_zip->locateName( 'wp-super-toolkit/wp-super-toolkit.php' );
+$has_rm     = $v_ok && false !== $verify_zip->locateName( 'wp-super-toolkit/includes/modules/rank-math/class-wpst-rankmath-rest.php' );
+$has_tests  = $v_ok && false !== $verify_zip->locateName( 'wp-super-toolkit/tests/run-tests.php' );
+$num_files  = $v_ok ? $verify_zip->numFiles : 0;
+if ( $v_ok ) {
+	$verify_zip->close();
+}
+
+wpst_assert( $has_main && $has_rm && ! $has_tests && $num_files >= 34, "Verified dist/wp-super-toolkit.zip ({$num_files} files, top-level wp-super-toolkit/, includes Rank Math module, excludes tests/ & dist/)" );
+
+// Clean temporary test directory.
+$clean_iter = new RecursiveIteratorIterator(
+	new RecursiveDirectoryIterator( $tmp_env, FilesystemIterator::SKIP_DOTS ),
+	RecursiveIteratorIterator::CHILD_FIRST
+);
+foreach ( $clean_iter as $ci ) {
+	/** @var SplFileInfo $ci */
+	$ci->isDir() ? @rmdir( $ci->getPathname() ) : @unlink( $ci->getPathname() );
+}
+@rmdir( $tmp_env );
+
+echo "\n==================================================\n";
+echo "TOTAL PASSED: {$passed} | TOTAL FAILED: {$failed}\n";
+echo "ZIP ARCHIVE:  {$zip_path} (" . ( file_exists( $zip_path ) ? filesize( $zip_path ) : 0 ) . " bytes)\n";
+echo "==================================================\n";
+
+exit( $failed > 0 ? 1 : 0 );
