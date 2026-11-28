@@ -1218,6 +1218,34 @@ wpst_assert( str_contains( $out_html, '.hero{color:red}' ) && str_contains( $out
 wpst_assert( str_contains( $out_html, 'id="wpst-critical-css"' ), 'Critical CSS injected into <head>' );
 wpst_assert( str_contains( $out_html, 'type="wpstlazyloadscript"' ) && str_contains( $out_html, 'data-wpst-src=' ) && str_contains( $out_html, 'wpst-scripts-loaded' ), 'Delay JS rewrites eligible scripts & injects interaction loader' );
 wpst_assert( str_contains( $out_html, '<script src="https://example.com/assets/jquery.min.js"></script>' ), 'Delay JS respects exclusion list (jquery.min.js untouched)' );
+
+// 6a-bis. Delay JS defaults, companion exclusion, late DOMContentLoaded/load replay, CSS minifier safety.
+$delay_defaults = WPST_Installer::default_delay_js_exclusions();
+wpst_assert( str_contains( $delay_defaults, 'jquery-migrate' ) && str_contains( $delay_defaults, 'cookieyes' ) && str_contains( $delay_defaults, 'complianz' ) && str_contains( $delay_defaults, 'cookiebot' ), 'Default Delay JS exclusions cover jQuery and cookie-consent banners' );
+$companion_html = '<html><body>'
+	. '<script id="cookie-law-info-js-extra">var _ckyConfig = {"a":1};</script>'
+	. '<script src="https://example.com/wp-content/plugins/cookie-law-info/script.js" id="cookie-law-info-js"></script>'
+	. '<script id="cookie-law-info-js-after">window.ckyReady = true;</script>'
+	. '<script id="theme-js-extra">var themeCfg = {};</script>'
+	. '<script src="https://example.com/wp-content/themes/t/app.js" id="theme-js"></script>'
+	. '</body></html>';
+$companion_out = $html_opt->optimize_js( $companion_html, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => $delay_defaults ), 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $companion_out, '<script id="cookie-law-info-js-extra">' ) && str_contains( $companion_out, '<script id="cookie-law-info-js-after">' ) && str_contains( $companion_out, '<script src="https://example.com/wp-content/plugins/cookie-law-info/script.js" id="cookie-law-info-js">' ), 'Delay JS keeps an excluded script and its -js-extra/-js-after companions un-delayed' );
+wpst_assert( str_contains( $companion_out, '<script type="wpstlazyloadscript" id="theme-js-extra">' ) && str_contains( $companion_out, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ), 'Delay JS still delays non-excluded theme scripts with their companions' );
+wpst_assert( str_contains( $companion_out, 'DOMContentLoaded' ) && str_contains( $companion_out, 'pointerdown' ) && str_contains( $companion_out, 'setTimeout(run,10000)' ), 'Delay JS loader replays late DOMContentLoaded/load handlers, listens for clicks, keeps 10s fallback' );
+$css_min = $html_opt->minify_css_string( ".a { width: calc(100% + 10px); }\n.b :hover { color : red; }" );
+wpst_assert( str_contains( $css_min, 'calc(100% + 10px)' ) && str_contains( $css_min, '.b :hover' ), 'CSS minifier keeps spaces required by calc() and descendant pseudo selectors' );
+$perf_backup = get_option( 'wpst_performance_settings' );
+update_option( 'wpst_performance_settings', array( 'delay_js' => false, 'delay_js_exclude' => "jquery.min.js\njquery.js\nwp-includes/js/dist" ) );
+WPST_Installer::seed_default_options();
+$perf_migrated = get_option( 'wpst_performance_settings' );
+wpst_assert( false === $perf_migrated['delay_js'] && $perf_migrated['delay_js_exclude'] === $delay_defaults, 'Upgrade keeps an existing site\'s Delay JS switch but refreshes an untouched old exclusion list' );
+delete_option( 'wpst_performance_settings' );
+WPST_Installer::seed_default_options();
+$perf_fresh = get_option( 'wpst_performance_settings' );
+wpst_assert( true === $perf_fresh['delay_js'] && 10 === $perf_fresh['delay_js_timeout'], 'Fresh install enables Delay JS by default with a 10s fallback' );
+wpst_assert( empty( $perf_fresh['minify_css'] ) && empty( $perf_fresh['minify_js'] ) && empty( $perf_fresh['defer_js'] ) && empty( $perf_fresh['async_css'] ) && empty( $perf_fresh['rucss_enabled'] ), 'Fresh install keeps risky file optimizations (CSS/JS minify, Defer, async CSS, RUCSS) off' );
+update_option( 'wpst_performance_settings', $perf_backup );
 wpst_assert( str_contains( $out_html, 'fetchpriority="high"' ) && str_contains( $out_html, 'alt="BelowFold3" width="600" height="400" loading="lazy" decoding="async"' ), 'LazyLoad protects first 2 LCP images, adds fetchpriority="high" + dimensions + lazy on 3rd image' );
 wpst_assert( str_contains( $out_html, 'class="wpst-yt-facade"' ) && str_contains( $out_html, 'i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' ), 'YouTube iframe replaced with lightweight thumbnail facade' );
 wpst_assert( str_contains( $out_html, 'rel="dns-prefetch"' ) && str_contains( $out_html, 'rel="preconnect"' ), 'DNS Prefetch & Preconnect hints injected' );
