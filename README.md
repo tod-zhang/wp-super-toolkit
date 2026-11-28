@@ -2,7 +2,7 @@
 
 一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 七大核心模块
+## 八大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -40,6 +40,11 @@
    - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。
    - 默认开启（不影响真人访客）：隐藏蜜罐字段、关闭 Trackback / Pingback；拦截的评论放入「垃圾评论」，误判可一键恢复。
    - 可选规则（默认关闭）：最短提交时间、JavaScript 验证（兼容页面缓存）、链接数上限转待审、关键词 / 邮箱 / IP 黑名单、必须包含中文、拦截西里尔字母、同一 IP 频率限制、登录注册页与 Contact Form 7 / WPForms 蜜罐保护。
+
+8. **基础安全防护（Security）**
+   - 默认开启（不影响访客）：隐藏 WordPress 版本号、模糊登录错误提示、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`。
+   - 默认关闭（按需开启，后台带风险提示）：限制登录尝试次数（默认同一 IP 30 分钟内失败 10 次封锁 30 分钟，支持 IP/网段白名单、Cloudflare/反向代理 IP 来源与一键解锁）、防止用户名枚举（`?author=N`、REST `/wp/v2/users`、用户站点地图、oEmbed 作者）、停用 XML-RPC、`X-Frame-Options: SAMEORIGIN`、HSTS、管理员新 IP 登录邮件通知。
+   - 安全响应头同样作用于静态缓存命中的页面。
 
 ## 旧站平滑切换指南（零迁移）
 

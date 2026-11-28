@@ -1525,6 +1525,137 @@ wpst_assert( false === $upd_mail->filter_core_email( true, 'critical' ) && false
 wpst_assert( true === $upd_mail->filter_theme_email( true, array( $ok_item ) ) && false === $upd_mail->filter_theme_email( false, array( $fail_item ) ), 'Non-disabled type passes the original value through' );
 
 // =========================================================================
+// TEST 9: Basic Security Module (`WPST_Security`)
+// =========================================================================
+echo "\n=== 9. Basic Security Module Tests ===\n";
+require_once WPST_PLUGIN_DIR . 'includes/modules/security/class-wpst-security.php';
+
+$wpst_mock_usermeta = array();
+$wpst_mock_mails    = array();
+if ( ! function_exists( 'get_user_meta' ) ) {
+	function get_user_meta( int $user_id, string $key, bool $single = false ) {
+		global $wpst_mock_usermeta;
+		return $wpst_mock_usermeta[ $user_id ][ $key ] ?? '';
+	}
+}
+if ( ! function_exists( 'update_user_meta' ) ) {
+	function update_user_meta( int $user_id, string $key, $value ): bool {
+		global $wpst_mock_usermeta;
+		$wpst_mock_usermeta[ $user_id ][ $key ] = $value;
+		return true;
+	}
+}
+if ( ! function_exists( 'wp_mail' ) ) {
+	function wp_mail( string $to, string $subject, string $body ): bool {
+		global $wpst_mock_mails;
+		$wpst_mock_mails[] = array( 'to' => $to, 'subject' => $subject, 'body' => $body );
+		return true;
+	}
+}
+class WPST_Test_User {
+	public int $ID = 7;
+	public string $user_email = 'admin@example.com';
+	public bool $admin = true;
+	public function has_cap( string $cap ): bool { return $this->admin; }
+}
+
+$sec_def = WPST_Security::defaults();
+wpst_assert(
+	true === $sec_def['hide_wp_version'] && true === $sec_def['generic_login_errors'] && true === $sec_def['header_nosniff'] && true === $sec_def['header_referrer_policy'],
+	'Zero-risk hardening (version hiding, generic errors, nosniff, referrer policy) is on by default'
+);
+wpst_assert(
+	false === $sec_def['login_limit'] && false === $sec_def['block_user_enum'] && false === $sec_def['disable_xmlrpc'] && false === $sec_def['header_frame_options'] && false === $sec_def['hsts'] && false === $sec_def['login_notify'],
+	'Options that can affect users (login limit, user enum, XML-RPC, frame options, HSTS, login emails) are off by default'
+);
+wpst_assert( 10 === $sec_def['login_limit_attempts'] && 30 === $sec_def['login_limit_window'] && 30 === $sec_def['login_lockout_minutes'], 'Login limit defaults: 10 failures within 30 minutes locks for 30 minutes' );
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-loader.php';
+$mods = ( new WPST_Loader() )->get_module_switches();
+wpst_assert( ! empty( $mods['security'] ), 'Security module switch defaults to on (its risky options stay off)' );
+
+$sec = new WPST_Security();
+update_option( WPST_Security::OPTION, array( 'login_limit' => true ) );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+$t0 = 1_800_000_000;
+$locked_at = 0;
+for ( $i = 1; $i <= 10; $i++ ) {
+	if ( $sec->register_failure( '198.51.100.7', $t0 + $i * 60 ) ) {
+		$locked_at = $i;
+	}
+}
+wpst_assert( 10 === $locked_at, '10th failed login within 30 minutes locks the IP' );
+wpst_assert( $sec->lockout_remaining( '198.51.100.7', $t0 + 600 ) > 29 * 60, 'Lockout lasts 30 minutes' );
+wpst_assert( 0 === $sec->lockout_remaining( '198.51.100.7', $t0 + 600 + 31 * 60 ), 'Lockout expires after 30 minutes' );
+
+delete_option( WPST_Security::LOG_OPTION );
+$spread_locked = false;
+for ( $i = 0; $i < 10; $i++ ) {
+	// One failure every 4 minutes: at most 8 fall inside any 30-minute window.
+	$spread_locked = $sec->register_failure( '198.51.100.8', $t0 + $i * 240 ) || $spread_locked;
+}
+wpst_assert( false === $spread_locked, 'Failures spread beyond the 30-minute window do not lock the IP' );
+
+update_option( WPST_Security::OPTION, array( 'login_limit' => true, 'login_limit_whitelist' => "203.0.113.0/24\n2001:db8::/32" ) );
+$wl_locked = false;
+for ( $i = 0; $i < 15; $i++ ) {
+	$wl_locked = $sec->register_failure( '203.0.113.50', $t0 + $i ) || $wl_locked;
+}
+wpst_assert( false === $wl_locked, 'Whitelisted CIDR range is never locked' );
+wpst_assert( WPST_Security::ip_in_list( '2001:db8:1::5', "2001:db8::/32" ) && ! WPST_Security::ip_in_list( '2001:db9::1', "2001:db8::/32" ) && WPST_Security::ip_in_list( '10.0.0.1', '10.0.0.1' ) && ! WPST_Security::ip_in_list( '10.0.0.2', '10.0.0.0/31,bogus' ) && WPST_Security::ip_in_list( '10.0.0.1', '10.0.0.0/31' ), 'IPv4/IPv6 whitelist matching (exact + CIDR)' );
+
+delete_option( WPST_Security::LOG_OPTION );
+for ( $i = 0; $i < 10; $i++ ) {
+	$sec->register_failure( '198.51.100.7' );
+}
+$blocked = $sec->filter_block_locked_ip( null );
+wpst_assert( is_wp_error( $blocked ) && 'wpst_too_many_attempts' === $blocked->get_error_code(), 'Locked IP is refused at login (even before the password is checked)' );
+wpst_assert( 1 === count( $sec->get_lockouts() ) && 1 === $sec->unlock_all() && 0 === count( $sec->get_lockouts() ), '"Unlock all" clears every locked IP' );
+wpst_assert( ! is_wp_error( $sec->filter_block_locked_ip( null ) ), 'IP can log in again after unlock' );
+
+update_option( WPST_Security::OPTION, array( 'ip_source' => 'cf' ) );
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '192.0.2.44';
+wpst_assert( '192.0.2.44' === $sec->get_client_ip(), 'Cloudflare IP source reads CF-Connecting-IP' );
+update_option( WPST_Security::OPTION, array() );
+wpst_assert( '198.51.100.7' === $sec->get_client_ip(), 'Default IP source ignores spoofable proxy headers' );
+unset( $_SERVER['HTTP_CF_CONNECTING_IP'] );
+
+$generic = $sec->filter_generic_login_error( new WP_Error( 'invalid_username', 'Unknown username.' ) );
+wpst_assert( 'wpst_invalid_credentials' === $generic->get_error_code() && str_contains( $generic->get_error_message(), '用户名或密码不正确' ), 'Unknown-username error replaced with a generic message' );
+wpst_assert( 'wpst_invalid_credentials' === $sec->filter_generic_login_error( new WP_Error( 'incorrect_password', 'x' ) )->get_error_code(), 'Wrong-password error replaced with the same generic message' );
+wpst_assert( 'empty_password' === $sec->filter_generic_login_error( new WP_Error( 'empty_password', 'x' ) )->get_error_code(), 'Non-revealing errors (empty password) are left alone' );
+
+$GLOBALS['wp_version'] = '6.7.1';
+wpst_assert( 'https://example.com/wp-includes/css/a.css' === $sec->strip_core_version_arg( 'https://example.com/wp-includes/css/a.css?ver=6.7.1' ), 'Core version stripped from asset URLs' );
+wpst_assert( 'https://example.com/p/a.js?ver=2.3.0' === $sec->strip_core_version_arg( 'https://example.com/p/a.js?ver=2.3.0' ), 'Plugin/theme asset versions kept for cache busting' );
+
+wpst_assert( $sec->is_author_probe( array( 'author' => '1' ), false ) && ! $sec->is_author_probe( array( 'author' => '1' ), true ) && ! $sec->is_author_probe( array( 's' => 'x' ), false ), '?author=N probes are detected for visitors only' );
+wpst_assert( $sec->is_users_route( '/wp/v2/users' ) && $sec->is_users_route( '/wp/v2/users/1' ) && ! $sec->is_users_route( '/wp/v2/posts' ) && ! $sec->is_users_route( '/wp/v2/users-extra' ), 'REST users route matcher' );
+wpst_assert( false === $sec->remove_users_sitemap( 'p', 'users' ) && 'p' === $sec->remove_users_sitemap( 'p', 'posts' ), 'Users sitemap provider removed, others kept' );
+
+$hm = $sec->get_header_map( true );
+wpst_assert( array( 'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'strict-origin-when-cross-origin' ) === $hm, 'Default headers: nosniff + Referrer-Policy only (no X-Frame-Options, no HSTS)' );
+update_option( WPST_Security::OPTION, array( 'header_frame_options' => true, 'hsts' => true, 'hsts_max_age_days' => 1 ) );
+$hm_http  = $sec->get_header_map( false );
+$hm_https = $sec->get_header_map( true );
+wpst_assert( 'SAMEORIGIN' === $hm_http['X-Frame-Options'] && ! isset( $hm_http['Strict-Transport-Security'] ) && 'max-age=86400' === $hm_https['Strict-Transport-Security'], 'X-Frame-Options when enabled; HSTS only on HTTPS' );
+$cached = $sec->filter_cached_page_headers( array() );
+wpst_assert( isset( $cached['always']['X-Frame-Options'] ) && isset( $cached['https']['Strict-Transport-Security'] ) && ! isset( $cached['always']['Strict-Transport-Security'] ), 'Static cache hits get the same headers (HSTS in the HTTPS-only set)' );
+$dropin_tpl = (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/templates/advanced-cache.tpl.php' );
+wpst_assert( str_contains( $dropin_tpl, "extra_headers" ) && str_contains( $dropin_tpl, 'WPST_DROPIN_VERSION ' . WPST_Page_Cache::DROPIN_VERSION ), 'Drop-in sends configured security headers and its version was bumped for auto-upgrade' );
+update_option( WPST_Security::OPTION, array() );
+
+$admin_user = new WPST_Test_User();
+$_SERVER['REMOTE_ADDR'] = '198.51.100.20';
+wpst_assert( false === $sec->maybe_notify_new_ip( 'boss', $admin_user ) && 0 === count( $wpst_mock_mails ), 'First admin login after enabling only records the IP (no email)' );
+wpst_assert( false === $sec->maybe_notify_new_ip( 'boss', $admin_user ), 'Login from a known IP sends no email' );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.21';
+wpst_assert( true === $sec->maybe_notify_new_ip( 'boss', $admin_user ) && 1 === count( $wpst_mock_mails ) && 'admin@example.com' === $wpst_mock_mails[0]['to'] && str_contains( $wpst_mock_mails[0]['body'], '198.51.100.21' ), 'Admin login from a new IP emails that admin' );
+$admin_user->admin = false;
+$_SERVER['REMOTE_ADDR'] = '198.51.100.22';
+wpst_assert( false === $sec->maybe_notify_new_ip( 'editor', $admin_user ), 'Non-admin logins never trigger emails' );
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+
+// =========================================================================
 // 7. Build Installable Plugin ZIP (`dist/wp-super-toolkit.zip`)
 // =========================================================================
 echo "\n=== 9. Anti-spam Module Tests ===\n";
