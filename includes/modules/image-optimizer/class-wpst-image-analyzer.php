@@ -91,6 +91,21 @@ class WPST_Image_Analyzer {
 		$webp_q = ! empty( $q['webp_lossless'] ) ? 100 : max( 52, min( 95, (int) $q['webp'] + $mp_adjust ) );
 		$avif_q = max( 38, min( 90, (int) $q['avif'] + $mp_adjust ) );
 
+		// Never re-encode a JPEG above the quality it was already saved at: doing so only
+		// grows the file while adding a second generation of artifacts.
+		$source_jpeg_q = null;
+		if ( 'image/jpeg' === $mime || 'image/jpg' === $mime ) {
+			$source_jpeg_q = $this->estimate_jpeg_quality( $file_path );
+			if ( null !== $source_jpeg_q && $source_jpeg_q < $jpeg_q ) {
+				$jpeg_q = max( 40, $source_jpeg_q );
+			}
+		}
+
+		// Palette quantization (pngquant-style) for flat graphics, logos and screenshots.
+		$png_quantize = 'graphic' === $profile && (
+			( 'smart' === $mode && $unique_colors <= 512 ) || 'ultra' === $mode
+		);
+
 		return array(
 			'profile'         => $profile,
 			'profile_reason'  => $reason,
@@ -104,6 +119,8 @@ class WPST_Image_Analyzer {
 			'mean_edge_delta' => round( $mean_edge_delta, 2 ),
 			'jpeg_quality'    => $jpeg_q,
 			'png_compression' => 9,
+			'png_quantize'    => $png_quantize,
+			'source_jpeg_q'   => $source_jpeg_q,
 			'webp_quality'    => $webp_q,
 			'webp_lossless'   => (bool) $q['webp_lossless'],
 			'avif_quality'    => $avif_q,
@@ -195,6 +212,74 @@ class WPST_Image_Analyzer {
 	}
 
 	/**
+	 * Estimate the IJG quality a JPEG was saved at by reading its luminance quantization table.
+	 *
+	 * Compares the sum of the first DQT table against the IJG standard luminance table and
+	 * inverts libjpeg's quality scaling. Accurate to within a couple of points for files
+	 * written by libjpeg, Photoshop, GD and ImageMagick.
+	 *
+	 * @param string $file_path JPEG file path.
+	 * @return int|null Estimated quality 1-100, or null when it cannot be determined.
+	 */
+	public function estimate_jpeg_quality( string $file_path ): ?int {
+		$fh = @fopen( $file_path, 'rb' );
+		if ( ! $fh ) {
+			return null;
+		}
+		$data = (string) fread( $fh, 262144 );
+		fclose( $fh );
+
+		$len = strlen( $data );
+		if ( $len < 4 || "\xFF\xD8" !== substr( $data, 0, 2 ) ) {
+			return null;
+		}
+
+		$pos = 2;
+		while ( $pos + 4 <= $len ) {
+			if ( "\xFF" !== $data[ $pos ] ) {
+				return null;
+			}
+			$marker = ord( $data[ $pos + 1 ] );
+			if ( 0xFF === $marker ) {
+				++$pos;
+				continue;
+			}
+			if ( 0xDA === $marker || 0xD9 === $marker ) {
+				break; // Start of scan / end of image: no DQT found before image data.
+			}
+			$seg_len = ( ord( $data[ $pos + 2 ] ) << 8 ) | ord( $data[ $pos + 3 ] );
+			if ( 0xDB === $marker ) {
+				$p   = $pos + 4;
+				$end = min( $len, $pos + 2 + $seg_len );
+				while ( $p < $end ) {
+					$pq_tq     = ord( $data[ $p ] );
+					$precision = $pq_tq >> 4;
+					$table_id  = $pq_tq & 0x0F;
+					++$p;
+					$sum = 0;
+					for ( $i = 0; $i < 64 && $p < $end; $i++ ) {
+						if ( 1 === $precision ) {
+							$sum += ( ord( $data[ $p ] ) << 8 ) | ord( $data[ $p + 1 ] );
+							$p   += 2;
+						} else {
+							$sum += ord( $data[ $p ] );
+							++$p;
+						}
+					}
+					if ( 0 === $table_id && $sum > 0 ) {
+						// Sum of the IJG Annex K standard luminance table.
+						$scale = ( $sum * 100.0 ) / 3688.0;
+						$q     = $scale <= 100.0 ? ( 200.0 - $scale ) / 2.0 : 5000.0 / $scale;
+						return max( 1, min( 100, (int) round( $q ) ) );
+					}
+				}
+			}
+			$pos += 2 + $seg_len;
+		}
+		return null;
+	}
+
+	/**
 	 * Load a GD image instance from path and MIME type.
 	 *
 	 * @param string $file_path Image file path.
@@ -240,6 +325,8 @@ class WPST_Image_Analyzer {
 			'mean_edge_delta' => 0.0,
 			'jpeg_quality'    => 'ultra' === $mode ? 72 : ( 'lossless' === $mode ? 92 : 80 ),
 			'png_compression' => 9,
+			'png_quantize'    => false,
+			'source_jpeg_q'   => null,
 			'webp_quality'    => 'ultra' === $mode ? 70 : ( 'lossless' === $mode ? 92 : 78 ),
 			'webp_lossless'   => 'lossless' === $mode,
 			'avif_quality'    => 'ultra' === $mode ? 50 : ( 'lossless' === $mode ? 74 : 60 ),

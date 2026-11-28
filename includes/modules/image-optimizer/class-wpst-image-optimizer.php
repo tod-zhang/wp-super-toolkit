@@ -90,8 +90,9 @@ class WPST_Image_Optimizer {
 	 * @return array<string, mixed>
 	 */
 	public function on_upload_generate_metadata( array $metadata, int $attachment_id ): array {
-		$this->optimize_attachment( $attachment_id, $metadata );
-		return $metadata;
+		$res = $this->optimize_attachment( $attachment_id, $metadata, null, false );
+		// Return the metadata with corrected dimensions/filesizes; WordPress saves it.
+		return isset( $res['metadata'] ) && is_array( $res['metadata'] ) ? $res['metadata'] : $metadata;
 	}
 
 	/**
@@ -100,15 +101,13 @@ class WPST_Image_Optimizer {
 	 * @param int                       $attachment_id Attachment ID.
 	 * @param array<string, mixed>|null $metadata      Optional metadata array.
 	 * @param string|null               $force_mode    Optional mode override.
+	 * @param bool                      $save_metadata Persist updated attachment metadata (false when the caller saves it, e.g. upload filter).
 	 * @return array<string, mixed>
 	 */
-	public function optimize_attachment( int $attachment_id, ?array $metadata = null, ?string $force_mode = null ): array {
+	public function optimize_attachment( int $attachment_id, ?array $metadata = null, ?string $force_mode = null, bool $save_metadata = true ): array {
 		$file = get_attached_file( $attachment_id );
 		if ( ! is_string( $file ) || '' === $file || ! file_exists( $file ) ) {
-			return array(
-				'success' => false,
-				'error'   => __( '未找到附件对应的本地图片文件。', 'wp-super-toolkit' ),
-			);
+			return $this->record_failure( $attachment_id, __( '未找到附件对应的本地图片文件。', 'wp-super-toolkit' ) );
 		}
 
 		$settings = $this->get_settings();
@@ -122,7 +121,7 @@ class WPST_Image_Optimizer {
 
 		$main_res = $this->engine->optimize_file( $file, $settings );
 		if ( empty( $main_res['success'] ) ) {
-			return $main_res;
+			return $this->record_failure( $attachment_id, (string) ( $main_res['error'] ?? __( '优化失败。', 'wp-super-toolkit' ) ) );
 		}
 
 		$total_orig = (int) $main_res['original_bytes'];
@@ -136,6 +135,20 @@ class WPST_Image_Optimizer {
 			$meta = wp_get_attachment_metadata( $attachment_id );
 			if ( is_array( $meta ) ) {
 				$metadata = $meta;
+			}
+		}
+
+		// Keep attachment metadata in sync with what is now on disk.
+		$metadata_changed = false;
+		if ( is_array( $metadata ) ) {
+			if ( ! empty( $main_res['resized'] ) ) {
+				$metadata['width']  = (int) $main_res['width'];
+				$metadata['height'] = (int) $main_res['height'];
+				$metadata_changed   = true;
+			}
+			if ( isset( $metadata['filesize'] ) ) {
+				$metadata['filesize'] = (int) $main_res['optimized_bytes'];
+				$metadata_changed     = true;
 			}
 		}
 
@@ -166,6 +179,10 @@ class WPST_Image_Optimizer {
 						'webp'        => ! empty( $t_res['webp_path'] ),
 						'avif'        => ! empty( $t_res['avif_path'] ),
 					);
+					if ( isset( $metadata['sizes'][ $size_name ]['filesize'] ) ) {
+						$metadata['sizes'][ $size_name ]['filesize'] = (int) $t_res['optimized_bytes'];
+						$metadata_changed                            = true;
+					}
 				}
 			}
 		}
@@ -194,7 +211,37 @@ class WPST_Image_Optimizer {
 		);
 
 		update_post_meta( $attachment_id, '_wpst_image_opt_meta', $record );
-		return array_merge( array( 'success' => true ), $record );
+
+		if ( $metadata_changed && $save_metadata && function_exists( 'wp_update_attachment_metadata' ) ) {
+			wp_update_attachment_metadata( $attachment_id, $metadata );
+		}
+
+		return array_merge( array( 'success' => true, 'metadata' => $metadata ), $record );
+	}
+
+	/**
+	 * Store a failed optimization so bulk runs skip it instead of retrying forever.
+	 *
+	 * The Media Library shows the error with a retry button; retrying overwrites this record.
+	 *
+	 * @param int    $attachment_id Attachment ID.
+	 * @param string $error         Error message.
+	 * @return array<string, mixed>
+	 */
+	private function record_failure( int $attachment_id, string $error ): array {
+		update_post_meta(
+			$attachment_id,
+			'_wpst_image_opt_meta',
+			array(
+				'status'       => 'failed',
+				'error'        => $error,
+				'optimized_at' => function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		return array(
+			'success' => false,
+			'error'   => $error,
+		);
 	}
 
 	/**
@@ -273,6 +320,7 @@ class WPST_Image_Optimizer {
 		);
 
 		$optimized_count = 0;
+		$failed_count    = 0;
 		$orig_total      = 0;
 		$saved_total     = 0;
 		$webp_count      = 0;
@@ -281,7 +329,9 @@ class WPST_Image_Optimizer {
 		if ( is_array( $rows ) ) {
 			foreach ( $rows as $row ) {
 				$m = maybe_unserialize( $row['meta_value'] );
-				if ( is_array( $m ) && ( $m['status'] ?? '' ) === 'optimized' ) {
+				if ( is_array( $m ) && ( $m['status'] ?? '' ) === 'failed' ) {
+					++$failed_count;
+				} elseif ( is_array( $m ) && ( $m['status'] ?? '' ) === 'optimized' ) {
 					++$optimized_count;
 					$orig_total  += (int) ( $m['original_bytes'] ?? 0 );
 					$saved_total += (int) ( $m['saved_bytes'] ?? 0 );
@@ -298,7 +348,8 @@ class WPST_Image_Optimizer {
 		return array(
 			'total_images'     => $total_images,
 			'optimized_images' => $optimized_count,
-			'pending_images'   => max( 0, $total_images - $optimized_count ),
+			'failed_images'    => $failed_count,
+			'pending_images'   => max( 0, $total_images - $optimized_count - $failed_count ),
 			'original_bytes'   => $orig_total,
 			'saved_bytes'      => $saved_total,
 			'percent_saved'    => $orig_total > 0 ? round( ( $saved_total / $orig_total ) * 100, 1 ) : 0.0,
@@ -602,6 +653,12 @@ NGINX;
 			echo ! empty( $meta['has_avif'] ) ? '<span style="color:#00a32a;">AVIF ✓</span>' : '';
 			echo '</small><br>';
 			echo '<button type="button" class="button button-small wpst-restore-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '恢复原图', 'wp-super-toolkit' ) . '</button>';
+			echo '</div>';
+		} elseif ( is_array( $meta ) && ( $meta['status'] ?? '' ) === 'failed' ) {
+			echo '<div class="wpst-media-stat">';
+			echo '<span style="color:#d63638;">' . esc_html__( '优化失败', 'wp-super-toolkit' ) . '</span><br>';
+			echo '<small>' . esc_html( (string) ( $meta['error'] ?? '' ) ) . '</small><br>';
+			echo '<button type="button" class="button button-small wpst-opt-single-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '重试', 'wp-super-toolkit' ) . '</button>';
 			echo '</div>';
 		} else {
 			echo '<button type="button" class="button button-small wpst-opt-single-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '立即优化', 'wp-super-toolkit' ) . '</button>';

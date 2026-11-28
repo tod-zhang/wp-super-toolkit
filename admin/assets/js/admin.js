@@ -410,7 +410,7 @@
 					document.getElementById('wpst-img-pending').textContent = String(st.pending_images || 0);
 					const pct = st.total_images > 0 ? Math.round((st.optimized_images / st.total_images) * 100) : 100;
 					bar.style.width = pct + '%';
-					log.textContent = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）';
+					log.textContent = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）' + (st.failed_images ? '，' + st.failed_images + ' 张失败（可在媒体库重试）' : '');
 					if (!res.processed || !st.pending_images) {
 						break;
 					}
