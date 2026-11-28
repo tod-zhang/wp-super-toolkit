@@ -32,6 +32,7 @@ $options_to_delete = array(
 	'wpst_performance_settings',
 	'wpst_rankmath_settings',
 	'wpst_snippet_errors',
+	'wpst_default_snippets_seeded',
 	'wpst_db_cleaner_last_run',
 	'wpst_preloader_status',
 );

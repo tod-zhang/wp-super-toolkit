@@ -535,6 +535,28 @@ $sn_rest->register_routes();
 wpst_assert( isset( $wpst_mock_rest_routes['code-snippets/v1/snippets'] ), 'REST route /code-snippets/v1/snippets registered' );
 wpst_assert( isset( $wpst_mock_rest_routes['code-snippets/v1/snippets/(?P<id>\d+)/activate'] ), 'REST route activate registered' );
 
+// Default snippets seeded on activation, once, and not re-created after deletion.
+$defaults_all  = $sn_db->query_snippets( array( 'tag' => 'wpst-default' ) );
+$default_names = array_column( $defaults_all['items'], 'name' );
+wpst_assert( 2 === $defaults_all['total'], 'Activation seeds 2 default snippets' );
+wpst_assert( in_array( 'Disable Rank Math sitemap cache', $default_names, true ) && in_array( 'Scheduled posts: modified date = publish date', $default_names, true ), 'Default snippet names match' );
+$by_name = array_column( $defaults_all['items'], null, 'name' );
+wpst_assert( 'global' === $by_name['Disable Rank Math sitemap cache']['scope'] && 10 === $by_name['Scheduled posts: modified date = publish date']['priority'], 'Default snippet scopes and priorities match' );
+wpst_assert( count( array_filter( $defaults_all['items'], static fn( $s ) => $s['active'] ) ) === 2, 'Default snippets are active' );
+foreach ( $defaults_all['items'] as $ds ) {
+	$tok_ok = true;
+	try { token_get_all( "<?php\n" . $ds['code'], TOKEN_PARSE ); } catch ( ParseError $e ) { $tok_ok = false; }
+	wpst_assert( $tok_ok, 'Default snippet code parses: ' . $ds['name'] );
+}
+WPST_Installer::seed_default_snippets();
+wpst_assert( 2 === $sn_db->query_snippets( array( 'tag' => 'wpst-default' ) )['total'], 'Re-running seeder does not duplicate defaults' );
+$sn_db->delete_snippet( (int) $by_name['Disable Rank Math sitemap cache']['id'] );
+WPST_Installer::seed_default_snippets();
+wpst_assert( 1 === $sn_db->query_snippets( array( 'tag' => 'wpst-default' ) )['total'], 'Deleted default snippet is not re-created' );
+update_option( 'wpst_default_snippets_seeded', array() );
+WPST_Installer::seed_default_snippets();
+wpst_assert( 2 === $sn_db->query_snippets( array( 'tag' => 'wpst-default' ) )['total'], 'Seeding with existing same-name snippets skips duplicates (only re-adds missing one)' );
+
 $GLOBALS['wpst_exec_order'] = array();
 $r1 = $sn_rest->create_item( new WP_REST_Request( 'POST', array(), array(
 	'name'     => 'Second Priority Snippet',
@@ -590,7 +612,7 @@ unset( $_REQUEST['snippets-safe-mode'] );
 // Deactivate, Update, Compat function & Delete.
 $deact = $sn_rest->deactivate_item( new WP_REST_Request( 'POST', array( 'id' => $id_err ) ) );
 wpst_assert( false === $deact->get_data()['active'], 'Deactivate endpoint sets active=false' );
-wpst_assert( count( \Code_Snippets\get_snippets() ) === 3, 'Code_Snippets\\get_snippets() compat function returns 3 snippets' );
+wpst_assert( count( \Code_Snippets\get_snippets() ) === 5, 'Code_Snippets\\get_snippets() compat function returns 5 snippets (2 defaults + 3 created)' );
 $del = $sn_rest->delete_item( new WP_REST_Request( 'DELETE', array( 'id' => $id_err ) ) );
 wpst_assert( true === $del->get_data()['deleted'], 'Delete endpoint removes snippet' );
 
