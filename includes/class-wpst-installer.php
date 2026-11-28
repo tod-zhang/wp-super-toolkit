@@ -73,6 +73,12 @@ class WPST_Installer {
 				}
 			}
 		}
+
+		// Remove the WP_CACHE line we added to wp-config.php (user-written defines stay untouched).
+		if ( defined( 'ABSPATH' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-wp-config.php';
+			WPST_WP_Config::disable();
+		}
 	}
 
 	/**

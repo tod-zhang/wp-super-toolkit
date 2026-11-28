@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-wpst-wp-config.php';
+
 class WPST_Page_Cache {
 
 	/**
@@ -136,20 +138,47 @@ class WPST_Page_Cache {
 			return array(
 				'ok'               => false,
 				'message'          => __( '未找到 advanced-cache.php 模板文件。', 'wp-super-toolkit' ),
-				'wp_cache_defined' => defined( 'WP_CACHE' ) && WP_CACHE,
+				'wp_cache_defined' => self::wp_cache_enabled(),
 			);
 		}
 
 		$contents = (string) file_get_contents( $tpl );
 		$written  = @file_put_contents( $target, $contents );
 
+		if ( false === $written ) {
+			return array(
+				'ok'               => false,
+				'message'          => __( '无法写入 wp-content/advanced-cache.php，请检查目录写权限。', 'wp-super-toolkit' ),
+				'wp_cache_defined' => self::wp_cache_enabled(),
+			);
+		}
+
+		// The drop-in only runs when WP_CACHE is true, so switch it on in wp-config.php too.
+		$cfg = '' === $content_dir ? WPST_WP_Config::enable() : array( 'ok' => self::wp_cache_enabled(), 'changed' => false, 'message' => '' );
+		$on  = ( defined( 'WP_CACHE' ) && WP_CACHE ) || $cfg['ok'];
+
+		$message = __( '已成功写入 advanced-cache.php 静态缓存加速入口。', 'wp-super-toolkit' );
+		if ( $cfg['changed'] ) {
+			$message .= ' ' . $cfg['message'];
+		} elseif ( ! $on ) {
+			$message .= ' ' . $cfg['message'] . ' ' . __( '请手动在 wp-config.php 的 “That\'s all, stop editing” 一行上方添加 define( \'WP_CACHE\', true );', 'wp-super-toolkit' );
+		}
+
 		return array(
-			'ok'               => false !== $written,
-			'message'          => false !== $written
-				? __( '已成功写入 advanced-cache.php 静态缓存加速入口。', 'wp-super-toolkit' )
-				: __( '无法写入 wp-content/advanced-cache.php，请检查目录写权限。', 'wp-super-toolkit' ),
-			'wp_cache_defined' => defined( 'WP_CACHE' ) && WP_CACHE,
+			'ok'               => true,
+			'message'          => $message,
+			'wp_cache_defined' => $on,
+			'reload'           => true,
 		);
+	}
+
+	/**
+	 * Whether WP_CACHE is on for this request or has just been written to wp-config.php.
+	 *
+	 * @return bool
+	 */
+	public static function wp_cache_enabled(): bool {
+		return ( defined( 'WP_CACHE' ) && WP_CACHE ) || WPST_WP_Config::file_has_wp_cache();
 	}
 
 	/**
@@ -164,6 +193,9 @@ class WPST_Page_Cache {
 		if ( file_exists( $target ) ) {
 			$c = (string) file_get_contents( $target );
 			if ( strpos( $c, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
+				if ( '' === $content_dir ) {
+					WPST_WP_Config::disable();
+				}
 				return @unlink( $target );
 			}
 		}
@@ -727,7 +759,7 @@ class WPST_Page_Cache {
 			'files'                 => (int) $scan['files'],
 			'bytes'                 => (int) $scan['bytes'],
 			'advanced_cache_active' => $dropin_exists,
-			'wp_cache_defined'      => defined( 'WP_CACHE' ) && WP_CACHE,
+			'wp_cache_defined'      => self::wp_cache_enabled(),
 		);
 	}
 
