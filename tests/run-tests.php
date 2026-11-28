@@ -1254,6 +1254,33 @@ wpst_assert( str_contains( $out_html, 'rel="dns-prefetch"' ) && str_contains( $o
 $deploy = $page_cache->deploy_advanced_cache();
 wpst_assert( true === $deploy['ok'] && file_exists( WP_CONTENT_DIR . '/advanced-cache.php' ) && file_exists( $page_cache->get_cache_root() . '/config.php' ), 'advanced-cache.php drop-in & config.php deployed cleanly' );
 
+// WP_CACHE auto-toggle in wp-config.php.
+$cfg_root = $tmp_env . '/cfgtest';
+@mkdir( $cfg_root . '/site', 0755, true );
+$sample_cfg = "<?php\ndefine( 'DB_NAME', 'x' );\n\n/* That's all, stop editing! Happy publishing. */\nrequire_once ABSPATH . 'wp-settings.php';\n";
+file_put_contents( $cfg_root . '/site/wp-config.php', $sample_cfg );
+$en = WPST_WP_Config::enable( $cfg_root . '/site' );
+$cfg_after = (string) file_get_contents( $cfg_root . '/site/wp-config.php' );
+wpst_assert( $en['ok'] && $en['changed'] && strpos( $cfg_after, "define( 'WP_CACHE', true );" ) < strpos( $cfg_after, "That's all" ), 'WP_CACHE inserted above "That\'s all, stop editing"' );
+wpst_assert( file_get_contents( $cfg_root . '/site/' . WPST_WP_Config::BACKUP_NAME ) === $sample_cfg, 'Original wp-config.php backed up before editing' );
+$en2 = WPST_WP_Config::enable( $cfg_root . '/site' );
+wpst_assert( $en2['ok'] && ! $en2['changed'] && 1 === substr_count( (string) file_get_contents( $cfg_root . '/site/wp-config.php' ), 'WP_CACHE' ), 'Enabling WP_CACHE twice is idempotent' );
+wpst_assert( WPST_WP_Config::disable( $cfg_root . '/site' ) && file_get_contents( $cfg_root . '/site/wp-config.php' ) === $sample_cfg, 'Disabling removes only our WP_CACHE line' );
+file_put_contents( $cfg_root . '/site/wp-config.php', "<?php\ndefine('WP_CACHE', false); // set by host\n/* That's all, stop editing! */\n" );
+WPST_WP_Config::enable( $cfg_root . '/site' );
+$flipped = (string) file_get_contents( $cfg_root . '/site/wp-config.php' );
+wpst_assert( 1 === substr_count( $flipped, 'WP_CACHE' ) && WPST_WP_Config::file_has_wp_cache( $cfg_root . '/site' ), 'Existing WP_CACHE false is flipped in place, not duplicated' );
+file_put_contents( $cfg_root . '/site/wp-config.php', "<?php\ndefine( 'WP_CACHE', true );\n" );
+wpst_assert( ! WPST_WP_Config::disable( $cfg_root . '/site' ) && str_contains( (string) file_get_contents( $cfg_root . '/site/wp-config.php' ), 'WP_CACHE' ), 'User-written WP_CACHE define is left alone on disable' );
+unlink( $cfg_root . '/site/wp-config.php' );
+file_put_contents( $cfg_root . '/wp-config.php', "<?php\n/* That's all, stop editing! */\n" );
+wpst_assert( WPST_WP_Config::locate( $cfg_root . '/site' ) === $cfg_root . '/wp-config.php' && WPST_WP_Config::enable( $cfg_root . '/site' )['changed'], 'wp-config.php one level above ABSPATH is found and edited' );
+file_put_contents( $cfg_root . '/wp-config.php', "<?php\n" );
+chmod( $cfg_root . '/wp-config.php', 0444 );
+$ro = WPST_WP_Config::enable( $cfg_root . '/site' );
+wpst_assert( ( function_exists( 'posix_getuid' ) && 0 === posix_getuid() ) || ( ! $ro['ok'] && str_contains( $ro['message'], '写入权限' ) ), 'Read-only wp-config.php returns a clear fallback message' );
+chmod( $cfg_root . '/wp-config.php', 0644 );
+
 $cached_file = $page_cache->store( $out_html, '/perf-demo/', 'example.com', true );
 wpst_assert( is_string( $cached_file ) && file_exists( $cached_file ) && file_exists( $cached_file . '.gz' ), 'Static .html and pre-compressed .html.gz cache files created atomically' );
 wpst_assert( true === $page_cache->is_cacheable_request( '/perf-demo/?utm_source=x&fbclid=123' ), 'Ignored marketing query params (utm_source/fbclid) remain cacheable' );

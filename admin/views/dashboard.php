@@ -794,7 +794,7 @@ $nav_sections = array(
 		<?php if ( $perf_page_cache_on && ! $wp_cache_on ) : ?>
 			<div class="wpst-alert is-warning" role="status">
 				<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
-				<span>页面缓存需要在 wp-config.php 中添加 <code>define( 'WP_CACHE', true );</code> 后才会生效。</span>
+				<span>页面缓存需要开启 <code>WP_CACHE</code> 才会生效。点击“部署 advanced-cache.php”会自动写入 wp-config.php；若提示没有写入权限，请在 wp-config.php 的 <code>/* That's all, stop editing! */</code> 一行上方手动添加 <code>define( 'WP_CACHE', true );</code></span>
 			</div>
 		<?php endif; ?>
 

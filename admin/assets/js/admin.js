@@ -928,6 +928,7 @@
 				try {
 					const res = await ajaxCall('wpst_cache_action', { cache_action: btn.getAttribute('data-act') });
 					toast(res.message || '操作已完成');
+					if (res.reload) setTimeout(function () { window.location.reload(); }, 2500);
 				} catch (err) {
 					toast(err.message, true);
 				}
