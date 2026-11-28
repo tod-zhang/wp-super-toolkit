@@ -1853,6 +1853,156 @@ $st = $as->get_stats();
 wpst_assert( 5 === $st['total'] && 0 === $st['today'], 'Today counter rolls over on new day' );
 delete_option( 'wpst_antispam_settings' );
 
+echo "\n=== 10. SiteGround Dynamic Cache Flush ===\n";
+// Records actions so the test can check SiteGround is flushed before `wpst_cache_purged_*` fire.
+$GLOBALS['wpst_sg_log'] = array();
+if ( ! function_exists( 'do_action' ) ) {
+	function do_action( string $hook, ...$args ): void {
+		$GLOBALS['wpst_sg_log'][] = array( 'action', $hook );
+	}
+}
+$sg_sock = $tmp_env . '/site-tools.sock';
+$sg_replies = array();
+$sg_transport = static function ( string $socket, string $payload ) use ( &$sg_replies ) {
+	$GLOBALS['wpst_sg_log'][] = array( 'sg', $payload );
+	return array_shift( $sg_replies ) ?? '{"result":{"status":"ok"}}' . "\n";
+};
+$sg_sent = static function (): array {
+	$out = array();
+	foreach ( $GLOBALS['wpst_sg_log'] as $entry ) {
+		if ( 'sg' === $entry[0] ) {
+			$out[] = json_decode( $entry[1], true )['params']['path'] ?? null;
+		}
+	}
+	return $out;
+};
+$sg_new = static function () use ( $sg_sock, $sg_transport ): array {
+	$GLOBALS['wpst_sg_log'] = array();
+	$sg = new WPST_SiteGround_Cache( $sg_sock, $sg_transport );
+	$pc = new WPST_Page_Cache( WP_CONTENT_DIR . '/cache/wpst-cache' );
+	$pc->set_siteground( $sg );
+	return array( $sg, $pc );
+};
+delete_option( WPST_SiteGround_Cache::STATUS_OPTION );
+
+// No socket: nothing is detected, queued or sent.
+@unlink( $sg_sock );
+[ $sg, $pc ] = $sg_new();
+$pc->purge_all( true );
+$pc->purge_url( 'https://example.com/hello/' );
+$pc->flush_upstream();
+wpst_assert( ! $sg->is_detected() && ! $sg->is_enabled() && array() === $sg_sent() && null === $sg->get_last_flush(), 'No Site Tools socket: SiteGround is not detected and no socket call is made' );
+wpst_assert( false === ( new WPST_SiteGround_Cache() )->is_detected(), 'Default socket path /chroot/tmp/site-tools.sock is not detected outside SiteGround' );
+
+touch( $sg_sock );
+[ $sg, $pc ] = $sg_new();
+wpst_assert( $sg->is_detected() && $sg->is_enabled(), 'Socket present: SiteGround detected and on by default (no saved setting)' );
+
+// JSON shape.
+$sg_line = $sg->build_request( '/hello/' );
+$sg_json = json_decode( $sg_line, true );
+wpst_assert( str_ends_with( $sg_line, "\n" ) && 1 === substr_count( $sg_line, "\n" ), 'Request is one JSON line ending in \\n' );
+wpst_assert( 'domain-all' === $sg_json['api'] && 'update' === $sg_json['cmd'] && array( 'json' => 1 ) === $sg_json['settings'], 'Request uses api=domain-all, cmd=update, settings.json=1' );
+wpst_assert( array( 'flush_cache', 'id', 'path' ) === array_keys( $sg_json['params'] ) && '1' === $sg_json['params']['flush_cache'] && 'example.com' === $sg_json['params']['id'] && '/hello/' === $sg_json['params']['path'], 'params holds flush_cache="1", id=home host, path' );
+wpst_assert( $sg_line === json_encode( $sg_json, JSON_FORCE_OBJECT ) . "\n" && str_contains( $sg_line, '"settings":{"json":1}' ), 'Request is encoded with JSON_FORCE_OBJECT' );
+
+// Path building.
+wpst_assert( '/' === $sg->build_path( 'https://example.com/' ) && '/' === $sg->build_path( 'https://example.com' ), 'Home URL gives "/"' );
+wpst_assert( '/slug/' === $sg->build_path( 'https://example.com/slug/' ) && '/slug/' === $sg->build_path( '/slug/' ), 'Exact URL gives its path' );
+wpst_assert( '/category/news/(.*)' === $sg->build_path( 'https://example.com/category/news/', true ), 'Tree gives path(.*)' );
+wpst_assert( '/(.*)' === $sg->build_path( 'https://example.com/', true ), 'Tree at site root gives /(.*)' );
+wpst_assert( '/' === $sg->build_path( 'https://example.com/?s=x' ) && '/slug/' === $sg->build_path( 'https://www.example.com/slug/?a=1' ), 'Query string is dropped; home with a query is not a whole-site flush; www. host accepted' );
+wpst_assert( null === $sg->build_path( 'https://evil.test/x/' ) && '/c\\+\\+/' === $sg->build_path( '/c++/' ), 'Other hosts are skipped; regex metacharacters are escaped' );
+
+// Purge all: one /(.*) call, before wpst_cache_purged_all.
+$pc->purge_url( 'https://example.com/hello/' );
+$pc->purge_all( true );
+$pc->purge_url( 'https://example.com/after/' );
+$pc->flush_upstream();
+$sg_log = $GLOBALS['wpst_sg_log'];
+wpst_assert( array( '/(.*)' ) === $sg_sent(), 'Purge all sends exactly one /(.*) call, swallowing queued URLs and later purges in the same request' );
+$sg_order = static function ( array $log, string $hook ): bool {
+	$first_action = array_search( array( 'action', $hook ), $log, true );
+	$last_sg      = max( array_keys( array_filter( $log, static fn( $e ) => 'sg' === $e[0] ) ) ?: array( PHP_INT_MAX ) );
+	return false !== $first_action && $last_sg < $first_action;
+};
+wpst_assert( $sg_order( $sg_log, 'wpst_cache_purged_all' ), 'SiteGround is flushed before wpst_cache_purged_all fires' );
+$sg_last = $sg->get_last_flush();
+wpst_assert( is_array( $sg_last ) && true === $sg_last['ok'] && array( '/(.*)' ) === $sg_last['paths'] && $sg_last['time'] > 0, 'Last flush status records time, paths and OK' );
+
+// Post save: post URL, home and tree paths, one call each, before wpst_cache_purged_urls.
+[ $sg, $pc ] = $sg_new();
+$wpst_mock_posts[ 9901 ] = (object) array( 'ID' => 9901, 'post_name' => 'sg-post', 'post_type' => 'post', 'post_status' => 'publish', 'post_author' => 0 );
+$pc->on_save_post_purge( 9901 );
+$pc->on_save_post_purge( 9901 );
+$sg_log = $GLOBALS['wpst_sg_log'];
+$sg_paths = $sg_sent();
+sort( $sg_paths );
+wpst_assert( array( '/', '/page/(.*)', '/sg-post/' ) === $sg_paths, 'Saved post flushes "/", "/sg-post/" and "/page/(.*)" once each, even when save_post fires twice' );
+wpst_assert( $sg_order( $sg_log, 'wpst_cache_purged_urls' ), 'All SiteGround calls are sent before wpst_cache_purged_urls fires' );
+unset( $wpst_mock_posts[ 9901 ] );
+
+// REST URL purge.
+[ $sg, $pc ] = $sg_new();
+$sg_rest = $pc->rest_purge( new WP_REST_Request( 'POST', array(), array( 'urls' => array( 'https://example.com/a/', 'https://example.com/a/', 'https://evil.test/x/' ) ) ) )->get_data();
+wpst_assert( array( '/a/' ) === $sg_sent() && true === $sg_rest['siteground']['flush']['ok'] && true === $sg_rest['siteground']['detected'], 'REST URL purge flushes each path once and reports the SiteGround result' );
+[ $sg, $pc ] = $sg_new();
+$sg_rest = $pc->rest_purge( new WP_REST_Request( 'POST' ) )->get_data();
+wpst_assert( array( '/(.*)' ) === $sg_sent() && array( '/(.*)' ) === $sg_rest['siteground']['flush']['paths'], 'REST purge all flushes /(.*)' );
+
+// Tree + exact on the same path collapse to the tree.
+[ $sg, $pc ] = $sg_new();
+$sg->queue_url( 'https://example.com/news/' );
+$sg->queue_tree( 'https://example.com/news/' );
+wpst_assert( array( '/news/(.*)' ) === $sg->get_pending(), 'Exact path is dropped when its tree is also queued' );
+$sg->flush();
+wpst_assert( null === $sg->flush() && 1 === count( $sg_sent() ), 'Nothing more is sent once the queue is empty' );
+
+// err_code reply.
+[ $sg, $pc ] = $sg_new();
+$sg_replies = array( '{"err_code":"permission_denied","message":"Not allowed"}' . "\n" );
+$pc->purge_url( 'https://example.com/x/' );
+$pc->flush_upstream();
+$sg_last = $sg->get_last_flush();
+wpst_assert( false === $sg_last['ok'] && 'err_code permission_denied: Not allowed' === ( $sg_last['errors']['/x/'] ?? '' ), 'err_code reply is recorded as a failure with its message' );
+wpst_assert( true === WPST_SiteGround_Cache::parse_reply( '{"result":"ok"}' ) && is_string( WPST_SiteGround_Cache::parse_reply( '' ) ) && is_string( WPST_SiteGround_Cache::parse_reply( 'garbage' ) ), 'Empty or non-JSON replies are failures; a JSON reply without err_code is OK' );
+
+// Setting off.
+update_option( 'wpst_performance_settings', array_merge( (array) get_option( 'wpst_performance_settings', array() ), array( 'siteground_flush' => false ) ) );
+[ $sg, $pc ] = $sg_new();
+$pc->purge_all( true );
+wpst_assert( ! $sg->is_enabled() && $sg->is_detected() && array() === $sg_sent(), 'Turning the setting off stops SiteGround flushes' );
+$sg_perf = (array) get_option( 'wpst_performance_settings', array() );
+unset( $sg_perf['siteground_flush'] );
+update_option( 'wpst_performance_settings', $sg_perf );
+
+// Real Unix socket round trip (forked fake Site Tools server).
+@unlink( $sg_sock );
+if ( function_exists( 'pcntl_fork' ) && function_exists( 'stream_socket_server' ) ) {
+	$sg_server = @stream_socket_server( 'unix://' . $sg_sock, $sg_errno, $sg_errstr );
+	if ( false !== $sg_server ) {
+		$sg_pid = pcntl_fork();
+		if ( 0 === $sg_pid ) {
+			$conn = @stream_socket_accept( $sg_server, 5 );
+			if ( $conn ) {
+				$line = (string) fgets( $conn, 32 * 1024 );
+				$req  = json_decode( $line, true );
+				fwrite( $conn, ( '/(.*)' === ( $req['params']['path'] ?? '' ) ? '{"result":{"status":"ok"}}' : '{"err_code":"bad","message":"' . addslashes( trim( $line ) ) . '"}' ) . "\n" );
+				fclose( $conn );
+			}
+			exit( 0 );
+		}
+		$sg_real = new WPST_SiteGround_Cache( $sg_sock );
+		$sg_real->queue_all();
+		$sg_res = $sg_real->flush();
+		pcntl_waitpid( $sg_pid, $sg_status );
+		fclose( $sg_server );
+		wpst_assert( is_array( $sg_res ) && true === $sg_res['ok'], 'Real Unix socket: one JSON line sent and the reply line read back' . ( is_array( $sg_res ) && ! $sg_res['ok'] ? ' -> ' . implode( ' ', $sg_res['errors'] ) : '' ) );
+	}
+}
+@unlink( $sg_sock );
+delete_option( WPST_SiteGround_Cache::STATUS_OPTION );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );
