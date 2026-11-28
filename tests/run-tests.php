@@ -721,6 +721,7 @@ $wpst_mock_current_post_id = 101;
 $injected = $lmt->filter_content( '<p>正文内容</p>' );
 wpst_assert( str_contains( $injected, 'wpst-last-modified-info' ) && str_contains( $injected, '2026-11-20' ), 'Auto-inject before_content renders modified info HTML' );
 
+wpst_assert( str_contains( $injected, 'datetime="2026-11-20T07:30:00+00:00"' ), 'Last-modified <time datetime> uses post_modified_gmt (real UTC), not local time' );
 $sc_out = do_shortcode( '[lmt-post-modified-info id="101"]' );
 wpst_assert( str_contains( $sc_out, '张编辑' ) && str_contains( $sc_out, 'dateModified' ), '[lmt-post-modified-info] shortcode renders editor name & microdata' );
 wpst_assert( str_contains( get_the_last_modified_info( 101 ), 'wpst-last-modified-info' ), 'get_the_last_modified_info() template tag works' );
@@ -1349,6 +1350,29 @@ wpst_assert( str_contains( $cowseal_out, '<script nowprocket>window.a = 1;</scri
 wpst_assert( str_contains( $cowseal_out, '<script id="ctheme-js-after">ctheme.init();</script>' ), 'Companion of a nowprocket main script is not delayed either' );
 wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" id="wp-i18n-js-after">' ) && str_contains( $cowseal_out, 'data-wpst-src="https://example.com/wp-includes/js/dist/i18n.min.js" id="wp-i18n-js"' ), 'Companion body matching an exclusion stays delayed with its delayed main script' );
 wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" id="xplug-js-before">' ), '-js-before companion follows its main script decision' );
+// Round 2: Defer JS must not separate a main script from its inline -js-after companion.
+$defer_html = '<html><body>'
+	. '<script src="https://example.com/wp-includes/js/dist/hooks.min.js" id="wp-hooks-js"></script>'
+	. '<script src="https://example.com/wp-includes/js/dist/i18n.min.js" id="wp-i18n-js"></script>'
+	. '<script id="wp-i18n-js-after">wp.i18n.setLocaleData( { "": {} }, "default" );</script>'
+	. '<script src="https://example.com/wp-content/themes/t/app.js" id="app-js" data-defer-hint="no"></script>'
+	. '<script src="https://example.com/wp-content/plugins/k/keep.js" id="keepme-js"></script>'
+	. '<script id="keepme-js-after">keep.go();</script>'
+	. '</body></html>';
+$defer_out = $html_opt->optimize_js( $defer_html, array( 'defer_js' => true, 'defer_js_exclude' => 'keepme' ), 'https://example.com', ABSPATH );
+$after_b64 = base64_encode( 'wp.i18n.setLocaleData( { "": {} }, "default" );' );
+wpst_assert( str_contains( $defer_out, 'id="wp-hooks-js" defer>' ) && str_contains( $defer_out, 'id="wp-i18n-js" defer>' ), 'Defer JS defers wp-hooks / wp-i18n' );
+wpst_assert( str_contains( $defer_out, '<script id="wp-i18n-js-after" src="data:text/javascript;base64,' . $after_b64 . '" defer></script>' ), 'Inline -js-after of a deferred script is deferred with it (data: URL, document order kept)' );
+wpst_assert( strpos( $defer_out, 'id="wp-i18n-js" defer' ) < strpos( $defer_out, 'id="wp-i18n-js-after"' ), 'Deferred -js-after stays right after its main script' );
+wpst_assert( str_contains( $defer_out, 'data-defer-hint="no" defer>' ), 'A "defer" substring in another attribute no longer blocks Defer JS' );
+wpst_assert( str_contains( $defer_out, 'id="keepme-js"></script><script id="keepme-js-after">keep.go();</script>' ), 'Defer exclusion also matches the script id; its -js-after stays inline' );
+
+// Round 2: Minify HTML keeps Cloudflare directive comments.
+$cf_html = '<p><!--email_off-->a@b.c<!--/email_off--></p><!--sse--><b>x</b><!--/sse--><!-- strip me --><!--[if IE]><p>ie</p><![endif]-->';
+$cf_min  = $html_opt->minify_html( $cf_html );
+wpst_assert( str_contains( $cf_min, '<!--email_off-->a@b.c<!--/email_off-->' ) && str_contains( $cf_min, '<!--sse-->' ) && str_contains( $cf_min, '<!--/sse-->' ), 'Minify HTML keeps Cloudflare email_off / sse comments' );
+wpst_assert( ! str_contains( $cf_min, 'strip me' ) && str_contains( $cf_min, '<!--[if IE]>' ), 'Minify HTML still strips regular comments and keeps conditional comments' );
+wpst_assert( in_array( '/^\s*\/?\s*(?:email_off|sse)\s*$/i', WPST_HTML_Optimizer::kept_comment_patterns(), true ), 'Kept-comment patterns are exposed for the wpst_minify_html_keep_comments filter' );
 $css_min = $html_opt->minify_css_string( ".a { width: calc(100% + 10px); }\n.b :hover { color : red; }" );
 wpst_assert( str_contains( $css_min, 'calc(100% + 10px)' ) && str_contains( $css_min, '.b :hover' ), 'CSS minifier keeps spaces required by calc() and descendant pseudo selectors' );
 $perf_backup = get_option( 'wpst_performance_settings' );
@@ -1800,6 +1824,16 @@ wpst_assert( '' === $as->evaluate( $cd, array(), '5.6.7.8' )['verdict'], 'First 
 $as->after_comment_post( 1, 1, array() );
 wpst_assert( 'rate' === $as->evaluate( $cd, array(), '5.6.7.8' )['verdict'], 'Second comment within window -> rate limited' );
 wpst_assert( '' === $as->evaluate( $cd, array(), '5.6.7.9' )['verdict'], 'Other IP unaffected' );
+
+// Round 2: comment rate limiting follows the Security "visitor IP source" setting.
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '192.0.2.88';
+wpst_assert( '5.6.7.8' === $as->get_client_ip(), 'Anti-spam client IP defaults to REMOTE_ADDR' );
+wpst_assert( WPST_Security::cloudflare_source_mismatch( 'remote_addr' ) && ! WPST_Security::cloudflare_source_mismatch( 'cf' ), 'Settings warning: CF-Connecting-IP present while IP source is REMOTE_ADDR' );
+update_option( WPST_Security::OPTION, array( 'ip_source' => 'cf' ) );
+wpst_assert( '192.0.2.88' === $as->get_client_ip(), 'Anti-spam client IP uses CF-Connecting-IP when the IP source is Cloudflare' );
+update_option( WPST_Security::OPTION, array() );
+unset( $_SERVER['HTTP_CF_CONNECTING_IP'] );
+wpst_assert( ! WPST_Security::cloudflare_source_mismatch( 'remote_addr' ), 'No Cloudflare warning without CF-Connecting-IP' );
 
 delete_option( 'wpst_antispam_stats' );
 $as->record_block();

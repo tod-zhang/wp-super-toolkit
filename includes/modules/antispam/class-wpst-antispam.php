@@ -537,12 +537,18 @@ class WPST_Antispam {
 	}
 
 	/**
-	 * Client IP as WordPress itself records it for comments (REMOTE_ADDR).
+	 * Client IP for rate limiting, from the "visitor IP source" setting of the Security
+	 * module (REMOTE_ADDR by default), so a site behind Cloudflare or a proxy does not
+	 * rate-limit every commenter as one IP.
 	 *
 	 * @return string
 	 */
 	public function get_client_ip(): string {
-		$ip = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
-		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+		if ( ! class_exists( 'WPST_Security' ) ) {
+			require_once dirname( __DIR__ ) . '/security/class-wpst-security.php';
+		}
+		$saved  = function_exists( 'get_option' ) ? get_option( WPST_Security::OPTION, array() ) : array();
+		$source = is_array( $saved ) && isset( $saved['ip_source'] ) ? (string) $saved['ip_source'] : 'remote_addr';
+		return WPST_Security::client_ip_for_source( $source );
 	}
 }

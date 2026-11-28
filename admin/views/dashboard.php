@@ -826,6 +826,21 @@ $nav_sections = array(
 					<p>同一 IP 在时间窗口内登录失败达到次数后会被暂时封锁，期间即使密码正确也无法登录。同时适用于 xmlrpc.php 的登录。</p>
 				</div>
 				<?php $wpst_toggle_row( 'login_limit', ! empty( $sec_settings['login_limit'] ), '启用登录次数限制', '', '', '设置过严可能把真实用户或您自己锁在外面。被锁时可在下方“解锁全部”，或把自己的 IP 加入白名单。' ); ?>
+				<?php if ( WPST_Security::cloudflare_source_mismatch( (string) $sec_settings['ip_source'] ) ) : ?>
+					<div class="wpst-alert is-warning" role="status">
+						<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+						<span>检测到网站经过 Cloudflare（请求带有 CF-Connecting-IP），但访客 IP 来源仍是 REMOTE_ADDR。此时所有访客都显示为 Cloudflare 的 IP，开启登录限制或评论频率限制会误伤正常访客，建议把下方「访客 IP 来源」改为「Cloudflare（CF-Connecting-IP）」。</span>
+					</div>
+				<?php endif; ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-sec-ipsrc">访客 IP 来源</label><span>网站在 Cloudflare 或反向代理后面时，所有访客看起来都是同一个代理 IP，需要改成对应选项，否则一人被锁会连累所有人。登录次数限制和评论频率限制都按这里识别 IP。没有使用代理时请保持默认，否则 IP 可被伪造。</span></div>
+					<select id="wpst-sec-ipsrc" name="ip_source" class="wpst-input">
+						<option value="remote_addr" <?php selected( $sec_settings['ip_source'], 'remote_addr' ); ?>>直连 REMOTE_ADDR（默认）</option>
+						<option value="cf" <?php selected( $sec_settings['ip_source'], 'cf' ); ?>>Cloudflare（CF-Connecting-IP）</option>
+						<option value="xff" <?php selected( $sec_settings['ip_source'], 'xff' ); ?>>反向代理（X-Forwarded-For）</option>
+						<option value="x_real_ip" <?php selected( $sec_settings['ip_source'], 'x_real_ip' ); ?>>反向代理（X-Real-IP）</option>
+					</select>
+				</div>
 				<div data-wpst-depends="login_limit">
 					<div class="wpst-row">
 						<div class="wpst-row-label"><label for="wpst-sec-att">失败次数上限</label><span>在下面的时间窗口内累计达到此次数即封锁。</span></div>
@@ -842,15 +857,6 @@ $nav_sections = array(
 					<div class="wpst-row">
 						<div class="wpst-row-label"><label for="wpst-sec-wl">IP 白名单</label><span>每行一个 IP 或网段（如 <code>203.0.113.0/24</code>），白名单内的 IP 永不封锁。您当前的 IP：<code><?php echo esc_html( '' !== $sec_client_ip ? $sec_client_ip : '未知' ); ?></code></span></div>
 						<textarea id="wpst-sec-wl" name="login_limit_whitelist" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) $sec_settings['login_limit_whitelist'] ); ?></textarea>
-					</div>
-					<div class="wpst-row">
-						<div class="wpst-row-label"><label for="wpst-sec-ipsrc">访客 IP 来源</label><span>网站在 Cloudflare 或反向代理后面时，所有访客看起来都是同一个代理 IP，需要改成对应选项，否则一人被锁会连累所有人。没有使用代理时请保持默认，否则 IP 可被伪造。</span></div>
-						<select id="wpst-sec-ipsrc" name="ip_source" class="wpst-input">
-							<option value="remote_addr" <?php selected( $sec_settings['ip_source'], 'remote_addr' ); ?>>直连 REMOTE_ADDR（默认）</option>
-							<option value="cf" <?php selected( $sec_settings['ip_source'], 'cf' ); ?>>Cloudflare（CF-Connecting-IP）</option>
-							<option value="xff" <?php selected( $sec_settings['ip_source'], 'xff' ); ?>>反向代理（X-Forwarded-For）</option>
-							<option value="x_real_ip" <?php selected( $sec_settings['ip_source'], 'x_real_ip' ); ?>>反向代理（X-Real-IP）</option>
-						</select>
 					</div>
 					<div class="wpst-row">
 						<div class="wpst-row-label">
@@ -1200,7 +1206,14 @@ $nav_sections = array(
 				</div>
 				<?php $wpst_toggle_row( 'require_cjk', ! empty( $antispam_settings['require_cjk'] ), '评论必须包含中文', '不含任何汉字的评论判为垃圾评论。', '', '只写英文或其他语言的真人访客会被拦截。' ); ?>
 				<?php $wpst_toggle_row( 'block_cyrillic', ! empty( $antispam_settings['block_cyrillic'] ), '拦截含俄文字母的评论', '名称或内容含西里尔字母的评论判为垃圾评论。', '', '俄语等使用西里尔字母的访客会被拦截。' ); ?>
-				<?php $wpst_toggle_row( 'rate_limit', ! empty( $antispam_settings['rate_limit'] ), '同一 IP 评论频率限制', '同一 IP 在设定时间内只能发表一条评论。', '', '共用网络（公司、学校）的访客可能被暂时限制。' ); ?>
+				<?php $wpst_toggle_row( 'rate_limit', ! empty( $antispam_settings['rate_limit'] ), '同一 IP 评论频率限制', '同一 IP 在设定时间内只能发表一条评论。访客 IP 按「安全防护 → 访客 IP 来源」识别。', '', '共用网络（公司、学校）的访客可能被暂时限制。' ); ?>
+				<?php if ( WPST_Security::cloudflare_source_mismatch( (string) $sec_settings['ip_source'] ) ) : ?>
+					<div class="wpst-alert is-warning" role="status">
+						<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+						<span>检测到网站经过 Cloudflare，但访客 IP 来源仍是 REMOTE_ADDR，评论频率限制会把所有访客当成同一批 IP。</span>
+						<a href="<?php echo esc_url( $page_url( 'security' ) ); ?>">前往修改 IP 来源</a>
+					</div>
+				<?php endif; ?>
 				<div data-wpst-depends="rate_limit" class="wpst-sub">
 					<div class="wpst-row">
 						<div class="wpst-row-label"><label for="wpst-as-rl">间隔时间</label></div>
