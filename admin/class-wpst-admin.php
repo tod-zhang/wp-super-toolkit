@@ -36,6 +36,7 @@ class WPST_Admin {
 		add_action( 'admin_menu', array( $this, 'register_menus' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_bar_menu', array( $this, 'register_admin_bar' ), 100 );
+		add_filter( 'admin_body_class', array( $this, 'admin_body_class' ) );
 
 		// Settings & tool AJAX endpoints.
 		add_action( 'wp_ajax_wpst_save_settings', array( $this, 'ajax_save_settings' ) );
@@ -65,12 +66,13 @@ class WPST_Admin {
 		);
 
 		$submenus = array(
-			'wp-super-toolkit'             => __( '总览与模块开关', 'wp-super-toolkit' ),
-			'wp-super-toolkit-snippets'    => __( '代码片段 (Snippets)', 'wp-super-toolkit' ),
+			'wp-super-toolkit'             => __( '总览', 'wp-super-toolkit' ),
+			'wp-super-toolkit-snippets'    => __( '代码片段', 'wp-super-toolkit' ),
 			'wp-super-toolkit-redirection' => __( '重定向与 404', 'wp-super-toolkit' ),
 			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
-			'wp-super-toolkit-images'      => __( '图片智能优化', 'wp-super-toolkit' ),
-			'wp-super-toolkit-performance' => __( '性能与缓存加速', 'wp-super-toolkit' ),
+			'wp-super-toolkit-images'      => __( '图片优化', 'wp-super-toolkit' ),
+			'wp-super-toolkit-performance' => __( '性能与缓存', 'wp-super-toolkit' ),
+			'wp-super-toolkit-settings'    => __( '设置与更新', 'wp-super-toolkit' ),
 		);
 
 		foreach ( $submenus as $slug => $label ) {
@@ -83,6 +85,20 @@ class WPST_Admin {
 				array( $this, 'render_page' )
 			);
 		}
+	}
+
+	/**
+	 * Flag plugin screens on <body> so the stylesheet can give them a full-bleed canvas.
+	 *
+	 * @param string $classes Space-separated body classes.
+	 * @return string
+	 */
+	public function admin_body_class( $classes ): string {
+		$page = sanitize_key( (string) ( $_GET['page'] ?? '' ) );
+		if ( 0 === strpos( $page, 'wp-super-toolkit' ) ) {
+			$classes .= ' wpst-screen';
+		}
+		return (string) $classes;
 	}
 
 	/**
@@ -183,6 +199,7 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => 'content',
 			'wp-super-toolkit-images'      => 'images',
 			'wp-super-toolkit-performance' => 'performance',
+			'wp-super-toolkit-settings'    => 'settings',
 		);
 		return $map[ $page ] ?? 'overview';
 	}

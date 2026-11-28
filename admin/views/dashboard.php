@@ -2,6 +2,9 @@
 /**
  * Unified Simplified Chinese Admin Dashboard Views.
  *
+ * Layout: in-page sidebar navigation + content area, toggle-switch settings rows,
+ * and a floating save bar that appears only when a settings form has unsaved changes.
+ *
  * @package WP_Super_Toolkit
  */
 
@@ -9,631 +12,1013 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// NOTE: keep every tab / module entry on a single line — scripts/build-wporg-zip.php strips some by regex.
 $tabs = array(
-	'overview'    => array( 'slug' => 'wp-super-toolkit', 'label' => '总览与模块开关' ),
-	'snippets'    => array( 'slug' => 'wp-super-toolkit-snippets', 'label' => '代码片段 (Snippets)' ),
-	'redirection' => array( 'slug' => 'wp-super-toolkit-redirection', 'label' => '重定向与 404' ),
-	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图' ),
-	'images'      => array( 'slug' => 'wp-super-toolkit-images', 'label' => '图片智能优化' ),
-	'performance' => array( 'slug' => 'wp-super-toolkit-performance', 'label' => '性能与缓存加速' ),
+	'overview'    => array( 'slug' => 'wp-super-toolkit', 'label' => '总览', 'icon' => 'grid', 'modules' => array() ),
+	'snippets'    => array( 'slug' => 'wp-super-toolkit-snippets', 'label' => '代码片段', 'icon' => 'code', 'modules' => array( 'code_snippets' ) ),
+	'redirection' => array( 'slug' => 'wp-super-toolkit-redirection', 'label' => '重定向与 404', 'icon' => 'redirect', 'modules' => array( 'redirection' ) ),
+	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图', 'icon' => 'file', 'modules' => array( 'last_modified', 'auto_featured_image' ) ),
+	'images'      => array( 'slug' => 'wp-super-toolkit-images', 'label' => '图片优化', 'icon' => 'image', 'modules' => array( 'image_optimizer' ) ),
+	'performance' => array( 'slug' => 'wp-super-toolkit-performance', 'label' => '性能与缓存', 'icon' => 'zap', 'modules' => array( 'performance' ) ),
+	'settings'    => array( 'slug' => 'wp-super-toolkit-settings', 'label' => '设置与更新', 'icon' => 'sliders', 'modules' => array() ),
+);
+
+/**
+ * Inline stroke icons (decorative; always aria-hidden).
+ */
+$wpst_icon = static function ( string $name, string $class = '' ): string {
+	$paths = array(
+		'grid'     => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+		'code'     => '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+		'redirect' => '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>',
+		'file'     => '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+		'image'    => '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>',
+		'zap'      => '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+		'sliders'  => '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+		'alert'    => '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+		'shield'   => '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+		'refresh'  => '<polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/>',
+		'trash'    => '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+		'plus'     => '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+		'upload'   => '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+		'search'   => '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+		'arrow'    => '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+		'x'        => '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+		'database' => '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+	);
+	$inner = $paths[ $name ] ?? '';
+	return '<svg class="wpst-icon ' . esc_attr( $class ) . '" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' . $inner . '</svg>';
+};
+
+/**
+ * Toggle switch bound to a settings field.
+ */
+$wpst_switch = static function ( string $name, bool $checked, string $label ): string {
+	return '<label class="wpst-switch"><input type="checkbox" name="' . esc_attr( $name ) . '" ' . checked( $checked, true, false ) . ' aria-label="' . esc_attr( $label ) . '" /><span class="wpst-switch-track" aria-hidden="true"></span></label>';
+};
+
+/**
+ * One "label + description | switch" settings row.
+ */
+$wpst_toggle_row = static function ( string $name, bool $checked, string $title, string $desc = '', string $badge = '' ) use ( $wpst_switch ): void {
+	$allowed = array(
+		'code'   => array(),
+		'strong' => array(),
+		'a'      => array( 'href' => array(), 'target' => array(), 'rel' => array() ),
+		'span'   => array( 'class' => array() ),
+	);
+	echo '<div class="wpst-row">';
+	echo '<div class="wpst-row-label"><strong>' . wp_kses( $title, $allowed ) . ( $badge ? ' ' . wp_kses( $badge, $allowed ) : '' ) . '</strong>';
+	if ( '' !== $desc ) {
+		echo '<span>' . wp_kses( $desc, $allowed ) . '</span>';
+	}
+	echo '</div>';
+	echo $wpst_switch( $name, $checked, wp_strip_all_tags( $title ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside closure.
+	echo '</div>';
+};
+
+$wpst_badge = static function ( string $text, string $tone = 'neutral' ): string {
+	return '<span class="wpst-badge is-' . esc_attr( $tone ) . '">' . esc_html( $text ) . '</span>';
+};
+
+$is_module_on = static function ( array $keys ) use ( $modules_settings ): ?bool {
+	if ( empty( $keys ) ) {
+		return null;
+	}
+	foreach ( $keys as $k ) {
+		if ( ! empty( $modules_settings[ $k ] ) ) {
+			return true;
+		}
+	}
+	return false;
+};
+
+$page_url = static function ( string $tab ) use ( $tabs ): string {
+	return isset( $tabs[ $tab ] ) ? admin_url( 'admin.php?page=' . $tabs[ $tab ]['slug'] ) : admin_url( 'admin.php?page=wp-super-toolkit' );
+};
+
+// Shared status figures.
+$perf_page_cache_on = ! empty( $perf_settings['page_cache'] );
+$wp_cache_on        = ! empty( $cache_stats['wp_cache_defined'] );
+$dropin_on          = ! empty( $cache_stats['advanced_cache_active'] );
+$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled' );
+$perf_on_count      = 0;
+foreach ( $perf_flags as $flag ) {
+	if ( ! empty( $perf_settings[ $flag ] ) ) {
+		++$perf_on_count;
+	}
+}
+$img_total = (int) ( $img_stats['total_images'] ?? 0 );
+$img_done  = (int) ( $img_stats['optimized_images'] ?? 0 );
+$img_pct   = $img_total > 0 ? (int) round( $img_done / $img_total * 100 ) : 0;
+
+$nav_sections = array(
+	''     => array( 'overview' ),
+	'功能模块' => array( 'snippets', 'redirection', 'content', 'images', 'performance' ),
+	'系统'   => array( 'settings' ),
 );
 ?>
 <div class="wrap wpst-wrap">
-	<div class="wpst-header">
-		<div>
-			<h1>⚡ WP Super Toolkit <span class="wpst-ver">v<?php echo esc_html( WPST_VERSION ); ?></span></h1>
-			<p class="wpst-subtitle">一站式集成 Code Snippets · Redirection · 最后修改时间 · 自动首图特色图 · 智能 WebP/AVIF 压缩 · 全套缓存加速</p>
-		</div>
-		<div id="wpst-toast" class="wpst-toast" style="display:none;"></div>
-	</div>
+<div class="wpst-app">
 
-	<nav class="wpst-nav-tabs">
-		<?php foreach ( $tabs as $key => $info ) : ?>
-			<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . $info['slug'] ) ); ?>"
-			   class="wpst-tab <?php echo $active_tab === $key ? 'is-active' : ''; ?>">
-				<?php echo esc_html( $info['label'] ); ?>
-			</a>
-		<?php endforeach; ?>
-	</nav>
+	<aside class="wpst-sidebar">
+		<div class="wpst-sidebar-inner">
+		<a class="wpst-brand" href="<?php echo esc_url( $page_url( 'overview' ) ); ?>">
+			<span class="wpst-brand-mark"><?php echo $wpst_icon( 'zap' ); // phpcs:ignore ?></span>
+			<span class="wpst-brand-text">
+				<strong>WP Super Toolkit</strong>
+				<span>超级工具箱 · v<?php echo esc_html( WPST_VERSION ); ?></span>
+			</span>
+		</a>
+
+		<nav class="wpst-nav" aria-label="超级工具箱导航">
+			<?php foreach ( $nav_sections as $heading => $keys ) : ?>
+				<?php
+				$keys = array_values( array_filter( $keys, static fn( $k ) => isset( $tabs[ $k ] ) ) );
+				if ( empty( $keys ) ) {
+					continue;
+				}
+				?>
+				<?php if ( '' !== $heading ) : ?>
+					<div class="wpst-nav-heading"><?php echo esc_html( $heading ); ?></div>
+				<?php endif; ?>
+				<?php foreach ( $keys as $key ) : ?>
+					<?php $state = $is_module_on( $tabs[ $key ]['modules'] ); ?>
+					<a href="<?php echo esc_url( $page_url( $key ) ); ?>" class="wpst-nav-item <?php echo $active_tab === $key ? 'is-active' : ''; ?>" <?php echo $active_tab === $key ? 'aria-current="page"' : ''; ?>>
+						<?php echo $wpst_icon( $tabs[ $key ]['icon'] ); // phpcs:ignore ?>
+						<span><?php echo esc_html( $tabs[ $key ]['label'] ); ?></span>
+						<?php if ( null !== $state ) : ?>
+							<span class="wpst-nav-dot <?php echo $state ? 'is-on' : ''; ?>" data-modules="<?php echo esc_attr( implode( ',', $tabs[ $key ]['modules'] ) ); ?>" title="<?php echo $state ? '已启用' : '已停用'; ?>"></span>
+							<span class="screen-reader-text"><?php echo $state ? '（已启用）' : '（已停用）'; ?></span>
+						<?php endif; ?>
+					</a>
+				<?php endforeach; ?>
+			<?php endforeach; ?>
+		</nav>
+
+		<?php if ( isset( $tabs['snippets'] ) ) : ?>
+		<div class="wpst-side-card">
+			<div class="wpst-side-card-title"><?php echo $wpst_icon( 'shield' ); // phpcs:ignore ?>代码片段安全模式</div>
+			<p>片段导致白屏或报错时，用此入口临时停用所有 PHP 片段。</p>
+			<a href="<?php echo esc_url( admin_url( 'admin.php?page=wp-super-toolkit-snippets&snippets-safe-mode=1' ) ); ?>">进入安全模式</a>
+		</div>
+		<?php endif; ?>
+		</div>
+	</aside>
+
+	<main class="wpst-main">
+		<div class="wpst-container <?php echo 'performance' === $active_tab || 'content' === $active_tab || 'images' === $active_tab || 'settings' === $active_tab ? 'is-narrow' : ''; ?>">
+		<hr class="wp-header-end" />
 
 	<?php if ( 'overview' === $active_tab ) : ?>
-		<div class="wpst-grid-4">
-			<div class="wpst-stat-card">
-				<div class="wpst-stat-label">PHP 与图像引擎</div>
-				<div class="wpst-stat-val">PHP <?php echo esc_html( PHP_VERSION ); ?> · <?php echo esc_html( (string) ( $img_caps['preferred'] ?? 'GD' ) ); ?></div>
-				<div class="wpst-stat-sub">
-					WebP: <?php echo ! empty( $img_caps['webp'] ) ? '<span class="wpst-ok">支持</span>' : '<span class="wpst-warn">不支持</span>'; ?> ·
-					AVIF: <?php echo ! empty( $img_caps['avif'] ) ? '<span class="wpst-ok">支持</span>' : '<span class="wpst-warn">不支持</span>'; ?>
-				</div>
-			</div>
-			<div class="wpst-stat-card">
-				<div class="wpst-stat-label">媒体库图片优化</div>
-				<div class="wpst-stat-val"><?php echo esc_html( (string) ( $img_stats['optimized_images'] ?? 0 ) ); ?> / <?php echo esc_html( (string) ( $img_stats['total_images'] ?? 0 ) ); ?></div>
-				<div class="wpst-stat-sub">累计节省 <?php echo esc_html( (string) ( $img_stats['percent_saved'] ?? 0 ) ); ?>% (<?php echo esc_html( size_format( (int) ( $img_stats['saved_bytes'] ?? 0 ) ) ); ?>)</div>
-			</div>
-			<div class="wpst-stat-card">
-				<div class="wpst-stat-label">静态页面缓存</div>
-				<div class="wpst-stat-val"><?php echo esc_html( (string) ( $cache_stats['files'] ?? 0 ) ); ?> 个文件</div>
-				<div class="wpst-stat-sub">
-					Drop-in: <?php echo ! empty( $cache_stats['advanced_cache_active'] ) ? '<span class="wpst-ok">已就绪</span>' : '<span class="wpst-muted">未部署</span>'; ?> ·
-					WP_CACHE: <?php echo ! empty( $cache_stats['wp_cache_defined'] ) ? '<span class="wpst-ok">已开启</span>' : '<span class="wpst-warn">未开启</span>'; ?>
-				</div>
-			</div>
-			<div class="wpst-stat-card">
-				<div class="wpst-stat-label">缺失特色图的文章/页面</div>
-				<div class="wpst-stat-val"><?php echo esc_html( (string) $missing_thumb ); ?> 篇</div>
-				<div class="wpst-stat-sub"><a href="<?php echo esc_url( admin_url( 'admin.php?page=wp-super-toolkit-content' ) ); ?>">前往一键批量补全 →</a></div>
-			</div>
-		</div>
 
-		<div class="wpst-card">
-			<h2>功能模块总开关</h2>
-			<p class="description">可按需独立启停以下六大核心模块。Code Snippets 与 Redirection 模块直接复用原插件数据库表与 REST API 路由，停用旧插件后可零迁移无缝接管。</p>
-			<form id="wpst-form-modules" class="wpst-settings-form" data-group="modules">
-				<div class="wpst-toggle-list">
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">总览</h1>
+				<p class="wpst-lead">站点运行状态一览，并按需开启或关闭各功能模块。</p>
+			</div>
+			<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
+			<div class="wpst-head-actions">
+				<button type="button" class="wpst-btn wpst-cache-btn" data-act="preload"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>预加载缓存</button>
+				<button type="button" class="wpst-btn is-primary wpst-cache-btn" data-act="purge_all"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清除全部缓存</button>
+			</div>
+			<?php endif; ?>
+		</header>
+
+		<?php if ( $perf_page_cache_on && ! $wp_cache_on ) : ?>
+			<div class="wpst-alert is-warning" role="status">
+				<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+				<span><strong>页面缓存尚未生效：</strong>wp-config.php 中未开启 <code>WP_CACHE</code>，请添加 <code>define( 'WP_CACHE', true );</code></span>
+				<a href="<?php echo esc_url( $page_url( 'performance' ) ); ?>">前往性能设置</a>
+			</div>
+		<?php endif; ?>
+
+		<section class="wpst-stats" aria-label="站点状态">
+			<div class="wpst-stat">
+				<div class="wpst-stat-top">
+					<span>页面缓存</span>
 					<?php
-					$module_labels = array(
-						'code_snippets'       => array( 'Code Snippets 代码片段管理', '兼容 /wp-json/code-snippets/v1 与 wp_snippets 表，内置安全模式与异常保护' ),
-						'redirection'         => array( 'Redirection 重定向与 404 监控', '兼容 /wp-json/redirection/v1 与 wp_redirection_* 四张数据表' ),
-						'last_modified'       => array( 'WP Last Modified Info 最后修改时间', '兼容原版短代码、模板函数、锁定修改时间及 dateModified Schema' ),
-						'auto_featured_image' => array( '自动提取首图为特色图片', '针对未设置特色图的文章/页面自动提取首图（支持古腾堡区块、HTML 与批量补全）' ),
-						'image_optimizer'     => array( '类 Imagify 本地智能图片优化', '基于图像纹理/色彩自适应压缩率，自动生成 WebP 与 AVIF，支持备份与还原' ),
-						'performance'         => array( '类 WP Rocket 性能与静态缓存加速', '静态页面缓存、预加载、CSS/JS 压缩、Delay JS、RUCSS、LazyLoad 与数据库清理' ),
+					if ( $perf_page_cache_on && $wp_cache_on && $dropin_on ) {
+						echo $wpst_badge( '运行中', 'success' ); // phpcs:ignore
+					} elseif ( $perf_page_cache_on ) {
+						echo $wpst_badge( '待生效', 'warning' ); // phpcs:ignore
+					} else {
+						echo $wpst_badge( '未启用', 'neutral' ); // phpcs:ignore
+					}
+					?>
+				</div>
+				<div class="wpst-stat-value"><?php echo esc_html( (string) ( $cache_stats['files'] ?? 0 ) ); ?> <small>个页面 · <?php echo esc_html( size_format( (int) ( $cache_stats['bytes'] ?? 0 ) ) ?: '0 B' ); ?></small></div>
+				<div class="wpst-stat-foot">Drop-in <?php echo $dropin_on ? '已部署' : '未部署'; ?> · WP_CACHE <?php echo $wp_cache_on ? '已开启' : '未开启'; ?></div>
+			</div>
+			<div class="wpst-stat">
+				<div class="wpst-stat-top">
+					<span>图片优化</span>
+					<?php echo $wpst_badge( '节省 ' . (string) ( $img_stats['percent_saved'] ?? 0 ) . '%', $img_done > 0 ? 'success' : 'neutral' ); // phpcs:ignore ?>
+				</div>
+				<div class="wpst-stat-value"><?php echo esc_html( (string) $img_done ); ?> <small>/ <?php echo esc_html( (string) $img_total ); ?> 张已优化</small></div>
+				<div class="wpst-meter" role="img" aria-label="已优化 <?php echo esc_attr( (string) $img_pct ); ?>%"><span style="width: <?php echo esc_attr( (string) $img_pct ); ?>%"></span></div>
+			</div>
+			<div class="wpst-stat">
+				<div class="wpst-stat-top">
+					<span>缺少特色图</span>
+					<?php echo $wpst_badge( '文章 + 页面', 'neutral' ); // phpcs:ignore ?>
+				</div>
+				<div class="wpst-stat-value"><?php echo esc_html( (string) $missing_thumb ); ?> <small>篇</small></div>
+				<div class="wpst-stat-foot"><a class="wpst-link" href="<?php echo esc_url( $page_url( 'content' ) ); ?>">一键批量补全<?php echo $wpst_icon( 'arrow', 'is-sm' ); // phpcs:ignore ?></a></div>
+			</div>
+			<div class="wpst-stat">
+				<div class="wpst-stat-top">
+					<span>运行环境</span>
+					<?php echo $wpst_badge( (string) ( $img_caps['preferred'] ?? 'GD' ), 'neutral' ); // phpcs:ignore ?>
+				</div>
+				<div class="wpst-stat-value is-sm">PHP <?php echo esc_html( PHP_VERSION ); ?></div>
+				<div class="wpst-badges">
+					<?php echo $wpst_badge( ! empty( $img_caps['webp'] ) ? 'WebP 可用' : 'WebP 不可用', ! empty( $img_caps['webp'] ) ? 'success' : 'danger' ); // phpcs:ignore ?>
+					<?php echo $wpst_badge( ! empty( $img_caps['avif'] ) ? 'AVIF 可用' : 'AVIF 不可用', ! empty( $img_caps['avif'] ) ? 'success' : 'neutral' ); // phpcs:ignore ?>
+				</div>
+			</div>
+		</section>
+
+		<section class="wpst-section" aria-labelledby="wpst-mods-h">
+			<div class="wpst-section-head">
+				<h2 id="wpst-mods-h">功能模块</h2>
+				<span>开关即时生效，无需另外保存</span>
+			</div>
+			<form id="wpst-form-modules" class="wpst-modules-form" data-group="modules">
+				<div class="wpst-module-grid">
+					<?php
+					$module_cards = array(
+						'code_snippets'       => array( 'title' => '代码片段', 'icon' => 'code', 'tab' => 'snippets', 'desc' => '管理 PHP / HTML / CSS / JS 片段，兼容 Code Snippets 数据表与 REST API，内置安全模式。' ),
+						'redirection'         => array( 'title' => '重定向与 404', 'icon' => 'redirect', 'tab' => 'redirection', 'desc' => '301/302 规则、正则匹配与 404 监控，兼容 Redirection 数据表与 REST API。' ),
+						'last_modified'       => array( 'title' => '最后修改时间', 'icon' => 'file', 'tab' => 'content', 'desc' => '在文章中显示更新时间，兼容原版短代码与模板函数，并输出 dateModified。' ),
+						'auto_featured_image' => array( 'title' => '自动特色图', 'icon' => 'image', 'tab' => 'content', 'desc' => '未设置特色图时自动提取正文第一张图片，支持一键批量补全历史文章。' ),
+						'image_optimizer'     => array( 'title' => '图片优化', 'icon' => 'image', 'tab' => 'images', 'desc' => '本地智能压缩，自动生成 WebP / AVIF，可备份并一键还原原图。' ),
+						'performance'         => array( 'title' => '性能与缓存', 'icon' => 'zap', 'tab' => 'performance', 'desc' => '静态页面缓存、CSS/JS 优化、延迟 JS、懒加载与数据库清理。' ),
 					);
-					foreach ( $module_labels as $mkey => $mlabel ) :
+					foreach ( $module_cards as $mkey => $card ) :
+						if ( ! isset( $tabs[ $card['tab'] ] ) ) {
+							continue;
+						}
+						$on = ! empty( $modules_settings[ $mkey ] );
 						?>
-						<label class="wpst-toggle-row">
-							<input type="checkbox" name="<?php echo esc_attr( $mkey ); ?>" <?php checked( ! empty( $modules_settings[ $mkey ] ) ); ?> />
-							<span>
-								<strong><?php echo esc_html( $mlabel[0] ); ?></strong>
-								<small><?php echo esc_html( $mlabel[1] ); ?></small>
-							</span>
-						</label>
+						<div class="wpst-module <?php echo $on ? 'is-on' : ''; ?>">
+							<div class="wpst-module-body">
+								<span class="wpst-module-icon"><?php echo $wpst_icon( $card['icon'] ); // phpcs:ignore ?></span>
+								<div class="wpst-module-text">
+									<strong><?php echo esc_html( $card['title'] ); ?></strong>
+									<span><?php echo esc_html( $card['desc'] ); ?></span>
+								</div>
+								<?php echo $wpst_switch( $mkey, $on, '启用' . $card['title'] ); // phpcs:ignore ?>
+							</div>
+							<div class="wpst-module-foot">
+								<span class="wpst-module-state"><?php echo $on ? '已启用' : '已停用'; ?></span>
+								<a class="wpst-link" href="<?php echo esc_url( $page_url( $card['tab'] ) ); ?>">设置<?php echo $wpst_icon( 'arrow', 'is-sm' ); // phpcs:ignore ?></a>
+							</div>
+						</div>
 					<?php endforeach; ?>
 				</div>
-				<div class="wpst-actions">
-					<button type="submit" class="button button-primary">保存模块开关</button>
-				</div>
 			</form>
+		</section>
+
+		<div class="wpst-note">
+			<?php echo $wpst_icon( 'shield' ); // phpcs:ignore ?>
+			<span>数据安全：卸载本插件<strong>不会删除</strong> <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。兼容的 REST API 地址可在「设置与更新」中查看。</span>
+			<a href="<?php echo esc_url( $page_url( 'settings' ) ); ?>">查看详情</a>
 		</div>
 
-		<div class="wpst-card">
-			<h2>API 兼容状态与数据保护说明</h2>
-			<ul class="wpst-info-list">
-				<li><strong>Code Snippets REST API：</strong><code><?php echo esc_html( rest_url( 'code-snippets/v1/snippets' ) ); ?></code></li>
-				<li><strong>Redirection REST API：</strong><code><?php echo esc_html( rest_url( 'redirection/v1/redirect' ) ); ?></code></li>
-				<li><strong>安全卸载保护：</strong>卸载本插件时<strong>绝对不会删除</strong> <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。</li>
-			</ul>
-			<form id="wpst-form-general" class="wpst-settings-form" data-group="general">
-				<label class="wpst-check">
-					<input type="checkbox" name="cleanup_on_uninstall" <?php checked( ! empty( $general_settings['cleanup_on_uninstall'] ) ); ?> />
-					卸载插件时清理本插件自身的选项配置与缓存入口（不会影响 snippets、redirection 数据表）
-				</label>
+	<?php elseif ( 'settings' === $active_tab ) : ?>
 
-				<!-- WPST_GH_UPDATER_UI_START -->
-				<hr style="margin:18px 0;" />
-				<h3>GitHub Releases 后台一键自动更新</h3>
-				<p class="description">绑定 GitHub 仓库后，WordPress 后台「插件」与「更新」页面将像官方商店插件一样自动接收新版本推送并支持一键升级。</p>
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>GitHub 仓库（格式：owner/repo）</label>
-						<input type="text" name="github_repo" value="<?php echo esc_attr( (string) ( $general_settings['github_repo'] ?? 'tod-zhang/wp-super-toolkit' ) ); ?>" placeholder="tod-zhang/wp-super-toolkit" />
-					</div>
-					<div class="wpst-form-row">
-						<label>GitHub Read-Only Token（私有仓库必填，公开仓库可留空）</label>
-						<input type="password" name="github_token" value="<?php echo esc_attr( (string) ( $general_settings['github_token'] ?? '' ) ); ?>" placeholder="<?php echo defined( 'WPST_GITHUB_TOKEN' ) ? '已通过 wp-config.php WPST_GITHUB_TOKEN 常量配置' : 'github_pat_... (仅需 Contents: Read-only 权限)'; ?>" autocomplete="new-password" />
-					</div>
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">设置与更新</h1>
+				<p class="wpst-lead">通用选项、插件更新与兼容接口信息。</p>
+			</div>
+		</header>
+
+		<form id="wpst-form-general" class="wpst-settings-form" data-group="general">
+			<section class="wpst-card">
+				<div class="wpst-card-head"><h2>通用</h2></div>
+				<?php $wpst_toggle_row( 'cleanup_on_uninstall', ! empty( $general_settings['cleanup_on_uninstall'] ), '卸载时清理插件配置', '删除本插件自己的选项与缓存入口；不会影响 snippets、redirection 数据表。' ); ?>
+			</section>
+
+			<!-- WPST_GH_UPDATER_UI_START -->
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>GitHub 自动更新</h2>
+					<p>绑定仓库后，「插件」页面会像官方插件一样收到新版本并支持一键升级。</p>
 				</div>
-				<p id="wpst-gh-update-status" class="description"></p>
-				<!-- WPST_GH_UPDATER_UI_END -->
-
-				<div class="wpst-actions">
-					<button type="submit" class="button button-primary">保存通用与更新设置</button>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-gh-repo">GitHub 仓库</label><span>格式：owner/repo</span></div>
+					<input type="text" id="wpst-gh-repo" class="wpst-input is-wide" name="github_repo" value="<?php echo esc_attr( (string) ( $general_settings['github_repo'] ?? 'tod-zhang/wp-super-toolkit' ) ); ?>" placeholder="tod-zhang/wp-super-toolkit" />
+				</div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-gh-token">只读 Token</label><span>私有仓库必填，仅需 Contents: Read-only 权限；公开仓库可留空。</span></div>
+					<input type="password" id="wpst-gh-token" class="wpst-input is-wide" name="github_token" value="<?php echo esc_attr( (string) ( $general_settings['github_token'] ?? '' ) ); ?>" placeholder="<?php echo defined( 'WPST_GITHUB_TOKEN' ) ? '已通过 wp-config.php 常量配置' : 'github_pat_...'; ?>" autocomplete="new-password" />
+				</div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><strong>当前版本 v<?php echo esc_html( WPST_VERSION ); ?></strong><span id="wpst-gh-update-status">点击右侧按钮立即检查是否有新版本。</span></div>
 					<!-- WPST_GH_UPDATER_BTN_START -->
-					<button type="button" class="button" id="wpst-check-gh-update">立即检查 GitHub 新版本</button>
+					<button type="button" class="wpst-btn" id="wpst-check-gh-update"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>检查新版本</button>
 					<!-- WPST_GH_UPDATER_BTN_END -->
 				</div>
-			</form>
-		</div>
+			</section>
+			<!-- WPST_GH_UPDATER_UI_END -->
+		</form>
+
+		<section class="wpst-card">
+			<div class="wpst-card-head">
+				<h2>兼容接口</h2>
+				<p>停用原插件后，这些 REST API 地址与数据表由本插件无缝接管。</p>
+			</div>
+			<dl class="wpst-kv">
+				<?php if ( isset( $tabs['snippets'] ) ) : ?>
+				<div><dt>代码片段 REST API</dt><dd><code><?php echo esc_html( rest_url( 'code-snippets/v1/snippets' ) ); ?></code></dd></div>
+				<?php endif; ?>
+				<div><dt>重定向 REST API</dt><dd><code><?php echo esc_html( rest_url( 'redirection/v1/redirect' ) ); ?></code></dd></div>
+				<div><dt>卸载保护</dt><dd>卸载本插件时不会删除 <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。</dd></div>
+			</dl>
+		</section>
 
 	<?php elseif ( 'snippets' === $active_tab ) : ?>
-		<div class="wpst-card">
-			<div class="wpst-card-head">
-				<h2>代码片段管理（兼容 <code>/wp-json/code-snippets/v1</code>）</h2>
-				<div>
-					<button type="button" class="button button-primary" id="wpst-snippet-new">+ 新建代码片段</button>
-					<button type="button" class="button" id="wpst-snippet-import-btn">导入 JSON</button>
-					<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=wp-super-toolkit-snippets&snippets-safe-mode=1' ) ); ?>">安全模式</a>
-				</div>
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">代码片段</h1>
+				<p class="wpst-lead" id="wpst-snippets-summary">管理 PHP / HTML / CSS / JS 片段。PHP 片段出错时会自动停用。</p>
 			</div>
-			<table class="wp-list-table widefat fixed striped" id="wpst-snippets-table">
+			<div class="wpst-head-actions">
+				<button type="button" class="wpst-btn" id="wpst-snippet-import-btn"><?php echo $wpst_icon( 'upload' ); // phpcs:ignore ?>导入 JSON</button>
+				<input type="file" id="wpst-snippet-import-file" accept="application/json,.json" hidden />
+				<button type="button" class="wpst-btn is-primary" id="wpst-snippet-new"><?php echo $wpst_icon( 'plus' ); // phpcs:ignore ?>新建片段</button>
+			</div>
+		</header>
+
+		<div class="wpst-toolbar">
+			<label class="wpst-search">
+				<?php echo $wpst_icon( 'search' ); // phpcs:ignore ?>
+				<span class="screen-reader-text">搜索片段</span>
+				<input type="search" id="wpst-snippet-search" placeholder="搜索名称、描述或标签" />
+			</label>
+			<div class="wpst-chips" id="wpst-snippet-filters" role="group" aria-label="按类型筛选">
+				<button type="button" class="wpst-chip is-active" data-filter="all" aria-pressed="true">全部</button>
+				<button type="button" class="wpst-chip" data-filter="php" aria-pressed="false">PHP</button>
+				<button type="button" class="wpst-chip" data-filter="html" aria-pressed="false">HTML</button>
+				<button type="button" class="wpst-chip" data-filter="css" aria-pressed="false">CSS</button>
+				<button type="button" class="wpst-chip" data-filter="js" aria-pressed="false">JS</button>
+			</div>
+		</div>
+
+		<div class="wpst-table-wrap">
+			<table class="wpst-table" id="wpst-snippets-table">
 				<thead>
 					<tr>
-						<th style="width:60px;">ID</th>
-						<th>名称与描述</th>
-						<th style="width:130px;">作用域</th>
-						<th style="width:80px;">优先级</th>
-						<th style="width:90px;">状态</th>
-						<th style="width:200px;">操作</th>
+						<th class="col-switch">启用</th>
+						<th>名称</th>
+						<th class="col-scope">运行位置</th>
+						<th class="col-num">优先级</th>
+						<th class="col-actions"><span class="screen-reader-text">操作</span></th>
 					</tr>
 				</thead>
-				<tbody><tr><td colspan="6">正在加载代码片段...</td></tr></tbody>
+				<tbody><tr><td colspan="5" class="wpst-empty">正在加载代码片段…</td></tr></tbody>
 			</table>
 		</div>
 
-		<div class="wpst-card" id="wpst-snippet-editor-card" style="display:none;">
-			<h2 id="wpst-snippet-editor-title">新建代码片段</h2>
-			<form id="wpst-snippet-form">
-				<input type="hidden" id="wpst-snippet-id" value="0" />
-				<div class="wpst-form-row">
-					<label>片段名称</label>
-					<input type="text" id="wpst-snippet-name" class="regular-text" required placeholder="例如：自定义短代码 / 禁用 XML-RPC" />
-				</div>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>运行作用域 (Scope)</label>
-						<select id="wpst-snippet-scope">
-							<option value="global">全局运行 (PHP - global)</option>
-							<option value="front-end">仅前端运行 (PHP - front-end)</option>
-							<option value="admin">仅后台运行 (PHP - admin)</option>
-							<option value="single-use">单次手动执行 (PHP - single-use)</option>
-							<option value="content">内容短代码 [code_snippet] (content)</option>
-							<option value="head-content">页头 HTML (head-content)</option>
-							<option value="footer-content">页脚 HTML (footer-content)</option>
-							<option value="site-css">前端 CSS (site-css)</option>
-							<option value="admin-css">后台 CSS (admin-css)</option>
-							<option value="site-head-js">页头 JS (site-head-js)</option>
-							<option value="site-footer-js">页脚 JS (site-footer-js)</option>
-						</select>
+		<div class="wpst-drawer" id="wpst-snippet-editor-card" hidden>
+			<div class="wpst-drawer-backdrop" data-close="1"></div>
+			<div class="wpst-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="wpst-snippet-editor-title">
+				<form id="wpst-snippet-form" class="wpst-drawer-form">
+					<div class="wpst-drawer-head">
+						<h2 id="wpst-snippet-editor-title">新建代码片段</h2>
+						<button type="button" class="wpst-icon-btn" id="wpst-snippet-close" aria-label="关闭"><?php echo $wpst_icon( 'x' ); // phpcs:ignore ?></button>
 					</div>
-					<div class="wpst-form-row">
-						<label>执行优先级</label>
-						<input type="number" id="wpst-snippet-priority" value="10" />
+					<div class="wpst-drawer-body">
+						<input type="hidden" id="wpst-snippet-id" value="0" />
+						<div class="wpst-field">
+							<label for="wpst-snippet-name">片段名称</label>
+							<input type="text" id="wpst-snippet-name" class="wpst-input" required placeholder="例如：禁用 XML-RPC" />
+						</div>
+						<div class="wpst-field-grid">
+							<div class="wpst-field">
+								<label for="wpst-snippet-scope">运行位置</label>
+								<select id="wpst-snippet-scope" class="wpst-input">
+									<optgroup label="PHP">
+										<option value="global">全局运行</option>
+										<option value="front-end">仅前端</option>
+										<option value="admin">仅后台</option>
+										<option value="single-use">单次手动执行</option>
+									</optgroup>
+									<optgroup label="HTML">
+										<option value="content">内容短代码 [code_snippet]</option>
+										<option value="head-content">页头 HTML</option>
+										<option value="footer-content">页脚 HTML</option>
+									</optgroup>
+									<optgroup label="CSS">
+										<option value="site-css">前端 CSS</option>
+										<option value="admin-css">后台 CSS</option>
+									</optgroup>
+									<optgroup label="JavaScript">
+										<option value="site-head-js">页头 JS</option>
+										<option value="site-footer-js">页脚 JS</option>
+									</optgroup>
+								</select>
+							</div>
+							<div class="wpst-field">
+								<label for="wpst-snippet-priority">优先级</label>
+								<input type="number" id="wpst-snippet-priority" class="wpst-input" value="10" />
+							</div>
+						</div>
+						<div class="wpst-field">
+							<label for="wpst-snippet-desc">描述</label>
+							<input type="text" id="wpst-snippet-desc" class="wpst-input" />
+						</div>
+						<div class="wpst-field">
+							<label for="wpst-snippet-tags">标签 <small>逗号分隔</small></label>
+							<input type="text" id="wpst-snippet-tags" class="wpst-input" placeholder="seo, security" />
+						</div>
+						<div class="wpst-field wpst-field-code">
+							<label for="wpst-snippet-code">代码</label>
+							<textarea id="wpst-snippet-code" rows="14" class="wpst-textarea is-code"></textarea>
+						</div>
 					</div>
-					<div class="wpst-form-row">
-						<label>标签（逗号分隔）</label>
-						<input type="text" id="wpst-snippet-tags" placeholder="seo, security" />
+					<div class="wpst-drawer-foot">
+						<label class="wpst-inline-switch">
+							<span class="wpst-switch"><input type="checkbox" id="wpst-snippet-active" /><span class="wpst-switch-track" aria-hidden="true"></span></span>
+							保存后启用
+						</label>
+						<div class="wpst-head-actions">
+							<button type="button" class="wpst-btn" id="wpst-snippet-cancel">取消</button>
+							<button type="submit" class="wpst-btn is-primary">保存片段</button>
+						</div>
 					</div>
-				</div>
-				<div class="wpst-form-row">
-					<label>描述备注</label>
-					<input type="text" id="wpst-snippet-desc" class="large-text" />
-				</div>
-				<div class="wpst-form-row">
-					<label>代码内容</label>
-					<textarea id="wpst-snippet-code" rows="12" class="large-text code"></textarea>
-				</div>
-				<label class="wpst-check">
-					<input type="checkbox" id="wpst-snippet-active" /> 保存后立即启用
-				</label>
-				<div class="wpst-actions">
-					<button type="submit" class="button button-primary">保存代码片段</button>
-					<button type="button" class="button" id="wpst-snippet-cancel">取消</button>
-				</div>
-			</form>
+				</form>
+			</div>
 		</div>
 
 	<?php elseif ( 'redirection' === $active_tab ) : ?>
-		<div class="wpst-subtabs" id="wpst-redir-subtabs">
-			<button type="button" class="button button-primary" data-sub="rules">重定向规则</button>
-			<button type="button" class="button" data-sub="groups">分组管理</button>
-			<button type="button" class="button" data-sub="logs">重定向日志</button>
-			<button type="button" class="button" data-sub="404">404 错误监控</button>
-			<button type="button" class="button" data-sub="io">导入 / 导出</button>
-		</div>
 
-		<div class="wpst-card wpst-redir-pane" data-pane="rules">
-			<h2>新增 / 编辑重定向规则（兼容 <code>/wp-json/redirection/v1</code>）</h2>
-			<form id="wpst-redir-form" class="wpst-form-inline-grid">
-				<input type="hidden" id="wpst-redir-id" value="0" />
-				<input type="text" id="wpst-redir-url" placeholder="源 URL，例如 /old-page/ 或 ^/blog/(.*)" required />
-				<input type="text" id="wpst-redir-target" placeholder="目标 URL，例如 /new-page/ 或 /posts/$1" required />
-				<select id="wpst-redir-code">
-					<option value="301">301 永久重定向</option>
-					<option value="302">302 临时重定向</option>
-					<option value="307">307 临时重定向</option>
-					<option value="308">308 永久重定向</option>
-					<option value="410">410 已删除</option>
-				</select>
-				<select id="wpst-redir-query">
-					<option value="exact">查询参数：精确匹配</option>
-					<option value="ignore">查询参数：忽略</option>
-					<option value="pass">查询参数：透传至目标</option>
-				</select>
-				<label class="wpst-check-inline"><input type="checkbox" id="wpst-redir-regex" /> 正则</label>
-				<button type="submit" class="button button-primary" id="wpst-redir-submit">添加重定向</button>
-				<button type="button" class="button" id="wpst-redir-reset" style="display:none;">取消编辑</button>
-			</form>
-
-			<table class="wp-list-table widefat fixed striped" id="wpst-redir-table" style="margin-top:16px;">
-				<thead>
-					<tr>
-						<th style="width:55px;">ID</th>
-						<th>源 URL</th>
-						<th>目标 URL</th>
-						<th style="width:75px;">状态码</th>
-						<th style="width:80px;">命中数</th>
-						<th style="width:80px;">状态</th>
-						<th style="width:170px;">操作</th>
-					</tr>
-				</thead>
-				<tbody><tr><td colspan="7">正在加载重定向规则...</td></tr></tbody>
-			</table>
-		</div>
-
-		<div class="wpst-card wpst-redir-pane" data-pane="groups" style="display:none;">
-			<h2>重定向分组</h2>
-			<table class="wp-list-table widefat fixed striped" id="wpst-groups-table">
-				<thead><tr><th>ID</th><th>分组名称</th><th>模块</th><th>规则数</th><th>状态</th></tr></thead>
-				<tbody></tbody>
-			</table>
-		</div>
-
-		<div class="wpst-card wpst-redir-pane" data-pane="logs" style="display:none;">
-			<div class="wpst-card-head">
-				<h2>重定向触发日志</h2>
-				<button type="button" class="button" id="wpst-clear-redir-logs">清空日志</button>
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">重定向与 404</h1>
+				<p class="wpst-lead">管理跳转规则、查看触发日志与 404 错误。</p>
 			</div>
-			<table class="wp-list-table widefat fixed striped" id="wpst-logs-table">
-				<thead><tr><th>时间</th><th>请求 URL</th><th>跳转目标</th><th>状态码</th><th>IP</th></tr></thead>
-				<tbody></tbody>
-			</table>
+		</header>
+
+		<nav class="wpst-tabs" id="wpst-redir-subtabs" aria-label="重定向分区">
+			<button type="button" class="wpst-tab is-active" data-sub="rules">重定向规则</button>
+			<button type="button" class="wpst-tab" data-sub="groups">分组</button>
+			<button type="button" class="wpst-tab" data-sub="logs">触发日志</button>
+			<button type="button" class="wpst-tab" data-sub="404">404 监控</button>
+			<button type="button" class="wpst-tab" data-sub="io">导入 / 导出</button>
+		</nav>
+
+		<div class="wpst-redir-pane" data-pane="rules">
+			<section class="wpst-card">
+				<div class="wpst-card-head"><h2 id="wpst-redir-form-title">添加重定向</h2></div>
+				<form id="wpst-redir-form" class="wpst-redir-form">
+					<input type="hidden" id="wpst-redir-id" value="0" />
+					<div class="wpst-field">
+						<label for="wpst-redir-url">源 URL</label>
+						<input type="text" id="wpst-redir-url" class="wpst-input" placeholder="/old-page/ 或 ^/blog/(.*)" required />
+					</div>
+					<div class="wpst-field">
+						<label for="wpst-redir-target">目标 URL</label>
+						<input type="text" id="wpst-redir-target" class="wpst-input" placeholder="/new-page/ 或 /posts/$1" required />
+					</div>
+					<div class="wpst-field">
+						<label for="wpst-redir-code">状态码</label>
+						<select id="wpst-redir-code" class="wpst-input">
+							<option value="301">301 永久</option>
+							<option value="302">302 临时</option>
+							<option value="307">307 临时</option>
+							<option value="308">308 永久</option>
+							<option value="410">410 已删除</option>
+						</select>
+					</div>
+					<div class="wpst-field">
+						<label for="wpst-redir-query">查询参数</label>
+						<select id="wpst-redir-query" class="wpst-input">
+							<option value="exact">精确匹配</option>
+							<option value="ignore">忽略</option>
+							<option value="pass">透传至目标</option>
+						</select>
+					</div>
+					<label class="wpst-inline-switch wpst-redir-regex">
+						<span class="wpst-switch"><input type="checkbox" id="wpst-redir-regex" /><span class="wpst-switch-track" aria-hidden="true"></span></span>
+						正则
+					</label>
+					<div class="wpst-redir-submit">
+						<button type="button" class="wpst-btn" id="wpst-redir-reset" hidden>取消编辑</button>
+						<button type="submit" class="wpst-btn is-primary" id="wpst-redir-submit"><?php echo $wpst_icon( 'plus' ); // phpcs:ignore ?>添加</button>
+					</div>
+				</form>
+			</section>
+
+			<div class="wpst-table-wrap">
+				<table class="wpst-table" id="wpst-redir-table">
+					<thead>
+						<tr>
+							<th class="col-switch">启用</th>
+							<th>源 URL</th>
+							<th>目标 URL</th>
+							<th class="col-num">状态码</th>
+							<th class="col-num">命中</th>
+							<th class="col-actions"><span class="screen-reader-text">操作</span></th>
+						</tr>
+					</thead>
+					<tbody><tr><td colspan="6" class="wpst-empty">正在加载重定向规则…</td></tr></tbody>
+				</table>
+			</div>
 		</div>
 
-		<div class="wpst-card wpst-redir-pane" data-pane="404" style="display:none;">
-			<div class="wpst-card-head">
-				<h2>404 错误监控日志</h2>
-				<button type="button" class="button" id="wpst-clear-404-logs">清空 404 日志</button>
+		<div class="wpst-redir-pane" data-pane="groups" hidden>
+			<div class="wpst-table-wrap">
+				<table class="wpst-table" id="wpst-groups-table">
+					<thead><tr><th class="col-num">ID</th><th>分组名称</th><th>模块</th><th class="col-num">规则数</th><th class="col-num">状态</th></tr></thead>
+					<tbody></tbody>
+				</table>
 			</div>
-			<table class="wp-list-table widefat fixed striped" id="wpst-404-table">
-				<thead><tr><th>时间</th><th>404 URL</th><th>来源 Referrer</th><th>IP</th><th>快捷操作</th></tr></thead>
-				<tbody></tbody>
-			</table>
 		</div>
 
-		<div class="wpst-card wpst-redir-pane" data-pane="io" style="display:none;">
-			<h2>导入 / 导出规则</h2>
-			<div class="wpst-actions" style="margin-bottom:16px;">
-				<button type="button" class="button wpst-redir-export" data-format="json">导出 JSON</button>
-				<button type="button" class="button wpst-redir-export" data-format="csv">导出 CSV</button>
-				<button type="button" class="button wpst-redir-export" data-format="apache">导出 Apache (.htaccess)</button>
-				<button type="button" class="button wpst-redir-export" data-format="nginx">导出 Nginx 规则</button>
+		<div class="wpst-redir-pane" data-pane="logs" hidden>
+			<div class="wpst-pane-head">
+				<span>最近 50 条重定向触发记录</span>
+				<button type="button" class="wpst-btn" id="wpst-clear-redir-logs"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清空日志</button>
 			</div>
-			<textarea id="wpst-redir-io-text" rows="10" class="large-text code" placeholder="导出结果将显示在这里；您也可以直接粘贴 CSV 或 JSON 内容点击下方按钮导入。"></textarea>
-			<div class="wpst-actions">
-				<button type="button" class="button button-primary" id="wpst-redir-import-btn">导入上方内容到默认分组</button>
+			<div class="wpst-table-wrap">
+				<table class="wpst-table" id="wpst-logs-table">
+					<thead><tr><th>时间</th><th>请求 URL</th><th>跳转目标</th><th class="col-num">状态码</th><th>IP</th></tr></thead>
+					<tbody></tbody>
+				</table>
 			</div>
+		</div>
+
+		<div class="wpst-redir-pane" data-pane="404" hidden>
+			<div class="wpst-pane-head">
+				<span>最近 50 条 404 记录，可一键为其添加重定向</span>
+				<button type="button" class="wpst-btn" id="wpst-clear-404-logs"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清空 404 日志</button>
+			</div>
+			<div class="wpst-table-wrap">
+				<table class="wpst-table" id="wpst-404-table">
+					<thead><tr><th>时间</th><th>404 URL</th><th>来源</th><th>IP</th><th class="col-actions"><span class="screen-reader-text">操作</span></th></tr></thead>
+					<tbody></tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="wpst-redir-pane" data-pane="io" hidden>
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>导入 / 导出</h2>
+					<p>导出结果显示在下方文本框；也可以粘贴 CSV 或 JSON 后导入到默认分组。</p>
+				</div>
+				<div class="wpst-card-body">
+					<div class="wpst-head-actions">
+						<button type="button" class="wpst-btn wpst-redir-export" data-format="json">导出 JSON</button>
+						<button type="button" class="wpst-btn wpst-redir-export" data-format="csv">导出 CSV</button>
+						<button type="button" class="wpst-btn wpst-redir-export" data-format="apache">导出 Apache</button>
+						<button type="button" class="wpst-btn wpst-redir-export" data-format="nginx">导出 Nginx</button>
+					</div>
+					<label class="screen-reader-text" for="wpst-redir-io-text">导入导出内容</label>
+					<textarea id="wpst-redir-io-text" rows="10" class="wpst-textarea is-code" placeholder="导出结果将显示在这里；也可以直接粘贴 CSV 或 JSON 内容后导入。"></textarea>
+					<div><button type="button" class="wpst-btn is-primary" id="wpst-redir-import-btn"><?php echo $wpst_icon( 'upload' ); // phpcs:ignore ?>导入到默认分组</button></div>
+				</div>
+			</section>
 		</div>
 
 	<?php elseif ( 'content' === $active_tab ) : ?>
-		<div class="wpst-card">
-			<h2>WP Last Modified Info（文章/页面最后修改时间）</h2>
-			<form class="wpst-settings-form" data-group="last_modified">
-				<label class="wpst-check"><input type="checkbox" name="enabled" <?php checked( ! empty( $last_mod_settings['enabled'] ) ); ?> /> 启用最后修改时间功能</label>
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>前端显示位置</label>
-						<select name="position">
-							<option value="before_content" <?php selected( $last_mod_settings['position'] ?? '', 'before_content' ); ?>>正文内容之前</option>
-							<option value="after_content" <?php selected( $last_mod_settings['position'] ?? '', 'after_content' ); ?>>正文内容之后</option>
-							<option value="replace_date" <?php selected( $last_mod_settings['position'] ?? '', 'replace_date' ); ?>>自动替换主题发布日期</option>
-							<option value="manual" <?php selected( $last_mod_settings['position'] ?? '', 'manual' ); ?>>仅手动（短代码 [lmt-post-modified-info] / 模板函数）</option>
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">修改时间与特色图</h1>
+				<p class="wpst-lead">显示文章最后修改时间，并为缺图文章自动补全特色图片。</p>
+			</div>
+		</header>
+
+		<form class="wpst-settings-form" data-group="last_modified">
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>最后修改时间</h2>
+					<p>兼容原版 WP Last Modified Info 的短代码与模板函数。</p>
+				</div>
+				<?php $wpst_toggle_row( 'enabled', ! empty( $last_mod_settings['enabled'] ), '启用最后修改时间' ); ?>
+				<div data-wpst-depends="enabled">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-lm-pos">显示位置</label><span>选「仅手动」时用短代码 <code>[lmt-post-modified-info]</code> 或模板函数输出。</span></div>
+						<select id="wpst-lm-pos" name="position" class="wpst-input">
+							<option value="before_content" <?php selected( $last_mod_settings['position'] ?? '', 'before_content' ); ?>>正文之前</option>
+							<option value="after_content" <?php selected( $last_mod_settings['position'] ?? '', 'after_content' ); ?>>正文之后</option>
+							<option value="replace_date" <?php selected( $last_mod_settings['position'] ?? '', 'replace_date' ); ?>>替换主题发布日期</option>
+							<option value="manual" <?php selected( $last_mod_settings['position'] ?? '', 'manual' ); ?>>仅手动</option>
 						</select>
 					</div>
-					<div class="wpst-form-row">
-						<label>时间格式模式</label>
-						<select name="time_format_mode">
-							<option value="default" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'default' ); ?>>跟随 WordPress 站点日期格式</option>
-							<option value="custom" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'custom' ); ?>>自定义 PHP 日期格式</option>
-							<option value="human" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'human' ); ?>>相对人性化时间（例如：3 天前）</option>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-lm-fmt">时间格式</label></div>
+						<div class="wpst-row-control">
+							<select id="wpst-lm-fmt" name="time_format_mode" class="wpst-input">
+								<option value="default" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'default' ); ?>>跟随站点日期格式</option>
+								<option value="custom" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'custom' ); ?>>自定义 PHP 日期格式</option>
+								<option value="human" <?php selected( $last_mod_settings['time_format_mode'] ?? '', 'human' ); ?>>相对时间（如：3 天前）</option>
+							</select>
+							<input type="text" name="custom_date_format" class="wpst-input" aria-label="自定义日期格式" data-wpst-show-when="time_format_mode=custom" value="<?php echo esc_attr( (string) ( $last_mod_settings['custom_date_format'] ?? 'Y年m月d日 H:i' ) ); ?>" />
+						</div>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-lm-gap">最小修改间隔</label><span>发布后在此时长内的修改不显示。</span></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-lm-gap" name="min_gap_minutes" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $last_mod_settings['min_gap_minutes'] ?? 60 ) ); ?>" /><span>分钟</span></div>
+					</div>
+					<div class="wpst-row is-stacked">
+						<div class="wpst-row-label"><label for="wpst-lm-tpl">显示模板</label><span>可用变量：<code>%post_modified%</code>、<code>%post_published%</code>、<code>%author_name%</code></span></div>
+						<input type="text" id="wpst-lm-tpl" name="template" class="wpst-input is-full" value="<?php echo esc_attr( (string) ( $last_mod_settings['template'] ?? '' ) ); ?>" />
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-lm-schema">结构化数据 dateModified</label><span>智能模式下若检测到 Yoast / AIOSEO 等会自动跳过，避免重复输出。</span></div>
+						<select id="wpst-lm-schema" name="schema_mode" class="wpst-input">
+							<option value="auto" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'auto' ); ?>>智能防冲突</option>
+							<option value="inline" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'inline' ); ?>>始终输出 JSON-LD</option>
+							<option value="off" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'off' ); ?>>关闭</option>
 						</select>
 					</div>
-					<div class="wpst-form-row">
-						<label>自定义日期格式</label>
-						<input type="text" name="custom_date_format" value="<?php echo esc_attr( (string) ( $last_mod_settings['custom_date_format'] ?? 'Y年m月d日 H:i' ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>最小修改间隔（分钟，发布后低于此时长不显示）</label>
-						<input type="number" name="min_gap_minutes" value="<?php echo esc_attr( (string) ( $last_mod_settings['min_gap_minutes'] ?? 60 ) ); ?>" />
-					</div>
+					<?php $wpst_toggle_row( 'show_admin_column', ! empty( $last_mod_settings['show_admin_column'] ), '后台列表显示「最后修改」列', '在文章/页面列表中显示可排序的修改时间列与仪表盘小组件。' ); ?>
 				</div>
-				<div class="wpst-form-row">
-					<label>显示模板（支持 <code>%post_modified%</code>、<code>%post_published%</code>、<code>%author_name%</code>）</label>
-					<input type="text" class="large-text" name="template" value="<?php echo esc_attr( (string) ( $last_mod_settings['template'] ?? '' ) ); ?>" />
-				</div>
-				<div class="wpst-form-row">
-					<label>SEO Schema <code>dateModified</code> 模式</label>
-					<select name="schema_mode">
-						<option value="auto" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'auto' ); ?>>智能防冲突模式（若检测到 Yoast/RankMath/AIOSEO 则自动跳过重复输出）</option>
-						<option value="inline" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'inline' ); ?>>始终输出独立 JSON-LD Schema</option>
-						<option value="off" <?php selected( $last_mod_settings['schema_mode'] ?? '', 'off' ); ?>>关闭 Schema 输出</option>
-					</select>
-				</div>
-				<label class="wpst-check"><input type="checkbox" name="show_admin_column" <?php checked( ! empty( $last_mod_settings['show_admin_column'] ) ); ?> /> 在文章/页面列表后台显示可排序的「最后修改」列与仪表盘小组件</label>
-				<div class="wpst-actions"><button type="submit" class="button button-primary">保存最后修改时间设置</button></div>
-			</form>
-		</div>
+			</section>
+		</form>
 
-		<div class="wpst-card">
-			<h2>自动提取首图为特色图片 (Auto Featured Image)</h2>
-			<p class="description">当文章 (Post) 或页面 (Page) 未手动设置特色图片时，自动解析正文中的第一张图片（支持古腾堡区块、经典 HTML、相册短代码及 Elementor）设为特色图片。</p>
-			<form class="wpst-settings-form" data-group="auto_featured">
-				<label class="wpst-check"><input type="checkbox" name="enabled" <?php checked( ! empty( $auto_feat_settings['enabled'] ) ); ?> /> 启用自动首图特色图片功能</label>
-				<label class="wpst-check"><input type="checkbox" name="on_save" <?php checked( ! empty( $auto_feat_settings['on_save'] ) ); ?> /> 保存/发布文章或页面时自动提取并写入特色图片</label>
-				<label class="wpst-check"><input type="checkbox" name="runtime_fallback" <?php checked( ! empty( $auto_feat_settings['runtime_fallback'] ) ); ?> /> 前端实时兜底回退（尚未批量补全的历史文章也立即展示首图）</label>
-				<label class="wpst-check"><input type="checkbox" name="sideload_external" <?php checked( ! empty( $auto_feat_settings['sideload_external'] ) ); ?> /> 自动下载正文中的外部站外首图到本机媒体库（内置最小尺寸防追踪像素过滤）</label>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>外部图最小宽度 (px)</label>
-						<input type="number" name="min_width" value="<?php echo esc_attr( (string) ( $auto_feat_settings['min_width'] ?? 120 ) ); ?>" />
+		<form class="wpst-settings-form" data-group="auto_featured">
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>自动特色图</h2>
+					<p>文章或页面未设置特色图时，自动提取正文第一张图片（支持古腾堡、经典编辑器、相册短代码与 Elementor）。</p>
+				</div>
+				<?php $wpst_toggle_row( 'enabled', ! empty( $auto_feat_settings['enabled'] ), '启用自动特色图' ); ?>
+				<div data-wpst-depends="enabled">
+					<?php $wpst_toggle_row( 'on_save', ! empty( $auto_feat_settings['on_save'] ), '保存时自动写入', '保存或发布文章时提取首图并设为特色图。' ); ?>
+					<?php $wpst_toggle_row( 'runtime_fallback', ! empty( $auto_feat_settings['runtime_fallback'] ), '前端实时兜底', '尚未批量补全的历史文章，前端也会立即显示首图。' ); ?>
+					<?php $wpst_toggle_row( 'sideload_external', ! empty( $auto_feat_settings['sideload_external'] ), '下载站外首图到媒体库', '会过滤低于最小尺寸的图片，避免把追踪像素当成特色图。' ); ?>
+					<div data-wpst-depends="sideload_external" class="wpst-sub">
+						<div class="wpst-field-grid">
+							<div class="wpst-field"><label for="wpst-af-w">最小宽度 (px)</label><input type="number" id="wpst-af-w" name="min_width" class="wpst-input" value="<?php echo esc_attr( (string) ( $auto_feat_settings['min_width'] ?? 120 ) ); ?>" /></div>
+							<div class="wpst-field"><label for="wpst-af-h">最小高度 (px)</label><input type="number" id="wpst-af-h" name="min_height" class="wpst-input" value="<?php echo esc_attr( (string) ( $auto_feat_settings['min_height'] ?? 120 ) ); ?>" /></div>
+						</div>
 					</div>
-					<div class="wpst-form-row">
-						<label>外部图最小高度 (px)</label>
-						<input type="number" name="min_height" value="<?php echo esc_attr( (string) ( $auto_feat_settings['min_height'] ?? 120 ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>全局兜底默认图片附件 ID（可选，0 为关闭）</label>
-						<input type="number" name="default_image_id" value="<?php echo esc_attr( (string) ( $auto_feat_settings['default_image_id'] ?? 0 ) ); ?>" />
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-af-def">兜底默认图片</label><span>正文没有图片时使用的附件 ID，0 为不使用。</span></div>
+						<input type="number" id="wpst-af-def" name="default_image_id" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $auto_feat_settings['default_image_id'] ?? 0 ) ); ?>" />
 					</div>
 				</div>
-				<div class="wpst-actions"><button type="submit" class="button button-primary">保存自动特色图设置</button></div>
-			</form>
+			</section>
+		</form>
 
-			<hr />
-			<h3>批量补全历史文章与页面</h3>
-			<p>当前检测到 <strong><span id="wpst-missing-thumb-count"><?php echo esc_html( (string) $missing_thumb ); ?></span></strong> 篇已发布的文章/页面尚未设置特色图片。</p>
-			<div class="wpst-progress" id="wpst-featured-progress" style="display:none;"><div class="wpst-progress-bar"></div></div>
-			<p id="wpst-featured-log" class="description"></p>
-			<button type="button" class="button button-secondary" id="wpst-run-bulk-featured">一键扫描并批量补全特色图片</button>
-		</div>
+		<section class="wpst-card">
+			<div class="wpst-card-head">
+				<h2>批量补全历史文章</h2>
+				<p>当前有 <strong><span id="wpst-missing-thumb-count"><?php echo esc_html( (string) $missing_thumb ); ?></span></strong> 篇已发布的文章/页面没有特色图片。</p>
+			</div>
+			<div class="wpst-card-body">
+				<div class="wpst-progress" id="wpst-featured-progress" hidden><div class="wpst-progress-bar"></div></div>
+				<p id="wpst-featured-log" class="wpst-log" aria-live="polite"></p>
+				<div><button type="button" class="wpst-btn is-primary" id="wpst-run-bulk-featured">扫描并批量补全</button></div>
+			</div>
+		</section>
 
 	<?php elseif ( 'images' === $active_tab ) : ?>
-		<div class="wpst-card">
-			<h2>智能自适应图片压缩与 WebP / AVIF 转换（类 Imagify 本地引擎）</h2>
-			<p class="description">
-				当前主机引擎：<strong><?php echo esc_html( (string) ( $img_caps['preferred'] ?? 'GD' ) ); ?></strong> ·
-				WebP 编码：<strong><?php echo ! empty( $img_caps['webp'] ) ? '可用 (' . esc_html( (string) $img_caps['webp_engine'] ) . ')' : '不可用'; ?></strong> ·
-				AVIF 编码：<strong><?php echo ! empty( $img_caps['avif'] ) ? '可用 (' . esc_html( (string) $img_caps['avif_engine'] ) . ')' : '不可用'; ?></strong>
-			</p>
-			<form class="wpst-settings-form" data-group="image_opt">
-				<div class="wpst-form-grid-2">
-					<div class="wpst-form-row">
-						<label>自适应压缩级别</label>
-						<select name="mode">
-							<option value="smart" <?php selected( $img_opt_settings['mode'] ?? '', 'smart' ); ?>>智能自适应 (Smart Auto - 推荐：按纹理/色彩/透明通道自动匹配最佳压缩率)</option>
-							<option value="lossless" <?php selected( $img_opt_settings['mode'] ?? '', 'lossless' ); ?>>无损高保真 (Lossless)</option>
-							<option value="ultra" <?php selected( $img_opt_settings['mode'] ?? '', 'ultra' ); ?>>极限体积压缩 (Ultra / Aggressive)</option>
-						</select>
-					</div>
-					<div class="wpst-form-row">
-						<label>前端次时代图片交付模式</label>
-						<select name="delivery_mode">
-							<option value="picture" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'picture' ); ?>>&lt;picture&gt; 标签自动重写（推荐：兼容 Nginx/Apache/LiteSpeed/CDN 零配置）</option>
-							<option value="rewrite" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'rewrite' ); ?>>服务器 Rewrite 规则透明替换（配合下方 Apache/Nginx 规则）</option>
-							<option value="off" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'off' ); ?>>仅生成文件，不改写前端</option>
-						</select>
-					</div>
-					<div class="wpst-form-row">
-						<label>上传自动缩放最大宽度 (px，0 为不限制)</label>
-						<input type="number" name="max_width" value="<?php echo esc_attr( (string) ( $img_opt_settings['max_width'] ?? 2560 ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>上传自动缩放最大高度 (px，0 为不限制)</label>
-						<input type="number" name="max_height" value="<?php echo esc_attr( (string) ( $img_opt_settings['max_height'] ?? 2560 ) ); ?>" />
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">图片优化</h1>
+				<div class="wpst-badges">
+					<?php echo $wpst_badge( '引擎：' . (string) ( $img_caps['preferred'] ?? 'GD' ), 'neutral' ); // phpcs:ignore ?>
+					<?php echo $wpst_badge( ! empty( $img_caps['webp'] ) ? 'WebP 可用 · ' . (string) ( $img_caps['webp_engine'] ?? '' ) : 'WebP 不可用', ! empty( $img_caps['webp'] ) ? 'success' : 'danger' ); // phpcs:ignore ?>
+					<?php echo $wpst_badge( ! empty( $img_caps['avif'] ) ? 'AVIF 可用 · ' . (string) ( $img_caps['avif_engine'] ?? '' ) : 'AVIF 不可用', ! empty( $img_caps['avif'] ) ? 'success' : 'neutral' ); // phpcs:ignore ?>
+				</div>
+			</div>
+		</header>
+
+		<section class="wpst-card">
+			<div class="wpst-card-head">
+				<h2>媒体库批量优化</h2>
+			</div>
+			<div class="wpst-card-body">
+				<div class="wpst-mini-stats">
+					<div><span>总图片</span><strong id="wpst-img-total"><?php echo esc_html( (string) $img_total ); ?></strong></div>
+					<div><span>已优化</span><strong id="wpst-img-done"><?php echo esc_html( (string) $img_done ); ?></strong></div>
+					<div><span>待优化</span><strong id="wpst-img-pending"><?php echo esc_html( (string) ( $img_stats['pending_images'] ?? 0 ) ); ?></strong></div>
+					<div><span>已节省</span><strong id="wpst-img-saved"><?php echo esc_html( size_format( (int) ( $img_stats['saved_bytes'] ?? 0 ) ) ?: '0 B' ); ?></strong></div>
+				</div>
+				<div class="wpst-progress" id="wpst-img-progress" hidden><div class="wpst-progress-bar"></div></div>
+				<p id="wpst-img-bulk-log" class="wpst-log" aria-live="polite"></p>
+				<div class="wpst-head-actions">
+					<button type="button" class="wpst-btn is-primary" id="wpst-run-bulk-images">开始批量优化</button>
+					<button type="button" class="wpst-btn" id="wpst-stop-bulk-images" hidden>暂停</button>
+				</div>
+			</div>
+		</section>
+
+		<form class="wpst-settings-form" data-group="image_opt">
+			<section class="wpst-card">
+				<div class="wpst-card-head"><h2>压缩方式</h2></div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-img-mode">压缩级别</label><span>智能模式按图片纹理、色彩和透明通道自动选择压缩率。</span></div>
+					<select id="wpst-img-mode" name="mode" class="wpst-input">
+						<option value="smart" <?php selected( $img_opt_settings['mode'] ?? '', 'smart' ); ?>>智能自适应（推荐）</option>
+						<option value="lossless" <?php selected( $img_opt_settings['mode'] ?? '', 'lossless' ); ?>>无损高保真</option>
+						<option value="ultra" <?php selected( $img_opt_settings['mode'] ?? '', 'ultra' ); ?>>极限压缩</option>
+					</select>
+				</div>
+				<?php $wpst_toggle_row( 'auto_optimize', ! empty( $img_opt_settings['auto_optimize'] ), '上传时自动优化', '新上传的图片自动压缩并生成 WebP / AVIF。' ); ?>
+				<?php $wpst_toggle_row( 'optimize_thumbs', ! empty( $img_opt_settings['optimize_thumbs'] ), '同时优化缩略图', '对 WordPress 生成的所有尺寸一并压缩。' ); ?>
+				<?php $wpst_toggle_row( 'backup_originals', ! empty( $img_opt_settings['backup_originals'] ), '压缩前备份原图', '可在媒体库中随时一键还原。' ); ?>
+				<?php $wpst_toggle_row( 'strip_exif', ! empty( $img_opt_settings['strip_exif'] ), '移除 EXIF 元数据' ); ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-img-maxw">上传自动缩放</label><span>超过此尺寸的大图会被等比缩小，0 为不限制。</span></div>
+					<div class="wpst-input-unit">
+						<input type="number" id="wpst-img-maxw" name="max_width" class="wpst-input is-num" aria-label="最大宽度" value="<?php echo esc_attr( (string) ( $img_opt_settings['max_width'] ?? 2560 ) ); ?>" />
+						<span>×</span>
+						<input type="number" name="max_height" class="wpst-input is-num" aria-label="最大高度" value="<?php echo esc_attr( (string) ( $img_opt_settings['max_height'] ?? 2560 ) ); ?>" />
+						<span>px</span>
 					</div>
 				</div>
-				<label class="wpst-check"><input type="checkbox" name="auto_optimize" <?php checked( ! empty( $img_opt_settings['auto_optimize'] ) ); ?> /> 新上传图片时自动优化并生成 WebP / AVIF</label>
-				<label class="wpst-check"><input type="checkbox" name="generate_webp" <?php checked( ! empty( $img_opt_settings['generate_webp'] ) ); ?> /> 生成 WebP 版本（内置体积守护：若体积反而变大则自动丢弃）</label>
-				<label class="wpst-check"><input type="checkbox" name="generate_avif" <?php checked( ! empty( $img_opt_settings['generate_avif'] ) ); ?> /> 生成 AVIF 版本（更高压缩比，内置体积守护）</label>
-				<label class="wpst-check"><input type="checkbox" name="optimize_thumbs" <?php checked( ! empty( $img_opt_settings['optimize_thumbs'] ) ); ?> /> 同步优化所有 WordPress 缩略图尺寸</label>
-				<label class="wpst-check"><input type="checkbox" name="backup_originals" <?php checked( ! empty( $img_opt_settings['backup_originals'] ) ); ?> /> 压缩前自动备份原图（可在媒体库随时一键还原原图）</label>
-				<label class="wpst-check"><input type="checkbox" name="strip_exif" <?php checked( ! empty( $img_opt_settings['strip_exif'] ) ); ?> /> 移除冗余 EXIF 元数据</label>
-				<div class="wpst-actions"><button type="submit" class="button button-primary">保存图片优化设置</button></div>
-			</form>
-		</div>
+			</section>
 
-		<div class="wpst-card">
-			<h2>媒体库批量优化器</h2>
-			<p>
-				总图片数：<strong><span id="wpst-img-total"><?php echo esc_html( (string) ( $img_stats['total_images'] ?? 0 ) ); ?></span></strong> ·
-				已优化：<strong><span id="wpst-img-done"><?php echo esc_html( (string) ( $img_stats['optimized_images'] ?? 0 ) ); ?></span></strong> ·
-				待优化：<strong><span id="wpst-img-pending"><?php echo esc_html( (string) ( $img_stats['pending_images'] ?? 0 ) ); ?></span></strong> ·
-				已节省空间：<strong><span id="wpst-img-saved"><?php echo esc_html( size_format( (int) ( $img_stats['saved_bytes'] ?? 0 ) ) ); ?></span></strong>
-			</p>
-			<div class="wpst-progress" id="wpst-img-progress" style="display:none;"><div class="wpst-progress-bar"></div></div>
-			<p id="wpst-img-bulk-log" class="description"></p>
-			<div class="wpst-actions">
-				<button type="button" class="button button-primary" id="wpst-run-bulk-images">开始批量优化媒体库</button>
-				<button type="button" class="button" id="wpst-stop-bulk-images" style="display:none;">暂停</button>
-			</div>
-		</div>
+			<section class="wpst-card">
+				<div class="wpst-card-head"><h2>新格式与前端交付</h2></div>
+				<?php $wpst_toggle_row( 'generate_webp', ! empty( $img_opt_settings['generate_webp'] ), '生成 WebP', '若转换后体积反而变大，会自动丢弃。' ); ?>
+				<?php $wpst_toggle_row( 'generate_avif', ! empty( $img_opt_settings['generate_avif'] ), '生成 AVIF', '压缩比更高；同样带体积守护。' ); ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-img-delivery">前端交付方式</label><span>&lt;picture&gt; 改写无需配置服务器；Rewrite 方式需添加下方规则。</span></div>
+					<select id="wpst-img-delivery" name="delivery_mode" class="wpst-input">
+						<option value="picture" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'picture' ); ?>>&lt;picture&gt; 标签改写（推荐）</option>
+						<option value="rewrite" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'rewrite' ); ?>>服务器 Rewrite 规则</option>
+						<option value="off" <?php selected( $img_opt_settings['delivery_mode'] ?? '', 'off' ); ?>>仅生成文件，不改写</option>
+					</select>
+				</div>
+			</section>
+		</form>
 
 		<?php if ( isset( $loader->modules['image_optimizer'] ) ) : ?>
-		<div class="wpst-card">
-			<h2>服务器透明替换规则（Apache / Nginx）</h2>
-			<div class="wpst-form-grid-2">
-				<div>
-					<h4>Apache / OpenLiteSpeed (.htaccess)</h4>
-					<textarea rows="12" class="large-text code" readonly><?php echo esc_textarea( $loader->modules['image_optimizer']->get_apache_rewrite_rules() ); ?></textarea>
+		<details class="wpst-card wpst-details">
+			<summary><span><strong>服务器 Rewrite 规则</strong><small>使用「服务器 Rewrite 规则」交付方式时，把对应规则加到服务器配置中。</small></span></summary>
+			<div class="wpst-card-body wpst-code-grid">
+				<div class="wpst-field">
+					<label for="wpst-img-apache">Apache / OpenLiteSpeed (.htaccess)</label>
+					<textarea id="wpst-img-apache" rows="12" class="wpst-textarea is-code" readonly><?php echo esc_textarea( $loader->modules['image_optimizer']->get_apache_rewrite_rules() ); ?></textarea>
 				</div>
-				<div>
-					<h4>Nginx (nginx.conf)</h4>
-					<textarea rows="12" class="large-text code" readonly><?php echo esc_textarea( $loader->modules['image_optimizer']->get_nginx_rewrite_rules() ); ?></textarea>
+				<div class="wpst-field">
+					<label for="wpst-img-nginx">Nginx (nginx.conf)</label>
+					<textarea id="wpst-img-nginx" rows="12" class="wpst-textarea is-code" readonly><?php echo esc_textarea( $loader->modules['image_optimizer']->get_nginx_rewrite_rules() ); ?></textarea>
 				</div>
 			</div>
-		</div>
+		</details>
 		<?php endif; ?>
 
 	<?php elseif ( 'performance' === $active_tab ) : ?>
-		<div class="wpst-card">
-			<div class="wpst-card-head">
-				<h2>⚡ 性能与缓存加速中心（WP Rocket 全套复刻）</h2>
-				<div>
-					<button type="button" class="button button-primary wpst-cache-btn" data-act="purge_all">清除所有缓存</button>
-					<button type="button" class="button wpst-cache-btn" data-act="preload">立即预加载缓存</button>
-					<button type="button" class="button wpst-cache-btn" data-act="deploy_dropin">部署 advanced-cache.php</button>
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">性能与缓存</h1>
+				<div class="wpst-badges">
+					<?php echo $wpst_badge( $dropin_on ? 'Drop-in 已部署' : 'Drop-in 未部署', $dropin_on ? 'success' : 'neutral' ); // phpcs:ignore ?>
+					<?php echo $wpst_badge( $wp_cache_on ? 'WP_CACHE 已开启' : 'WP_CACHE 未开启', $wp_cache_on ? 'success' : 'warning' ); // phpcs:ignore ?>
+					<?php echo $wpst_badge( '已缓存 ' . (string) ( $cache_stats['files'] ?? 0 ) . ' 个页面 · ' . ( size_format( (int) ( $cache_stats['bytes'] ?? 0 ) ) ?: '0 B' ), 'neutral' ); // phpcs:ignore ?>
 				</div>
 			</div>
-			<p class="description">
-				当前已缓存页面文件：<strong><?php echo esc_html( (string) ( $cache_stats['files'] ?? 0 ) ); ?></strong>（<?php echo esc_html( size_format( (int) ( $cache_stats['bytes'] ?? 0 ) ) ); ?>）·
-				Drop-in 状态：<strong><?php echo ! empty( $cache_stats['advanced_cache_active'] ) ? '已部署' : '未部署'; ?></strong> ·
-				wp-config.php <code>WP_CACHE</code>：<strong><?php echo ! empty( $cache_stats['wp_cache_defined'] ) ? 'true' : '未开启（请在 wp-config.php 中添加 define(\'WP_CACHE\', true);）'; ?></strong>
-			</p>
+			<div class="wpst-head-actions">
+				<button type="button" class="wpst-btn wpst-cache-btn" data-act="deploy_dropin">部署 advanced-cache.php</button>
+				<button type="button" class="wpst-btn wpst-cache-btn" data-act="preload"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>预加载</button>
+				<button type="button" class="wpst-btn is-primary wpst-cache-btn" data-act="purge_all"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清除全部缓存</button>
+			</div>
+		</header>
 
-			<form class="wpst-settings-form" data-group="performance">
-				<h3>1. 静态页面缓存 (Page Cache)</h3>
-				<label class="wpst-check"><input type="checkbox" name="page_cache" <?php checked( ! empty( $perf_settings['page_cache'] ) ); ?> /> 启用静态 HTML + Gzip 页面缓存（自动跳过已登录用户与购物车会话）</label>
-				<label class="wpst-check"><input type="checkbox" name="mobile_cache" <?php checked( ! empty( $perf_settings['mobile_cache'] ) ); ?> /> 为移动端生成独立缓存文件</label>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>缓存有效期（小时，0 为永不过期）</label>
-						<input type="number" name="cache_lifespan_hrs" value="<?php echo esc_attr( (string) ( $perf_settings['cache_lifespan_hrs'] ?? 10 ) ); ?>" />
-					</div>
-					<div class="wpst-form-row">
-						<label>忽略的营销查询参数（每行一个）</label>
-						<textarea name="ignored_query_args" rows="4"><?php echo esc_textarea( (string) ( $perf_settings['ignored_query_args'] ?? '' ) ); ?></textarea>
-					</div>
-					<div class="wpst-form-row">
-						<label>永不缓存的 URL 路径（支持 * 通配符）</label>
-						<textarea name="excluded_urls" rows="4"><?php echo esc_textarea( (string) ( $perf_settings['excluded_urls'] ?? '' ) ); ?></textarea>
-					</div>
-				</div>
+		<?php if ( $perf_page_cache_on && ! $wp_cache_on ) : ?>
+			<div class="wpst-alert is-warning" role="status">
+				<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+				<span>页面缓存需要在 wp-config.php 中添加 <code>define( 'WP_CACHE', true );</code> 后才会生效。</span>
+			</div>
+		<?php endif; ?>
 
-				<h3>2. 文件优化（HTML / CSS / RUCSS / JS / Delay JS）</h3>
-				<div class="wpst-form-grid-2">
-					<div>
-						<label class="wpst-check"><input type="checkbox" name="minify_html" <?php checked( ! empty( $perf_settings['minify_html'] ) ); ?> /> 压缩 HTML 输出（安全保护 pre/script/style/code）</label>
-						<label class="wpst-check"><input type="checkbox" name="minify_css" <?php checked( ! empty( $perf_settings['minify_css'] ) ); ?> /> 压缩本地 CSS 文件（自动修正相对 url() 路径）</label>
-						<label class="wpst-check"><input type="checkbox" name="async_css" <?php checked( ! empty( $perf_settings['async_css'] ) ); ?> /> 异步加载 CSS（消除渲染阻塞）</label>
-						<label class="wpst-check"><input type="checkbox" name="rucss_enabled" <?php checked( ! empty( $perf_settings['rucss_enabled'] ) ); ?> /> <strong>[实验性] 本地移除未使用 CSS (RUCSS)</strong>（默认关闭，请配合白名单使用）</label>
-						<div class="wpst-form-row">
-							<label>RUCSS 选择器白名单正则（每行一条）</label>
-							<textarea name="rucss_safelist" rows="4"><?php echo esc_textarea( (string) ( $perf_settings['rucss_safelist'] ?? '' ) ); ?></textarea>
-						</div>
-						<div class="wpst-form-row">
-							<label>手动关键路径 CSS (Critical CSS，可选)</label>
-							<textarea name="critical_css" rows="3"><?php echo esc_textarea( (string) ( $perf_settings['critical_css'] ?? '' ) ); ?></textarea>
-						</div>
-					</div>
-					<div>
-						<label class="wpst-check"><input type="checkbox" name="minify_js" <?php checked( ! empty( $perf_settings['minify_js'] ) ); ?> /> 压缩本地 JS 文件</label>
-						<label class="wpst-check"><input type="checkbox" name="defer_js" <?php checked( ! empty( $perf_settings['defer_js'] ) ); ?> /> 延迟解析外部 JS (Defer JS)</label>
-						<div class="wpst-form-row">
-							<label>Defer JS 排除列表（每行一个关键词）</label>
-							<textarea name="defer_js_exclude" rows="2"><?php echo esc_textarea( (string) ( $perf_settings['defer_js_exclude'] ?? '' ) ); ?></textarea>
-						</div>
-						<label class="wpst-check"><input type="checkbox" name="delay_js" <?php checked( ! empty( $perf_settings['delay_js'] ) ); ?> /> <strong>延迟 JS 执行直到用户交互 (Delay JS Execution)</strong> — PageSpeed 核心提分项</label>
-						<div class="wpst-form-row">
-							<label>Delay JS 兜底超时（秒，0 表示仅交互时触发）</label>
-							<input type="number" name="delay_js_timeout" value="<?php echo esc_attr( (string) ( $perf_settings['delay_js_timeout'] ?? 10 ) ); ?>" />
-						</div>
-						<div class="wpst-form-row">
-							<label>Delay JS 排除列表（每行一个 URL 或关键词）</label>
-							<textarea name="delay_js_exclude" rows="3"><?php echo esc_textarea( (string) ( $perf_settings['delay_js_exclude'] ?? '' ) ); ?></textarea>
-						</div>
-					</div>
-				</div>
+		<nav class="wpst-tabs" data-wpst-panes="perf" aria-label="性能设置分区">
+			<button type="button" class="wpst-tab is-active" data-pane="cache">页面缓存</button>
+			<button type="button" class="wpst-tab" data-pane="files">文件优化</button>
+			<button type="button" class="wpst-tab" data-pane="media">媒体与 CWV</button>
+			<button type="button" class="wpst-tab" data-pane="preload">预加载与 CDN</button>
+			<button type="button" class="wpst-tab" data-pane="database">数据库</button>
+			<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
+			<button type="button" class="wpst-tab" data-pane="server">服务器规则</button>
+			<?php endif; ?>
+		</nav>
 
-				<h3>3. 媒体与 Core Web Vitals 优化</h3>
-				<div class="wpst-form-grid-2">
-					<div>
-						<label class="wpst-check"><input type="checkbox" name="lazyload_images" <?php checked( ! empty( $perf_settings['lazyload_images'] ) ); ?> /> 图片原生懒加载 (LazyLoad)</label>
-						<label class="wpst-check"><input type="checkbox" name="lazyload_iframes" <?php checked( ! empty( $perf_settings['lazyload_iframes'] ) ); ?> /> Iframe 懒加载</label>
-						<label class="wpst-check"><input type="checkbox" name="hero_fetchpriority" <?php checked( ! empty( $perf_settings['hero_fetchpriority'] ) ); ?> /> 为首屏首图自动注入 <code>fetchpriority="high"</code> 优化 LCP</label>
-						<label class="wpst-check"><input type="checkbox" name="youtube_facade" <?php checked( ! empty( $perf_settings['youtube_facade'] ) ); ?> /> YouTube Iframe 替换为轻量预览图（点击后再加载播放器）</label>
+		<form class="wpst-settings-form" data-group="performance">
+
+			<div class="wpst-pane" data-pane-group="perf" data-pane="cache">
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>静态页面缓存</h2>
+						<p>把页面存成静态 HTML 直接返回；已登录用户与购物车会话会自动跳过。</p>
 					</div>
-					<div>
-						<label class="wpst-check"><input type="checkbox" name="add_image_dims" <?php checked( ! empty( $perf_settings['add_image_dims'] ) ); ?> /> 自动补齐缺失的 <code>width</code> 与 <code>height</code> 属性（消除 CLS 偏移）</label>
-						<label class="wpst-check"><input type="checkbox" name="disable_emojis" <?php checked( ! empty( $perf_settings['disable_emojis'] ) ); ?> /> 禁用 WordPress 内置 Emoji 脚本</label>
-						<label class="wpst-check"><input type="checkbox" name="disable_embeds" <?php checked( ! empty( $perf_settings['disable_embeds'] ) ); ?> /> 禁用 wp-embed 脚本</label>
-						<div class="wpst-form-row">
-							<label>首屏跳过懒加载的图片数量（保护 LCP）</label>
-							<input type="number" name="lazyload_skip_first" value="<?php echo esc_attr( (string) ( $perf_settings['lazyload_skip_first'] ?? 2 ) ); ?>" />
+					<?php $wpst_toggle_row( 'page_cache', ! empty( $perf_settings['page_cache'] ), '启用页面缓存', '生成 HTML + Gzip 缓存文件。' ); ?>
+					<div data-wpst-depends="page_cache">
+						<?php $wpst_toggle_row( 'mobile_cache', ! empty( $perf_settings['mobile_cache'] ), '移动端独立缓存', '主题在手机上输出不同 HTML 时才需要开启。' ); ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-pc-life">缓存有效期</label><span>到期后自动重新生成，0 为永不过期。</span></div>
+							<div class="wpst-input-unit"><input type="number" id="wpst-pc-life" name="cache_lifespan_hrs" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $perf_settings['cache_lifespan_hrs'] ?? 10 ) ); ?>" /><span>小时</span></div>
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-pc-exc">永不缓存的路径</label><span>每行一个，支持 * 通配符。</span></div>
+							<textarea id="wpst-pc-exc" name="excluded_urls" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['excluded_urls'] ?? '' ) ); ?></textarea>
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-pc-qa">忽略的查询参数</label><span>带这些营销参数的访问仍命中同一份缓存，每行一个。</span></div>
+							<textarea id="wpst-pc-qa" name="ignored_query_args" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['ignored_query_args'] ?? '' ) ); ?></textarea>
 						</div>
 					</div>
-				</div>
+				</section>
+			</div>
 
-				<h3>4. 预加载、CDN 与 Heartbeat 控制</h3>
-				<label class="wpst-check"><input type="checkbox" name="preload_hover_links" <?php checked( ! empty( $perf_settings['preload_hover_links'] ) ); ?> /> 启用鼠标悬停/触摸链接预取（页面切换秒开体验）</label>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label>DNS Prefetch 域名（每行一个）</label>
-						<textarea name="dns_prefetch" rows="3"><?php echo esc_textarea( (string) ( $perf_settings['dns_prefetch'] ?? '' ) ); ?></textarea>
+			<div class="wpst-pane" data-pane-group="perf" data-pane="files" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>HTML 与 CSS</h2></div>
+					<?php $wpst_toggle_row( 'minify_html', ! empty( $perf_settings['minify_html'] ), '压缩 HTML', '会保护 pre / script / style / code 中的内容。' ); ?>
+					<?php $wpst_toggle_row( 'minify_css', ! empty( $perf_settings['minify_css'] ), '压缩本地 CSS', '自动修正相对 url() 路径。' ); ?>
+					<?php $wpst_toggle_row( 'async_css', ! empty( $perf_settings['async_css'] ), '异步加载 CSS', '消除渲染阻塞；建议配合下方关键 CSS 防止闪烁。' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-ccss">关键路径 CSS</label><span>可选，内联到页头的首屏样式。</span></div>
+						<textarea id="wpst-pf-ccss" name="critical_css" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['critical_css'] ?? '' ) ); ?></textarea>
 					</div>
-					<div class="wpst-form-row">
-						<label>Preconnect 源站（每行一个）</label>
-						<textarea name="preconnect" rows="3"><?php echo esc_textarea( (string) ( $perf_settings['preconnect'] ?? '' ) ); ?></textarea>
+					<?php $wpst_toggle_row( 'rucss_enabled', ! empty( $perf_settings['rucss_enabled'] ), '移除未使用的 CSS', '可能误删动态添加的样式，建议先在测试站验证并配合白名单。', $wpst_badge( '实验性', 'purple' ) ); ?>
+					<div data-wpst-depends="rucss_enabled" class="wpst-sub">
+						<div class="wpst-field">
+							<label for="wpst-pf-rucss">保留的选择器（正则，每行一条）</label>
+							<textarea id="wpst-pf-rucss" name="rucss_safelist" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['rucss_safelist'] ?? '' ) ); ?></textarea>
+						</div>
 					</div>
-					<div class="wpst-form-row">
-						<label>预加载字体 URL (woff2，每行一个)</label>
-						<textarea name="preload_fonts" rows="3"><?php echo esc_textarea( (string) ( $perf_settings['preload_fonts'] ?? '' ) ); ?></textarea>
+				</section>
+
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>JavaScript</h2>
+						<p>开启后若页面功能异常，把对应脚本加入排除列表即可。</p>
 					</div>
-				</div>
-				<div class="wpst-form-grid-3">
-					<div class="wpst-form-row">
-						<label><input type="checkbox" name="cdn_enabled" <?php checked( ! empty( $perf_settings['cdn_enabled'] ) ); ?> /> 启用 CDN 静态域名替换</label>
-						<input type="text" name="cdn_cname" placeholder="https://cdn.example.com" value="<?php echo esc_attr( (string) ( $perf_settings['cdn_cname'] ?? '' ) ); ?>" />
+					<?php $wpst_toggle_row( 'minify_js', ! empty( $perf_settings['minify_js'] ), '压缩本地 JS' ); ?>
+					<?php $wpst_toggle_row( 'defer_js', ! empty( $perf_settings['defer_js'] ), '延迟解析外部 JS（Defer）', '为外链脚本加上 defer 属性。' ); ?>
+					<div data-wpst-depends="defer_js" class="wpst-sub">
+						<div class="wpst-field">
+							<label for="wpst-pf-dfx">Defer 排除列表（每行一个关键词）</label>
+							<textarea id="wpst-pf-dfx" name="defer_js_exclude" rows="2" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['defer_js_exclude'] ?? '' ) ); ?></textarea>
+						</div>
 					</div>
-					<div class="wpst-form-row">
-						<label>后台仪表盘 Heartbeat</label>
-						<select name="heartbeat_dashboard">
+					<?php $wpst_toggle_row( 'delay_js', ! empty( $perf_settings['delay_js'] ), '延迟执行 JS 直到用户交互', '首次滚动、点击或按键时才执行脚本，对 PageSpeed 得分提升明显。', $wpst_badge( '提分明显', 'success' ) ); ?>
+					<div data-wpst-depends="delay_js" class="wpst-sub">
+						<div class="wpst-field">
+							<label for="wpst-pf-dlx">排除的脚本（每行一个 URL 或关键词）</label>
+							<textarea id="wpst-pf-dlx" name="delay_js_exclude" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['delay_js_exclude'] ?? '' ) ); ?></textarea>
+						</div>
+						<div class="wpst-input-unit">
+							<label for="wpst-pf-dlt">兜底超时</label>
+							<input type="number" id="wpst-pf-dlt" name="delay_js_timeout" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $perf_settings['delay_js_timeout'] ?? 10 ) ); ?>" />
+							<span>秒，0 表示仅在交互时执行</span>
+						</div>
+					</div>
+				</section>
+			</div>
+
+			<div class="wpst-pane" data-pane-group="perf" data-pane="media" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>懒加载</h2></div>
+					<?php $wpst_toggle_row( 'lazyload_images', ! empty( $perf_settings['lazyload_images'] ), '图片懒加载' ); ?>
+					<?php $wpst_toggle_row( 'lazyload_iframes', ! empty( $perf_settings['lazyload_iframes'] ), 'Iframe 懒加载' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-skip">首屏跳过懒加载</label><span>前几张图片立即加载，保护 LCP。</span></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-pf-skip" name="lazyload_skip_first" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $perf_settings['lazyload_skip_first'] ?? 2 ) ); ?>" /><span>张</span></div>
+					</div>
+					<?php $wpst_toggle_row( 'youtube_facade', ! empty( $perf_settings['youtube_facade'] ), 'YouTube 轻量预览', '先显示封面图，点击后才加载播放器。' ); ?>
+				</section>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>Core Web Vitals</h2></div>
+					<?php $wpst_toggle_row( 'hero_fetchpriority', ! empty( $perf_settings['hero_fetchpriority'] ), '首图高优先级加载', '为首屏第一张图片加上 <code>fetchpriority="high"</code>，优化 LCP。' ); ?>
+					<?php $wpst_toggle_row( 'add_image_dims', ! empty( $perf_settings['add_image_dims'] ), '补齐图片宽高属性', '自动补上缺失的 <code>width</code> / <code>height</code>，减少 CLS 布局偏移。' ); ?>
+					<?php $wpst_toggle_row( 'disable_emojis', ! empty( $perf_settings['disable_emojis'] ), '禁用 Emoji 脚本' ); ?>
+					<?php $wpst_toggle_row( 'disable_embeds', ! empty( $perf_settings['disable_embeds'] ), '禁用 wp-embed 脚本' ); ?>
+				</section>
+			</div>
+
+			<div class="wpst-pane" data-pane-group="perf" data-pane="preload" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>预加载</h2></div>
+					<?php $wpst_toggle_row( 'preload_hover_links', ! empty( $perf_settings['preload_hover_links'] ), '悬停预取链接', '鼠标悬停或触摸链接时提前加载，切换页面更快。' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-dns">DNS Prefetch</label><span>每行一个域名。</span></div>
+						<textarea id="wpst-pf-dns" name="dns_prefetch" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['dns_prefetch'] ?? '' ) ); ?></textarea>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-pre">Preconnect</label><span>每行一个源站。</span></div>
+						<textarea id="wpst-pf-pre" name="preconnect" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['preconnect'] ?? '' ) ); ?></textarea>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-fonts">预加载字体</label><span>每行一个 woff2 地址。</span></div>
+						<textarea id="wpst-pf-fonts" name="preload_fonts" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['preload_fonts'] ?? '' ) ); ?></textarea>
+					</div>
+				</section>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>CDN</h2></div>
+					<?php $wpst_toggle_row( 'cdn_enabled', ! empty( $perf_settings['cdn_enabled'] ), '静态资源使用 CDN 域名' ); ?>
+					<div data-wpst-depends="cdn_enabled" class="wpst-sub">
+						<div class="wpst-field">
+							<label for="wpst-pf-cdn">CDN 地址</label>
+							<input type="text" id="wpst-pf-cdn" name="cdn_cname" class="wpst-input is-full" placeholder="https://cdn.example.com" value="<?php echo esc_attr( (string) ( $perf_settings['cdn_cname'] ?? '' ) ); ?>" />
+						</div>
+					</div>
+				</section>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>Heartbeat</h2><p>降低 WordPress 后台心跳请求频率，减轻服务器负载。</p></div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-hbd">后台</label></div>
+						<select id="wpst-pf-hbd" name="heartbeat_dashboard" class="wpst-input">
 							<option value="allow" <?php selected( $perf_settings['heartbeat_dashboard'] ?? '', 'allow' ); ?>>保持默认</option>
-							<option value="reduce" <?php selected( $perf_settings['heartbeat_dashboard'] ?? '', 'reduce' ); ?>>降频（120秒）</option>
+							<option value="reduce" <?php selected( $perf_settings['heartbeat_dashboard'] ?? '', 'reduce' ); ?>>降频（120 秒）</option>
 							<option value="disable" <?php selected( $perf_settings['heartbeat_dashboard'] ?? '', 'disable' ); ?>>禁用</option>
 						</select>
 					</div>
-					<div class="wpst-form-row">
-						<label>前端页面 Heartbeat</label>
-						<select name="heartbeat_frontend">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-hbf">前端</label></div>
+						<select id="wpst-pf-hbf" name="heartbeat_frontend" class="wpst-input">
 							<option value="allow" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'allow' ); ?>>保持默认</option>
-							<option value="reduce" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'reduce' ); ?>>降频（120秒）</option>
+							<option value="reduce" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'reduce' ); ?>>降频（120 秒）</option>
 							<option value="disable" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'disable' ); ?>>禁用</option>
 						</select>
 					</div>
-				</div>
-				<div class="wpst-form-row">
-					<label>数据库定时自动清理</label>
-					<select name="db_auto_clean">
-						<option value="off" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'off' ); ?>>关闭</option>
-						<option value="daily" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'daily' ); ?>>每天自动清理</option>
-						<option value="weekly" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'weekly' ); ?>>每周自动清理</option>
-					</select>
-				</div>
-				<div class="wpst-actions"><button type="submit" class="button button-primary">保存全部性能加速设置</button></div>
-			</form>
-		</div>
+				</section>
+			</div>
 
-		<div class="wpst-card">
-			<h2>数据库一键清理与优化</h2>
-			<div class="wpst-db-grid" id="wpst-db-cleaner-box">
-				<label><input type="checkbox" value="revisions" checked /> 文章修订版本 (<strong><?php echo esc_html( (string) ( $db_counts['revisions'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="auto_drafts" checked /> 自动草稿 (<strong><?php echo esc_html( (string) ( $db_counts['auto_drafts'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="trashed_posts" checked /> 回收站文章 (<strong><?php echo esc_html( (string) ( $db_counts['trashed_posts'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="spam_comments" checked /> 垃圾评论 (<strong><?php echo esc_html( (string) ( $db_counts['spam_comments'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="trashed_comments" checked /> 回收站评论 (<strong><?php echo esc_html( (string) ( $db_counts['trashed_comments'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="expired_transients" checked /> 过期瞬态缓存 (<strong><?php echo esc_html( (string) ( $db_counts['expired_transients'] ?? 0 ) ); ?></strong>)</label>
-				<label><input type="checkbox" value="optimize_tables" checked /> 执行 OPTIMIZE TABLE 优化数据表</label>
+			<div class="wpst-pane" data-pane-group="perf" data-pane="database" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>数据库清理</h2>
+						<p>勾选要清理的数据后立即执行；清理不可撤销，建议先备份数据库。</p>
+					</div>
+					<div class="wpst-card-body">
+						<div class="wpst-db-grid" id="wpst-db-cleaner-box">
+							<?php
+							$db_items = array(
+								'revisions'          => '文章修订版本',
+								'auto_drafts'        => '自动草稿',
+								'trashed_posts'      => '回收站文章',
+								'spam_comments'      => '垃圾评论',
+								'trashed_comments'   => '回收站评论',
+								'expired_transients' => '过期瞬态缓存',
+							);
+							foreach ( $db_items as $val => $label ) :
+								?>
+								<label class="wpst-db-item"><input type="checkbox" value="<?php echo esc_attr( $val ); ?>" checked /><span><?php echo esc_html( $label ); ?></span><strong><?php echo esc_html( (string) ( $db_counts[ $val ] ?? 0 ) ); ?></strong></label>
+							<?php endforeach; ?>
+							<label class="wpst-db-item"><input type="checkbox" value="optimize_tables" checked /><span>优化数据表 (OPTIMIZE TABLE)</span></label>
+						</div>
+						<div><button type="button" class="wpst-btn is-primary" id="wpst-run-db-clean"><?php echo $wpst_icon( 'database' ); // phpcs:ignore ?>立即清理</button></div>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-dbauto">定时自动清理</label><span>按计划自动清理上面勾选的同类数据。</span></div>
+						<select id="wpst-pf-dbauto" name="db_auto_clean" class="wpst-input">
+							<option value="off" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'off' ); ?>>关闭</option>
+							<option value="daily" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'daily' ); ?>>每天</option>
+							<option value="weekly" <?php selected( $perf_settings['db_auto_clean'] ?? '', 'weekly' ); ?>>每周</option>
+						</select>
+					</div>
+				</section>
 			</div>
-			<div class="wpst-actions">
-				<button type="button" class="button button-primary" id="wpst-run-db-clean">立即执行数据库清理</button>
-			</div>
-		</div>
 
-		<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
-		<div class="wpst-card">
-			<h2>服务器缓存加速规则（可选进阶）</h2>
-			<div class="wpst-form-grid-2">
-				<div>
-					<h4>Apache (.htaccess)</h4>
-					<textarea rows="12" class="large-text code" readonly><?php echo esc_textarea( $loader->modules['page_cache']->get_apache_cache_rules() ); ?></textarea>
-				</div>
-				<div>
-					<h4>Nginx (nginx.conf)</h4>
-					<textarea rows="12" class="large-text code" readonly><?php echo esc_textarea( $loader->modules['page_cache']->get_nginx_cache_rules() ); ?></textarea>
-				</div>
+			<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
+			<div class="wpst-pane" data-pane-group="perf" data-pane="server" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>服务器缓存规则（可选）</h2>
+						<p>把规则加到服务器配置后，缓存命中时可绕过 PHP 直接返回静态文件。</p>
+					</div>
+					<div class="wpst-card-body wpst-code-grid">
+						<div class="wpst-field">
+							<label for="wpst-pf-apache">Apache (.htaccess)</label>
+							<textarea id="wpst-pf-apache" rows="12" class="wpst-textarea is-code" readonly><?php echo esc_textarea( $loader->modules['page_cache']->get_apache_cache_rules() ); ?></textarea>
+						</div>
+						<div class="wpst-field">
+							<label for="wpst-pf-nginx">Nginx (nginx.conf)</label>
+							<textarea id="wpst-pf-nginx" rows="12" class="wpst-textarea is-code" readonly><?php echo esc_textarea( $loader->modules['page_cache']->get_nginx_cache_rules() ); ?></textarea>
+						</div>
+					</div>
+				</section>
 			</div>
-		</div>
-		<?php endif; ?>
+			<?php endif; ?>
+
+		</form>
 
 	<?php endif; ?>
+
+		<div class="wpst-savebar" id="wpst-savebar" hidden>
+			<span id="wpst-savebar-text">有未保存的更改</span>
+			<div class="wpst-head-actions">
+				<button type="button" class="wpst-btn is-ghost" id="wpst-savebar-discard">放弃</button>
+				<button type="button" class="wpst-btn is-primary" id="wpst-savebar-save">保存更改</button>
+			</div>
+		</div>
+
+		</div>
+	</main>
+</div>
+<div id="wpst-toast" class="wpst-toast" role="status" aria-live="polite" hidden></div>
 </div>
