@@ -72,6 +72,7 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
 			'wp-super-toolkit-images'      => __( '图片优化', 'wp-super-toolkit' ),
 			'wp-super-toolkit-performance' => __( '性能与缓存', 'wp-super-toolkit' ),
+			'wp-super-toolkit-antispam'    => __( '反垃圾评论', 'wp-super-toolkit' ),
 			'wp-super-toolkit-settings'    => __( '设置与更新', 'wp-super-toolkit' ),
 		);
 
@@ -199,6 +200,7 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => 'content',
 			'wp-super-toolkit-images'      => 'images',
 			'wp-super-toolkit-performance' => 'performance',
+			'wp-super-toolkit-antispam'    => 'antispam',
 			'wp-super-toolkit-settings'    => 'settings',
 		);
 		return $map[ $page ] ?? 'overview';
@@ -232,6 +234,8 @@ class WPST_Admin {
 		$auto_feat_settings = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->get_settings() : get_option( 'wpst_auto_featured_settings', array() );
 		$img_opt_settings   = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_settings() : get_option( 'wpst_image_optimizer_settings', array() );
 		$perf_settings      = get_option( 'wpst_performance_settings', array() );
+		$antispam_settings  = isset( $loader->modules['antispam'] ) ? $loader->modules['antispam']->get_settings() : get_option( 'wpst_antispam_settings', array() );
+		$antispam_stats     = isset( $loader->modules['antispam'] ) ? $loader->modules['antispam']->get_stats() : array( 'total' => 0, 'today' => 0 );
 
 		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
 		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
@@ -277,6 +281,7 @@ class WPST_Admin {
 			'auto_featured' => 'wpst_auto_featured_settings',
 			'image_opt'     => 'wpst_image_optimizer_settings',
 			'performance'   => 'wpst_performance_settings',
+			'antispam'      => 'wpst_antispam_settings',
 		);
 
 		if ( ! isset( $option_map[ $group ] ) ) {
