@@ -854,6 +854,278 @@ wpst_assert( $restored_ok && filesize( $img_smooth_path ) === $orig_bytes_before
 // Re-optimize smooth image so it exists for Test 6 dimensions + picture check.
 $engine->optimize_file( $img_smooth_path, $opt_opts );
 
+// --- 5b. Optimizer pipeline correctness (runs on GD, and on Imagick when installed) ---
+echo "\n=== 5b. Image Optimizer Pipeline Fixes (bulk failures, single decode, resize, PNG quantize, ICC, EXIF) ===\n";
+
+$opt_dir = $up_dir . '/opt-tests';
+@mkdir( $opt_dir, 0755, true );
+
+/** Build a raw JPEG APP1 EXIF segment containing only an Orientation tag. */
+function wpst_test_exif_orientation_segment( int $orientation ): string {
+	$tiff = "MM\x00\x2a\x00\x00\x00\x08" . "\x00\x01" . "\x01\x12\x00\x03\x00\x00\x00\x01" . pack( 'n', $orientation ) . "\x00\x00" . "\x00\x00\x00\x00";
+	$body = "Exif\x00\x00" . $tiff;
+	return "\xFF\xE1" . pack( 'n', strlen( $body ) + 2 ) . $body;
+}
+/** Insert a raw segment right after a JPEG's SOI marker. */
+function wpst_test_jpeg_insert_segment( string $path, string $segment ): void {
+	$data = (string) file_get_contents( $path );
+	file_put_contents( $path, substr( $data, 0, 2 ) . $segment . substr( $data, 2 ) );
+}
+/** PNG IHDR colour type (3 = palette, 6 = RGBA). */
+function wpst_test_png_color_type( string $path ): int {
+	return ord( substr( (string) file_get_contents( $path ), 25, 1 ) );
+}
+
+// JPEG source-quality estimation from DQT tables.
+$q_probe = imagecreatetruecolor( 64, 64 );
+imagejpeg( $q_probe, $opt_dir . '/q60.jpg', 60 );
+$est_q = $analyzer->estimate_jpeg_quality( $opt_dir . '/q60.jpg' );
+wpst_assert( null !== $est_q && abs( $est_q - 60 ) <= 2, "Source JPEG quality estimated from quantization tables (q60 → {$est_q})" );
+
+// A detailed photo already saved at q60 must not be re-encoded at a higher quality.
+$noise = imagecreatetruecolor( 400, 300 );
+mt_srand( 777 );
+for ( $y = 0; $y < 300; $y += 2 ) {
+	for ( $x = 0; $x < 400; $x += 2 ) {
+		imagefilledrectangle( $noise, $x, $y, $x + 1, $y + 1, imagecolorallocate( $noise, mt_rand( 0, 255 ), mt_rand( 0, 255 ), mt_rand( 0, 255 ) ) );
+	}
+}
+imagejpeg( $noise, $opt_dir . '/low-q-photo.jpg', 60 );
+$p_lowq = $analyzer->analyze( $opt_dir . '/low-q-photo.jpg', 'lossless' );
+wpst_assert( $p_lowq['jpeg_quality'] <= 61, 'Re-encode quality is capped at the source JPEG quality (lossless mode target 90 → ' . $p_lowq['jpeg_quality'] . ')' );
+
+$backends = array( 'gd' );
+if ( class_exists( 'Imagick' ) ) {
+	$backends[] = 'imagick';
+}
+
+foreach ( $backends as $backend ) {
+	$engine->force_backend = $backend;
+	$tag                   = strtoupper( $backend );
+	$bdir                  = $opt_dir . '/' . $backend;
+	@mkdir( $bdir, 0755, true );
+	$base_opts = array(
+		'mode'             => 'smart',
+		'generate_webp'    => true,
+		'generate_avif'    => false,
+		'backup_originals' => true,
+		'strip_exif'       => true,
+		'uploads_basedir'  => WP_CONTENT_DIR . '/uploads',
+		'backup_dir'       => WP_CONTENT_DIR . '/uploads/wpst-backup',
+	);
+
+	// WebP is encoded from the decoded source pixels, not from the re-compressed JPEG.
+	$src_path = $bdir . '/gen-loss.jpg';
+	imagejpeg( $noise, $src_path, 95 );
+	$ref_pixels = imagecreatefromjpeg( $src_path );
+	$res_gl     = $engine->optimize_file( $src_path, $base_opts );
+	$webp_img   = imagecreatefromwebp( $src_path . '.webp' );
+	$jpeg_img   = imagecreatefromjpeg( $src_path );
+	$err_webp   = 0;
+	$err_jpeg   = 0;
+	for ( $y = 0; $y < 300; $y += 3 ) {
+		for ( $x = 0; $x < 400; $x += 3 ) {
+			$r0 = imagecolorat( $ref_pixels, $x, $y );
+			$r1 = imagecolorat( $webp_img, $x, $y );
+			$r2 = imagecolorat( $jpeg_img, $x, $y );
+			$err_webp += abs( ( $r0 >> 16 & 255 ) - ( $r1 >> 16 & 255 ) ) + abs( ( $r0 >> 8 & 255 ) - ( $r1 >> 8 & 255 ) ) + abs( ( $r0 & 255 ) - ( $r1 & 255 ) );
+			$err_jpeg += abs( ( $r0 >> 16 & 255 ) - ( $r2 >> 16 & 255 ) ) + abs( ( $r0 >> 8 & 255 ) - ( $r2 >> 8 & 255 ) ) + abs( ( $r0 & 255 ) - ( $r2 & 255 ) );
+		}
+	}
+	// Ground truth: WebP encoded straight from the source pixels at the same quality.
+	$direct_webp = $bdir . '/direct.webp';
+	if ( 'gd' === $backend ) {
+		imagewebp( $ref_pixels, $direct_webp, (int) $res_gl['qualities']['webp'] );
+	} else {
+		$dw = new Imagick( (string) $res_gl['backup_path'] );
+		$dw->stripImage();
+		$dw->setImageFormat( 'webp' );
+		$dw->setImageCompressionQuality( (int) $res_gl['qualities']['webp'] );
+		$dw->setOption( 'webp:method', '6' );
+		$dw->writeImage( $direct_webp );
+	}
+	wpst_assert( ! empty( $res_gl['webp_path'] ) && abs( filesize( $src_path . '.webp' ) - filesize( $direct_webp ) ) <= max( 64, (int) ( filesize( $direct_webp ) * 0.01 ) ), "[{$tag}] WebP sibling matches a direct encode of the source (no second-generation JPEG loss)" );
+
+	// Resize happens in memory with a single encode; dimensions are reported back.
+	$big_path = $bdir . '/big.jpg';
+	$big      = imagecreatetruecolor( 1200, 800 );
+	imagefilledrectangle( $big, 0, 0, 599, 799, imagecolorallocate( $big, 200, 40, 40 ) );
+	imagefilledrectangle( $big, 600, 0, 1199, 799, imagecolorallocate( $big, 40, 40, 200 ) );
+	imagejpeg( $big, $big_path, 95 );
+	$res_big = $engine->optimize_file( $big_path, $base_opts + array( 'max_width' => 600, 'max_height' => 600 ) );
+	$dim     = getimagesize( $big_path );
+	$dim_w   = getimagesize( $big_path . '.webp' );
+	wpst_assert( true === $res_big['resized'] && 600 === $res_big['width'] && 400 === $res_big['height'] && 600 === $dim[0] && 400 === $dim[1] && 600 === $dim_w[0], "[{$tag}] Max-dimension resize writes 600x400 file + WebP and reports new dimensions" );
+
+	// Flat antialiased logo PNG: palette-quantized (pngquant-style) and much smaller than lossless.
+	$logo_path = $bdir . '/logo.png';
+	$logo      = imagecreatetruecolor( 480, 240 );
+	imagealphablending( $logo, false );
+	imagesavealpha( $logo, true );
+	imagefill( $logo, 0, 0, imagecolorallocatealpha( $logo, 0, 0, 0, 127 ) );
+	imagealphablending( $logo, true );
+	imageantialias( $logo, true );
+	imagefilledellipse( $logo, 120, 120, 200, 200, imagecolorallocate( $logo, 230, 80, 30 ) );
+	imagefilledrectangle( $logo, 260, 60, 440, 180, imagecolorallocate( $logo, 20, 110, 200 ) );
+	for ( $i = 0; $i < 12; $i++ ) {
+		imageline( $logo, 250 + $i * 16, 200, 270 + $i * 16, 230, imagecolorallocatealpha( $logo, 20, 20, 20, 40 ) );
+	}
+	imagesavealpha( $logo, true );
+	imagepng( $logo, $logo_path, 0 );
+	$logo_lossless = $bdir . '/logo-lossless.png';
+	imagepng( $logo, $logo_lossless, 9 );
+	$res_logo = $engine->optimize_file( $logo_path, $base_opts );
+	wpst_assert( 3 === wpst_test_png_color_type( $logo_path ) && filesize( $logo_path ) < filesize( $logo_lossless ) * 0.6, "[{$tag}] Flat graphic PNG quantized to palette (" . filesize( $logo_lossless ) . 'B lossless → ' . filesize( $logo_path ) . 'B)' );
+
+	// Smooth alpha gradient: quantization would band, so the PNG must stay truecolor.
+	$grad_path = $bdir . '/glow.png';
+	$grad      = imagecreatetruecolor( 256, 256 );
+	imagealphablending( $grad, false );
+	imagesavealpha( $grad, true );
+	for ( $y = 0; $y < 256; $y++ ) {
+		for ( $x = 0; $x < 256; $x++ ) {
+			imagesetpixel( $grad, $x, $y, imagecolorallocatealpha( $grad, $x, $y, 255 - $x, (int) ( $y / 2 ) ) );
+		}
+	}
+	imagepng( $grad, $grad_path, 0 );
+	$engine->optimize_file( $grad_path, array( 'mode' => 'ultra' ) + $base_opts );
+	wpst_assert( 6 === wpst_test_png_color_type( $grad_path ), "[{$tag}] Smooth alpha gradient PNG rejected by quantization fidelity check (stays RGBA)" );
+
+	// EXIF Orientation=6 (rotate 90° CW) is baked into pixels before metadata is stripped.
+	$rot_path = $bdir . '/rotated.jpg';
+	$rot      = imagecreatetruecolor( 200, 100 );
+	imagefilledrectangle( $rot, 0, 0, 99, 99, imagecolorallocate( $rot, 255, 0, 0 ) );
+	imagefilledrectangle( $rot, 100, 0, 199, 99, imagecolorallocate( $rot, 0, 0, 255 ) );
+	imagejpeg( $rot, $rot_path, 95 );
+	wpst_test_jpeg_insert_segment( $rot_path, wpst_test_exif_orientation_segment( 6 ) );
+	$engine->optimize_file( $rot_path, array( 'mode' => 'lossless' ) + $base_opts );
+	$rot_out = imagecreatefromjpeg( $rot_path );
+	$top     = imagecolorat( $rot_out, 50, 20 );
+	$bottom  = imagecolorat( $rot_out, 50, 180 );
+	$exif_after = function_exists( 'exif_read_data' ) ? @exif_read_data( $rot_path ) : array();
+	wpst_assert( 100 === imagesx( $rot_out ) && 200 === imagesy( $rot_out ) && ( $top >> 16 & 255 ) > 200 && ( $bottom & 255 ) > 200 && (int) ( $exif_after['Orientation'] ?? 1 ) <= 1, "[{$tag}] EXIF-rotated JPEG is auto-oriented so stripping metadata keeps it upright" );
+
+	// ICC colour profile survives metadata stripping.
+	$icc_bytes = is_readable( '/usr/share/color/icc/ghostscript/a98.icc' ) ? (string) file_get_contents( '/usr/share/color/icc/ghostscript/a98.icc' ) : '';
+	$icc_path  = $bdir . '/wide-gamut.jpg';
+	imagejpeg( $noise, $icc_path, 95 );
+	if ( 'gd' === $backend ) {
+		$fake_icc = '' !== $icc_bytes ? $icc_bytes : str_repeat( "\x42", 300 );
+		$body     = "ICC_PROFILE\x00\x01\x01" . $fake_icc;
+		wpst_test_jpeg_insert_segment( $icc_path, "\xFF\xE2" . pack( 'n', strlen( $body ) + 2 ) . $body );
+		$engine->optimize_file( $icc_path, $base_opts );
+		wpst_assert( str_contains( (string) file_get_contents( $icc_path ), $body ), '[GD] ICC profile re-embedded into re-encoded JPEG after metadata strip' );
+	} elseif ( '' !== $icc_bytes ) {
+		$ii = new Imagick( $icc_path );
+		$ii->profileImage( 'icc', $icc_bytes );
+		$ii->setImageCompressionQuality( 95 );
+		$ii->writeImage( $icc_path );
+		$engine->optimize_file( $icc_path, $base_opts );
+		$io       = new Imagick( $icc_path );
+		$profiles = $io->getImageProfiles( 'icc', true );
+		$sampling = (string) $io->getImageProperty( 'jpeg:sampling-factor' );
+		wpst_assert( ! empty( $profiles['icc'] ) && strlen( $profiles['icc'] ) === strlen( $icc_bytes ), '[IMAGICK] ICC profile kept when EXIF is stripped' );
+		wpst_assert( str_starts_with( $sampling, '2x2' ), "[IMAGICK] Photo JPEG written with 4:2:0 chroma subsampling ({$sampling})" );
+	} else {
+		wpst_assert( true, '[IMAGICK] ICC test skipped (no system ICC profile available)' );
+	}
+}
+$engine->force_backend = '';
+
+// Optimizing an attachment with resize returns corrected metadata dimensions & filesize.
+$att_big = $opt_dir . '/attachment-big.jpg';
+imagejpeg( $big, $att_big, 95 );
+$wpst_mock_attachments[905] = array( 'url' => 'https://example.com/wp-content/uploads/2026/11/opt-tests/attachment-big.jpg', 'file' => $att_big );
+$saved_img_settings = get_option( 'wpst_image_optimizer_settings', array() );
+update_option( 'wpst_image_optimizer_settings', array( 'max_width' => 800, 'max_height' => 800, 'generate_avif' => false ) );
+$meta_in  = array( 'width' => 1200, 'height' => 800, 'file' => '2026/11/opt-tests/attachment-big.jpg', 'filesize' => filesize( $att_big ), 'sizes' => array() );
+$meta_out = $img_opt->on_upload_generate_metadata( $meta_in, 905 );
+clearstatcache();
+wpst_assert( 800 === $meta_out['width'] && 533 === $meta_out['height'] && filesize( $att_big ) === $meta_out['filesize'], 'Upload filter returns metadata with resized dimensions (800x533) and real filesize' );
+
+// Bulk optimizer: failures are recorded and never re-selected (no infinite loop).
+$wpdb->insert( $wpdb->posts, array( 'ID' => 905, 'post_title' => 'big', 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+foreach ( array( 906, 907 ) as $missing_id ) {
+	$wpst_mock_attachments[ $missing_id ] = array( 'url' => '', 'file' => $opt_dir . "/missing-{$missing_id}.jpg" );
+	$wpdb->insert( $wpdb->posts, array( 'ID' => $missing_id, 'post_title' => 'missing', 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+}
+$bulk1 = $img_opt->process_bulk_batch( 5 );
+$bulk2 = $img_opt->process_bulk_batch( 5 );
+wpst_assert( 2 === $bulk1['processed'] && 0 === $bulk2['processed'] && 2 === $bulk1['stats']['failed_images'] && 0 === $bulk1['stats']['pending_images'], 'Bulk batch records failed images once and then terminates (failed=2, pending=0)' );
+$fail_meta = get_post_meta( 906, '_wpst_image_opt_meta', true );
+wpst_assert( 'failed' === ( $fail_meta['status'] ?? '' ) && '' !== ( $fail_meta['error'] ?? '' ), 'Failed attachment stores status=failed with an error message for the Media Library retry button' );
+update_option( 'wpst_image_optimizer_settings', $saved_img_settings );
+
+// --- 5c. Background queue, thumbnail backups, running stats, lazy/background delivery ---
+echo "\n=== 5c. Image Optimizer Queue, Restore Rebuild, Stats Counters & Lazy/Background Delivery ===\n";
+
+// Analyzer reading the engine's decoded canvas classifies exactly like decoding the file itself.
+foreach ( $backends as $backend ) {
+	$engine->force_backend = $backend;
+	$cmp_path              = $opt_dir . "/cmp-{$backend}.jpg";
+	imagejpeg( $noise, $cmp_path, 95 );
+	$file_profile = $analyzer->analyze( $cmp_path, 'smart' );
+	$res_cmp      = $engine->optimize_file( $cmp_path, array( 'mode' => 'smart', 'generate_webp' => false ) );
+	wpst_assert( $res_cmp['profile'] === $file_profile['profile'] && $res_cmp['qualities']['jpeg'] === $file_profile['jpeg_quality'], '[' . strtoupper( $backend ) . "] Analyzer reuses the decoded canvas with identical results ({$res_cmp['profile']}, q{$res_cmp['qualities']['jpeg']})" );
+}
+$engine->force_backend = '';
+
+// Background queue: enqueue on upload, drain in a worker run, honour the lock.
+$q_file = $opt_dir . '/queued.jpg';
+imagejpeg( $noise, $q_file, 95 );
+$wpst_mock_attachments[910] = array( 'url' => '', 'file' => $q_file );
+$wpdb->insert( $wpdb->posts, array( 'ID' => 910, 'post_title' => 'queued', 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+$img_opt->enqueue( 910 );
+$img_opt->enqueue( 910 );
+wpst_assert( array( 910 ) === $img_opt->get_queue(), 'Upload enqueues the attachment once for background optimization' );
+update_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, time() );
+wpst_assert( 0 === $img_opt->process_queue() && array( 910 ) === $img_opt->get_queue(), 'Queue worker respects a running lock' );
+update_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, 0 );
+$q_done = $img_opt->process_queue();
+$q_meta = get_post_meta( 910, '_wpst_image_opt_meta', true );
+wpst_assert( 1 === $q_done && array() === $img_opt->get_queue() && 'optimized' === ( $q_meta['status'] ?? '' ) && 0 === (int) get_option( WPST_Image_Optimizer::QUEUE_LOCK_OPTION, 0 ), 'Queue worker optimizes queued attachment, empties queue and releases lock' );
+
+// Thumbnails are not backed up; restore rebuilds them from the restored original.
+$t_main = $opt_dir . '/with-thumbs.jpg';
+$t_thumb = $opt_dir . '/with-thumbs-300x200.jpg';
+$t_grad = imagecreatetruecolor( 400, 300 );
+for ( $y = 0; $y < 300; $y++ ) {
+	imageline( $t_grad, 0, $y, 399, $y, imagecolorallocate( $t_grad, (int) ( $y * 0.8 ), 120, 255 - (int) ( $y * 0.8 ) ) );
+}
+imagejpeg( $t_grad, $t_main, 95 );
+$t_src = imagecreatefromjpeg( $t_main );
+$t_dst = imagecreatetruecolor( 300, 200 );
+imagecopyresampled( $t_dst, $t_src, 0, 0, 0, 0, 300, 200, 400, 300 );
+imagejpeg( $t_dst, $t_thumb, 90 );
+$t_main_bytes = filesize( $t_main );
+$wpst_mock_attachments[911] = array( 'url' => '', 'file' => $t_main );
+$t_meta = array(
+	'width'  => 400,
+	'height' => 300,
+	'sizes'  => array( 'medium' => array( 'file' => 'with-thumbs-300x200.jpg', 'width' => 300, 'height' => 200 ) ),
+);
+$t_res = $img_opt->optimize_attachment( 911, $t_meta );
+$thumb_backup = WP_CONTENT_DIR . '/uploads/wpst-backup/2026/11/opt-tests/with-thumbs-300x200.jpg';
+wpst_assert( ! empty( $t_res['success'] ) && ! file_exists( $thumb_backup ) && file_exists( $t_thumb . '.webp' ), 'Thumbnail optimized without its own backup copy (saves disk)' );
+$img_opt->restore_attachment( 911 );
+$t_dim = getimagesize( $t_thumb );
+wpst_assert( filesize( $t_main ) === $t_main_bytes && 300 === $t_dim[0] && 200 === $t_dim[1] && ! file_exists( $t_thumb . '.webp' ), 'Restore recovers the original and rebuilds the 300x200 thumbnail from it' );
+
+// Running totals match a full rescan of post meta.
+$live    = $img_opt->get_library_stats();
+$rescan  = $img_opt->get_stats_counters( true );
+wpst_assert( $live['optimized_images'] === $rescan['optimized'] && $live['failed_images'] === $rescan['failed'] && $live['saved_bytes'] === $rescan['saved_bytes'], "Running stats counters stay in sync with post meta (optimized={$rescan['optimized']}, failed={$rescan['failed']})" );
+
+// Lazy-loaded <img> (data-src/data-srcset) gets <source data-srcset>; inline backgrounds get image-set().
+$lazy_html = '<img src="data:image/gif;base64,R0lGOD" data-src="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg" data-srcset="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg 600w" class="lazyload">';
+$lazy_out  = $img_opt->rewrite_html_to_picture( $lazy_html );
+wpst_assert( str_contains( $lazy_out, '<source type="image/webp" data-srcset="https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg.webp 600w"' ), 'Lazy-loaded <img data-src/data-srcset> wrapped with <source data-srcset> WebP' );
+$bg_html = '<div class="hero" style="background-image: url(\'https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg\'); color:#fff">x</div>';
+$bg_out  = $img_opt->rewrite_html_to_picture( $bg_html );
+wpst_assert( str_contains( $bg_out, "background-image:image-set(" ) && str_contains( $bg_out, "smooth-sky.jpg.webp) type('image/webp')" ) && str_contains( $bg_out, "url('https://example.com/wp-content/uploads/2026/11/smooth-sky.jpg')" ), 'Inline CSS background gains an image-set() WebP/AVIF declaration after the original' );
+$bg_ext = '<div style="background:url(https://cdn.other.com/a.jpg)"></div>';
+wpst_assert( $bg_ext === $img_opt->rewrite_html_to_picture( $bg_ext ), 'External background URLs are left untouched' );
+
 // =========================================================================
 // TEST 6: WP Rocket Performance & Cache Suite
 // =========================================================================

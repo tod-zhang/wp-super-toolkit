@@ -875,7 +875,7 @@
 					const pct = st.total_images > 0 ? Math.round((st.optimized_images / st.total_images) * 100) : 100;
 					bar.style.width = pct + '%';
 					let line = '已完成 ' + (st.optimized_images || 0) + ' / ' + (st.total_images || 0) + ' 张图片（平均节省 ' + (st.percent_saved || 0) + '%）';
-					if (st.failed_images) line += '，' + st.failed_images + ' 张失败';
+					if (st.failed_images) line += '，' + st.failed_images + ' 张失败（可在媒体库重试）';
 					log.textContent = line;
 					if (!res.processed || !st.pending_images) {
 						break;

@@ -22,6 +22,18 @@ class WPST_Image_Optimizer {
 	 */
 	public WPST_Image_Engine $engine;
 
+	/** Option holding attachment IDs waiting for background optimization. */
+	const QUEUE_OPTION = 'wpst_image_opt_queue';
+
+	/** Option used as a lock so overlapping cron runs do not process the same queue. */
+	const QUEUE_LOCK_OPTION = 'wpst_image_opt_queue_lock';
+
+	/** Cron hook that drains the queue. */
+	const QUEUE_HOOK = 'wpst_image_opt_queue_run';
+
+	/** Option holding running library totals (avoids scanning every meta row). */
+	const STATS_OPTION = 'wpst_image_opt_stats';
+
 	/**
 	 * Constructor.
 	 *
@@ -42,6 +54,9 @@ class WPST_Image_Optimizer {
 		if ( ! empty( $settings['auto_optimize'] ) ) {
 			add_filter( 'wp_generate_attachment_metadata', array( $this, 'on_upload_generate_metadata' ), 20, 2 );
 		}
+
+		// Background queue worker (uploads are optimized asynchronously).
+		add_action( self::QUEUE_HOOK, array( $this, 'process_queue' ) );
 
 		// Clean up siblings and backups when an attachment is deleted.
 		add_action( 'delete_attachment', array( $this, 'on_delete_attachment' ) );
@@ -90,8 +105,106 @@ class WPST_Image_Optimizer {
 	 * @return array<string, mixed>
 	 */
 	public function on_upload_generate_metadata( array $metadata, int $attachment_id ): array {
-		$this->optimize_attachment( $attachment_id, $metadata );
-		return $metadata;
+		/**
+		 * Whether uploads are optimized in the background (WP-Cron) instead of during the upload request.
+		 *
+		 * @param bool $async Default true whenever WP-Cron is available.
+		 */
+		$async = (bool) apply_filters( 'wpst_image_optimize_async', function_exists( 'wp_schedule_single_event' ) );
+		if ( $async ) {
+			$this->enqueue( $attachment_id );
+			return $metadata;
+		}
+
+		$res = $this->optimize_attachment( $attachment_id, $metadata, null, false );
+		// Return the metadata with corrected dimensions/filesizes; WordPress saves it.
+		return isset( $res['metadata'] ) && is_array( $res['metadata'] ) ? $res['metadata'] : $metadata;
+	}
+
+	/**
+	 * Add an attachment to the background optimization queue and make sure a worker is scheduled.
+	 *
+	 * @param int $attachment_id Attachment ID.
+	 * @return void
+	 */
+	public function enqueue( int $attachment_id ): void {
+		$queue = $this->get_queue();
+		if ( ! in_array( $attachment_id, $queue, true ) ) {
+			$queue[] = $attachment_id;
+			update_option( self::QUEUE_OPTION, $queue, false );
+		}
+		$this->schedule_queue_run( 5 );
+	}
+
+	/**
+	 * Current queue of attachment IDs.
+	 *
+	 * @return array<int, int>
+	 */
+	public function get_queue(): array {
+		$queue = get_option( self::QUEUE_OPTION, array() );
+		return is_array( $queue ) ? array_values( array_unique( array_map( 'intval', $queue ) ) ) : array();
+	}
+
+	/**
+	 * Schedule a queue worker run if none is pending.
+	 *
+	 * @param int $delay Seconds from now.
+	 * @return void
+	 */
+	private function schedule_queue_run( int $delay ): void {
+		if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( self::QUEUE_HOOK ) ) {
+			return;
+		}
+		wp_schedule_single_event( time() + $delay, self::QUEUE_HOOK );
+	}
+
+	/**
+	 * WP-Cron worker: optimize queued attachments within a time budget, then reschedule if work remains.
+	 *
+	 * @param int $time_budget Seconds to spend in this run.
+	 * @return int Number of attachments processed.
+	 */
+	public function process_queue( int $time_budget = 20 ): int {
+		$lock = (int) get_option( self::QUEUE_LOCK_OPTION, 0 );
+		if ( $lock > 0 && ( time() - $lock ) < 120 ) {
+			return 0; // Another worker is running.
+		}
+		update_option( self::QUEUE_LOCK_OPTION, time(), false );
+
+		$started   = microtime( true );
+		$processed = 0;
+		try {
+			while ( ( microtime( true ) - $started ) < max( 1, $time_budget ) ) {
+				// Re-read each time: uploads may add IDs while this worker runs.
+				$queue = $this->get_queue();
+				if ( empty( $queue ) ) {
+					break;
+				}
+				$id = (int) array_shift( $queue );
+				update_option( self::QUEUE_OPTION, $queue, false );
+
+				$existing = get_post_meta( $id, '_wpst_image_opt_meta', true );
+				if ( is_array( $existing ) && 'optimized' === ( $existing['status'] ?? '' ) ) {
+					continue; // Already handled (e.g. by a bulk run).
+				}
+				if ( ! get_attached_file( $id ) ) {
+					continue; // Attachment deleted while queued.
+				}
+				$this->optimize_attachment( $id );
+				++$processed;
+			}
+		} finally {
+			update_option( self::QUEUE_LOCK_OPTION, 0, false );
+		}
+
+		if ( ! empty( $this->get_queue() ) ) {
+			$this->schedule_queue_run( 1 );
+		}
+		return $processed;
 	}
 
 	/**
@@ -100,15 +213,13 @@ class WPST_Image_Optimizer {
 	 * @param int                       $attachment_id Attachment ID.
 	 * @param array<string, mixed>|null $metadata      Optional metadata array.
 	 * @param string|null               $force_mode    Optional mode override.
+	 * @param bool                      $save_metadata Persist updated attachment metadata (false when the caller saves it, e.g. upload filter).
 	 * @return array<string, mixed>
 	 */
-	public function optimize_attachment( int $attachment_id, ?array $metadata = null, ?string $force_mode = null ): array {
+	public function optimize_attachment( int $attachment_id, ?array $metadata = null, ?string $force_mode = null, bool $save_metadata = true ): array {
 		$file = get_attached_file( $attachment_id );
 		if ( ! is_string( $file ) || '' === $file || ! file_exists( $file ) ) {
-			return array(
-				'success' => false,
-				'error'   => __( '未找到附件对应的本地图片文件。', 'wp-super-toolkit' ),
-			);
+			return $this->record_failure( $attachment_id, __( '未找到附件对应的本地图片文件。', 'wp-super-toolkit' ) );
 		}
 
 		$settings = $this->get_settings();
@@ -122,7 +233,7 @@ class WPST_Image_Optimizer {
 
 		$main_res = $this->engine->optimize_file( $file, $settings );
 		if ( empty( $main_res['success'] ) ) {
-			return $main_res;
+			return $this->record_failure( $attachment_id, (string) ( $main_res['error'] ?? __( '优化失败。', 'wp-super-toolkit' ) ) );
 		}
 
 		$total_orig = (int) $main_res['original_bytes'];
@@ -139,11 +250,27 @@ class WPST_Image_Optimizer {
 			}
 		}
 
+		// Keep attachment metadata in sync with what is now on disk.
+		$metadata_changed = false;
+		if ( is_array( $metadata ) ) {
+			if ( ! empty( $main_res['resized'] ) ) {
+				$metadata['width']  = (int) $main_res['width'];
+				$metadata['height'] = (int) $main_res['height'];
+				$metadata_changed   = true;
+			}
+			if ( isset( $metadata['filesize'] ) ) {
+				$metadata['filesize'] = (int) $main_res['optimized_bytes'];
+				$metadata_changed     = true;
+			}
+		}
+
 		if ( ! empty( $settings['optimize_thumbs'] ) && is_array( $metadata ) && ! empty( $metadata['sizes'] ) && is_array( $metadata['sizes'] ) ) {
 			$base_dir = dirname( $file );
 			$thumb_opts = $settings;
 			$thumb_opts['max_width']  = 0;
 			$thumb_opts['max_height'] = 0;
+			// Thumbnails are rebuilt from the original on restore, so they need no backup of their own.
+			$thumb_opts['backup_originals'] = false;
 
 			foreach ( $metadata['sizes'] as $size_name => $size_info ) {
 				if ( empty( $size_info['file'] ) ) {
@@ -161,11 +288,16 @@ class WPST_Image_Optimizer {
 					$total_webp += (int) $t_res['webp_bytes'];
 					$total_avif += (int) $t_res['avif_bytes'];
 					$thumbs[ $size_name ] = array(
-						'file'        => $thumb_file,
-						'backup_path' => $t_res['backup_path'],
-						'webp'        => ! empty( $t_res['webp_path'] ),
-						'avif'        => ! empty( $t_res['avif_path'] ),
+						'file'   => $thumb_file,
+						'width'  => (int) ( $size_info['width'] ?? 0 ),
+						'height' => (int) ( $size_info['height'] ?? 0 ),
+						'webp'   => ! empty( $t_res['webp_path'] ),
+						'avif'   => ! empty( $t_res['avif_path'] ),
 					);
+					if ( isset( $metadata['sizes'][ $size_name ]['filesize'] ) ) {
+						$metadata['sizes'][ $size_name ]['filesize'] = (int) $t_res['optimized_bytes'];
+						$metadata_changed                            = true;
+					}
 				}
 			}
 		}
@@ -193,8 +325,37 @@ class WPST_Image_Optimizer {
 			'optimized_at'    => function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' ),
 		);
 
-		update_post_meta( $attachment_id, '_wpst_image_opt_meta', $record );
-		return array_merge( array( 'success' => true ), $record );
+		$this->write_record( $attachment_id, $record );
+
+		if ( $metadata_changed && $save_metadata && function_exists( 'wp_update_attachment_metadata' ) ) {
+			wp_update_attachment_metadata( $attachment_id, $metadata );
+		}
+
+		return array_merge( array( 'success' => true, 'metadata' => $metadata ), $record );
+	}
+
+	/**
+	 * Store a failed optimization so bulk runs skip it instead of retrying forever.
+	 *
+	 * The Media Library shows the error with a retry button; retrying overwrites this record.
+	 *
+	 * @param int    $attachment_id Attachment ID.
+	 * @param string $error         Error message.
+	 * @return array<string, mixed>
+	 */
+	private function record_failure( int $attachment_id, string $error ): array {
+		$this->write_record(
+			$attachment_id,
+			array(
+				'status'       => 'failed',
+				'error'        => $error,
+				'optimized_at' => function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		return array(
+			'success' => false,
+			'error'   => $error,
+		);
 	}
 
 	/**
@@ -213,13 +374,20 @@ class WPST_Image_Optimizer {
 		$ok = $this->engine->restore_file( $file, (string) ( $meta['backup_path'] ?? '' ) );
 		if ( ! empty( $meta['thumbs'] ) && is_array( $meta['thumbs'] ) ) {
 			foreach ( $meta['thumbs'] as $t ) {
-				if ( ! empty( $t['file'] ) ) {
-					$this->engine->restore_file( (string) $t['file'], (string) ( $t['backup_path'] ?? '' ) );
+				if ( empty( $t['file'] ) ) {
+					continue;
+				}
+				$thumb_backup = (string) ( $t['backup_path'] ?? '' );
+				// Removes .webp/.avif siblings; restores from a per-thumbnail backup if an older record has one.
+				$thumb_ok = $this->engine->restore_file( (string) $t['file'], $thumb_backup );
+				if ( ! $thumb_ok && $ok && ! empty( $t['width'] ) && ! empty( $t['height'] ) ) {
+					// Rebuild the thumbnail from the restored original at its exact recorded size.
+					$this->engine->regenerate_size( $file, (string) $t['file'], (int) $t['width'], (int) $t['height'], true );
 				}
 			}
 		}
 
-		delete_post_meta( $attachment_id, '_wpst_image_opt_meta' );
+		$this->remove_record( $attachment_id );
 		return $ok;
 	}
 
@@ -237,6 +405,7 @@ class WPST_Image_Optimizer {
 			@unlink( $file . '.avif' );
 		}
 		if ( is_array( $meta ) ) {
+			$this->stats_apply( $meta, -1 );
 			if ( ! empty( $meta['backup_path'] ) && file_exists( (string) $meta['backup_path'] ) ) {
 				@unlink( (string) $meta['backup_path'] );
 			}
@@ -255,6 +424,105 @@ class WPST_Image_Optimizer {
 	}
 
 	/**
+	 * Save an optimization record and update the running totals.
+	 *
+	 * @param int                  $attachment_id Attachment ID.
+	 * @param array<string, mixed> $record        Record.
+	 * @return void
+	 */
+	private function write_record( int $attachment_id, array $record ): void {
+		$this->get_stats_counters(); // Make sure totals exist before the new row lands (avoids double counting).
+		$old = get_post_meta( $attachment_id, '_wpst_image_opt_meta', true );
+		update_post_meta( $attachment_id, '_wpst_image_opt_meta', $record );
+		if ( is_array( $old ) ) {
+			$this->stats_apply( $old, -1 );
+		}
+		$this->stats_apply( $record, 1 );
+	}
+
+	/**
+	 * Delete an optimization record and update the running totals.
+	 *
+	 * @param int $attachment_id Attachment ID.
+	 * @return void
+	 */
+	private function remove_record( int $attachment_id ): void {
+		$this->get_stats_counters();
+		$old = get_post_meta( $attachment_id, '_wpst_image_opt_meta', true );
+		delete_post_meta( $attachment_id, '_wpst_image_opt_meta' );
+		if ( is_array( $old ) ) {
+			$this->stats_apply( $old, -1 );
+		}
+	}
+
+	/**
+	 * Add (+1) or subtract (-1) one record from the running totals.
+	 *
+	 * @param array<string, mixed> $record Record.
+	 * @param int                  $sign   +1 or -1.
+	 * @return void
+	 */
+	private function stats_apply( array $record, int $sign ): void {
+		$c      = $this->get_stats_counters();
+		$status = (string) ( $record['status'] ?? '' );
+		if ( 'optimized' === $status ) {
+			$c['optimized']      += $sign;
+			$c['original_bytes'] += $sign * (int) ( $record['original_bytes'] ?? 0 );
+			$c['saved_bytes']    += $sign * (int) ( $record['saved_bytes'] ?? 0 );
+			$c['webp']           += ! empty( $record['has_webp'] ) ? $sign : 0;
+			$c['avif']           += ! empty( $record['has_avif'] ) ? $sign : 0;
+		} elseif ( 'failed' === $status ) {
+			$c['failed'] += $sign;
+		} else {
+			return;
+		}
+		foreach ( $c as $k => $v ) {
+			$c[ $k ] = max( 0, (int) $v );
+		}
+		update_option( self::STATS_OPTION, $c, false );
+	}
+
+	/**
+	 * Running totals; rebuilt from post meta once when missing.
+	 *
+	 * @param bool $rebuild Force a full rescan.
+	 * @return array<string, int>
+	 */
+	public function get_stats_counters( bool $rebuild = false ): array {
+		$keys = array( 'optimized', 'failed', 'original_bytes', 'saved_bytes', 'webp', 'avif' );
+		$c    = $rebuild ? null : get_option( self::STATS_OPTION, null );
+		if ( is_array( $c ) ) {
+			return array_merge( array_fill_keys( $keys, 0 ), array_map( 'intval', $c ) );
+		}
+
+		global $wpdb;
+		$c    = array_fill_keys( $keys, 0 );
+		$rows = $wpdb->get_results(
+			"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_wpst_image_opt_meta'",
+			ARRAY_A
+		);
+		if ( is_array( $rows ) ) {
+			foreach ( $rows as $row ) {
+				$m = maybe_unserialize( $row['meta_value'] );
+				if ( ! is_array( $m ) ) {
+					continue;
+				}
+				if ( 'failed' === ( $m['status'] ?? '' ) ) {
+					++$c['failed'];
+				} elseif ( 'optimized' === ( $m['status'] ?? '' ) ) {
+					++$c['optimized'];
+					$c['original_bytes'] += (int) ( $m['original_bytes'] ?? 0 );
+					$c['saved_bytes']    += (int) ( $m['saved_bytes'] ?? 0 );
+					$c['webp']           += ! empty( $m['has_webp'] ) ? 1 : 0;
+					$c['avif']           += ! empty( $m['has_avif'] ) ? 1 : 0;
+				}
+			}
+		}
+		update_option( self::STATS_OPTION, $c, false );
+		return $c;
+	}
+
+	/**
 	 * Compute global Media Library optimization summary statistics.
 	 *
 	 * @return array<string, mixed>
@@ -267,38 +535,20 @@ class WPST_Image_Optimizer {
 			   AND post_mime_type IN ('image/jpeg','image/jpg','image/png','image/webp')"
 		);
 
-		$rows = $wpdb->get_results(
-			"SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_wpst_image_opt_meta'",
-			ARRAY_A
-		);
+		$c = $this->get_stats_counters();
 
-		$optimized_count = 0;
-		$orig_total      = 0;
-		$saved_total     = 0;
-		$webp_count      = 0;
-		$avif_count      = 0;
-
-		if ( is_array( $rows ) ) {
-			foreach ( $rows as $row ) {
-				$m = maybe_unserialize( $row['meta_value'] );
-				if ( is_array( $m ) && ( $m['status'] ?? '' ) === 'optimized' ) {
-					++$optimized_count;
-					$orig_total  += (int) ( $m['original_bytes'] ?? 0 );
-					$saved_total += (int) ( $m['saved_bytes'] ?? 0 );
-					if ( ! empty( $m['has_webp'] ) ) {
-						++$webp_count;
-					}
-					if ( ! empty( $m['has_avif'] ) ) {
-						++$avif_count;
-					}
-				}
-			}
-		}
+		$optimized_count = (int) $c['optimized'];
+		$failed_count    = (int) $c['failed'];
+		$orig_total      = (int) $c['original_bytes'];
+		$saved_total     = (int) $c['saved_bytes'];
+		$webp_count      = (int) $c['webp'];
+		$avif_count      = (int) $c['avif'];
 
 		return array(
 			'total_images'     => $total_images,
 			'optimized_images' => $optimized_count,
-			'pending_images'   => max( 0, $total_images - $optimized_count ),
+			'failed_images'    => $failed_count,
+			'pending_images'   => max( 0, $total_images - $optimized_count - $failed_count ),
 			'original_bytes'   => $orig_total,
 			'saved_bytes'      => $saved_total,
 			'percent_saved'    => $orig_total > 0 ? round( ( $saved_total / $orig_total ) * 100, 1 ) : 0.0,
@@ -330,8 +580,17 @@ class WPST_Image_Optimizer {
 		);
 
 		$results = array();
+		if ( is_array( $ids ) && empty( $ids ) ) {
+			// Library fully processed: re-sync running totals with the real rows once.
+			$this->get_stats_counters( true );
+		}
 		if ( is_array( $ids ) ) {
+			$queued = $this->get_queue();
 			foreach ( $ids as $att_id ) {
+				if ( in_array( (int) $att_id, $queued, true ) ) {
+					// Will be handled by the background worker; drop it from the queue to avoid double work.
+					update_option( self::QUEUE_OPTION, array_values( array_diff( $this->get_queue(), array( (int) $att_id ) ) ), false );
+				}
 				$res       = $this->optimize_attachment( (int) $att_id );
 				$results[] = array(
 					'id'            => (int) $att_id,
@@ -371,7 +630,7 @@ class WPST_Image_Optimizer {
 	 */
 	public function rewrite_html_to_picture( string $html, ?array $uploads = null ): string {
 		$settings = $this->get_settings();
-		if ( 'picture' !== $settings['delivery_mode'] || '' === $html || stripos( $html, '<img' ) === false ) {
+		if ( 'picture' !== $settings['delivery_mode'] || '' === $html || ( stripos( $html, '<img' ) === false && stripos( $html, 'url(' ) === false ) ) {
 			return $html;
 		}
 
@@ -413,7 +672,11 @@ class WPST_Image_Optimizer {
 					}
 				}
 
-				if ( ! preg_match( '/\bsrc=["\']([^"\']+)["\']/i', $img, $sm ) ) {
+				// Lazy-load plugins keep the real URL in data-src / data-srcset and a placeholder in src.
+				$lazy = false;
+				if ( preg_match( '/\sdata-(?:lazy-)?src=["\']([^"\']+)["\']/i', $img, $sm ) ) {
+					$lazy = true;
+				} elseif ( ! preg_match( '/\ssrc=["\']([^"\']+)["\']/i', $img, $sm ) ) {
 					return $img;
 				}
 				$src = $sm[1];
@@ -438,22 +701,27 @@ class WPST_Image_Optimizer {
 				}
 
 				$orig_srcset = '';
-				if ( preg_match( '/\bsrcset=["\']([^"\']+)["\']/i', $img, $ssm ) ) {
+				if ( preg_match( '/\sdata-(?:lazy-)?srcset=["\']([^"\']+)["\']/i', $img, $ssm ) ) {
+					$orig_srcset = $ssm[1];
+					$lazy        = true;
+				} elseif ( preg_match( '/\ssrcset=["\']([^"\']+)["\']/i', $img, $ssm ) ) {
 					$orig_srcset = $ssm[1];
 				}
+				// Lazy loaders swap data-srcset → srcset on <source> too; native/eager images use srcset directly.
+				$srcset_attr = $lazy ? 'data-srcset' : 'srcset';
 
 				$sources = '';
 				if ( $has_avif ) {
 					$avif_srcset = '' !== $orig_srcset
 						? $this->convert_srcset_extension( $orig_srcset, '.avif', $baseurl, $basedir )
 						: $clean_src . '.avif';
-					$sources    .= '<source type="image/avif" srcset="' . esc_attr( $avif_srcset ) . '"' . $sizes_attr . '>';
+					$sources    .= '<source type="image/avif" ' . $srcset_attr . '="' . esc_attr( $avif_srcset ) . '"' . $sizes_attr . '>';
 				}
 				if ( $has_webp ) {
 					$webp_srcset = '' !== $orig_srcset
 						? $this->convert_srcset_extension( $orig_srcset, '.webp', $baseurl, $basedir )
 						: $clean_src . '.webp';
-					$sources    .= '<source type="image/webp" srcset="' . esc_attr( $webp_srcset ) . '"' . $sizes_attr . '>';
+					$sources    .= '<source type="image/webp" ' . $srcset_attr . '="' . esc_attr( $webp_srcset ) . '"' . $sizes_attr . '>';
 				}
 
 				return '<picture class="wpst-picture">' . $sources . $img . '</picture>';
@@ -465,7 +733,68 @@ class WPST_Image_Optimizer {
 			$html = strtr( $html, $protected );
 		}
 
+		if ( stripos( $html, 'url(' ) !== false ) {
+			$html = $this->rewrite_inline_backgrounds( $html, $baseurl, $basedir );
+		}
+
 		return $html;
+	}
+
+	/**
+	 * Add AVIF/WebP alternatives to inline `style="background…: url(…)"` declarations via image-set().
+	 *
+	 * The original declaration is kept first; browsers that understand `image-set()` with
+	 * `type()` use the next-gen file, older browsers ignore the extra declaration.
+	 *
+	 * @param string $html    HTML.
+	 * @param string $baseurl Uploads base URL.
+	 * @param string $basedir Uploads base dir.
+	 * @return string
+	 */
+	private function rewrite_inline_backgrounds( string $html, string $baseurl, string $basedir ): string {
+		return (string) preg_replace_callback(
+			'/\sstyle=(["\'])(.*?)\1/is',
+			function ( array $m ) use ( $baseurl, $basedir ): string {
+				$quote = $m[1];
+				$style = $m[2];
+				if ( stripos( $style, 'url(' ) === false || stripos( $style, 'image-set' ) !== false ) {
+					return $m[0];
+				}
+				$extra = '';
+				if ( preg_match_all( '/background(?:-image)?\s*:[^;]*?url\(\s*(?:&quot;|&#039;|["\'])?([^"\'()&]+?\.(?:jpe?g|png))(?:&quot;|&#039;|["\'])?\s*\)/i', $style, $all, PREG_SET_ORDER ) ) {
+					foreach ( $all as $bm ) {
+						$url = $bm[1];
+						if ( ! str_starts_with( $url, $baseurl ) ) {
+							continue;
+						}
+						$disk = $basedir . substr( $url, strlen( $baseurl ) );
+						$set  = array();
+						if ( file_exists( $disk . '.avif' ) ) {
+							$set[] = 'url(' . $url . '.avif) type("image/avif")';
+						}
+						if ( file_exists( $disk . '.webp' ) ) {
+							$set[] = 'url(' . $url . '.webp) type("image/webp")';
+						}
+						if ( empty( $set ) ) {
+							continue;
+						}
+						$orig_type = preg_match( '/\.png$/i', $url ) ? 'image/png' : 'image/jpeg';
+						$set[]     = 'url(' . $url . ') type("' . $orig_type . '")';
+						$extra    .= 'background-image:image-set(' . implode( ', ', $set ) . ');';
+						break; // One background per element.
+					}
+				}
+				if ( '' === $extra ) {
+					return $m[0];
+				}
+				if ( '"' === $quote ) {
+					$extra = str_replace( '"', "'", $extra );
+				}
+				$style = rtrim( trim( $style ), ';' ) . ';' . $extra;
+				return ' style=' . $quote . $style . $quote;
+			},
+			$html
+		);
 	}
 
 	/**
@@ -602,6 +931,14 @@ NGINX;
 			echo ! empty( $meta['has_avif'] ) ? '<span style="color:#00a32a;">AVIF ✓</span>' : '';
 			echo '</small><br>';
 			echo '<button type="button" class="button button-small wpst-restore-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '恢复原图', 'wp-super-toolkit' ) . '</button>';
+			echo '</div>';
+		} elseif ( ! is_array( $meta ) && in_array( $attachment_id, $this->get_queue(), true ) ) {
+			echo '<span style="color:#996800;">' . esc_html__( '排队优化中…', 'wp-super-toolkit' ) . '</span>';
+		} elseif ( is_array( $meta ) && ( $meta['status'] ?? '' ) === 'failed' ) {
+			echo '<div class="wpst-media-stat">';
+			echo '<span style="color:#d63638;">' . esc_html__( '优化失败', 'wp-super-toolkit' ) . '</span><br>';
+			echo '<small>' . esc_html( (string) ( $meta['error'] ?? '' ) ) . '</small><br>';
+			echo '<button type="button" class="button button-small wpst-opt-single-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '重试', 'wp-super-toolkit' ) . '</button>';
 			echo '</div>';
 		} else {
 			echo '<button type="button" class="button button-small wpst-opt-single-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '立即优化', 'wp-super-toolkit' ) . '</button>';
