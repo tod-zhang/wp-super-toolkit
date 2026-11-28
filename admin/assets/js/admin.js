@@ -1073,4 +1073,26 @@
 			});
 		});
 	}
+
+	/* ------------------------------------------------------------------
+	 * 11. Security: unlock every locked IP
+	 * ------------------------------------------------------------------ */
+
+	const unlockBtn = document.getElementById('wpst-sec-unlock-all');
+	if (unlockBtn) {
+		unlockBtn.addEventListener('click', async function () {
+			await withBusy(unlockBtn, async function () {
+				try {
+					const res = await ajaxCall('wpst_security_action', { op: 'unlock_all' });
+					const countEl = document.getElementById('wpst-sec-lock-count');
+					const listEl = document.getElementById('wpst-sec-lock-list');
+					if (countEl) countEl.textContent = '0';
+					if (listEl) listEl.textContent = '目前没有被封锁的 IP。';
+					toast(res.message || '已全部解锁');
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
 })();

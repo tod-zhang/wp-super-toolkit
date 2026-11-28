@@ -39,6 +39,8 @@ $options_to_delete = array(
 	'wpst_image_bulk_lock',
 	'wpst_af_bulk_state',
 	'wpst_af_bulk_lock',
+	'wpst_security_settings',
+	'wpst_security_login_log',
 );
 
 foreach ( $options_to_delete as $option_name ) {
@@ -46,6 +48,9 @@ foreach ( $options_to_delete as $option_name ) {
 }
 if ( function_exists( 'delete_post_meta_by_key' ) ) {
 	delete_post_meta_by_key( '_wpst_af_no_image' );
+}
+if ( function_exists( 'delete_metadata' ) ) {
+	delete_metadata( 'user', 0, 'wpst_known_login_ips', '', true );
 }
 if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
 	wp_clear_scheduled_hook( 'wpst_image_bulk_run' );

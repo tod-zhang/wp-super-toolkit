@@ -47,6 +47,7 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
 		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
+		add_action( 'wp_ajax_wpst_security_action', array( $this, 'ajax_security_action' ) );
 	}
 
 	/**
@@ -72,6 +73,7 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
 			'wp-super-toolkit-images'      => __( '图片优化', 'wp-super-toolkit' ),
 			'wp-super-toolkit-performance' => __( '性能与缓存', 'wp-super-toolkit' ),
+			'wp-super-toolkit-security'    => __( '安全防护', 'wp-super-toolkit' ),
 			'wp-super-toolkit-settings'    => __( '设置与更新', 'wp-super-toolkit' ),
 		);
 
@@ -199,6 +201,7 @@ class WPST_Admin {
 			'wp-super-toolkit-content'     => 'content',
 			'wp-super-toolkit-images'      => 'images',
 			'wp-super-toolkit-performance' => 'performance',
+			'wp-super-toolkit-security'    => 'security',
 			'wp-super-toolkit-settings'    => 'settings',
 		);
 		return $map[ $page ] ?? 'overview';
@@ -232,6 +235,13 @@ class WPST_Admin {
 		$auto_feat_settings = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->get_settings() : get_option( 'wpst_auto_featured_settings', array() );
 		$img_opt_settings   = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_settings() : get_option( 'wpst_image_optimizer_settings', array() );
 		$perf_settings      = get_option( 'wpst_performance_settings', array() );
+		$sec_module         = $loader->modules['security'] ?? null;
+		if ( null === $sec_module ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/security/class-wpst-security.php';
+		}
+		$sec_settings  = null !== $sec_module ? $sec_module->get_settings() : array_merge( WPST_Security::defaults(), (array) get_option( WPST_Security::OPTION, array() ) );
+		$sec_lockouts  = null !== $sec_module ? $sec_module->get_lockouts() : array();
+		$sec_client_ip = null !== $sec_module ? $sec_module->get_client_ip() : (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
 
 		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
 		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
@@ -277,16 +287,29 @@ class WPST_Admin {
 			'auto_featured' => 'wpst_auto_featured_settings',
 			'image_opt'     => 'wpst_image_optimizer_settings',
 			'performance'   => 'wpst_performance_settings',
+			'security'      => 'wpst_security_settings',
 		);
 
 		if ( ! isset( $option_map[ $group ] ) ) {
 			wp_send_json_error( array( 'message' => __( '未知的配置分组。', 'wp-super-toolkit' ) ), 400 );
 		}
 
+		if ( 'security' === $group ) {
+			$data = $this->sanitize_security_settings( $data );
+		}
+
 		$opt_name = $option_map[ $group ];
 		$existing = get_option( $opt_name, array() );
 		$merged   = array_merge( is_array( $existing ) ? $existing : array(), $data );
 		update_option( $opt_name, $merged );
+
+		// Static cache hits are served without WordPress, so the drop-in config carries the security headers.
+		if ( in_array( $group, array( 'security', 'modules' ), true ) && isset( $this->loader->modules['page_cache'] ) ) {
+			if ( 'modules' === $group && empty( $merged['security'] ) && isset( $this->loader->modules['security'] ) ) {
+				remove_filter( 'wpst_cached_page_headers', array( $this->loader->modules['security'], 'filter_cached_page_headers' ) );
+			}
+			$this->loader->modules['page_cache']->write_config_file();
+		}
 
 		if ( 'general' === $group && isset( $this->loader->modules['github_updater'] ) ) {
 			$this->loader->modules['github_updater']->clear_cache();
@@ -318,6 +341,53 @@ class WPST_Admin {
 				'htaccess' => $htaccess ?? null,
 			)
 		);
+	}
+
+	/**
+	 * Clamp and whitelist Security settings before saving.
+	 *
+	 * @param array $data Raw settings from the form.
+	 * @return array
+	 */
+	private function sanitize_security_settings( array $data ): array {
+		$ranges = array(
+			'login_limit_attempts'  => array( 1, 100 ),
+			'login_limit_window'    => array( 1, 1440 ),
+			'login_lockout_minutes' => array( 1, 10080 ),
+			'hsts_max_age_days'     => array( 1, 730 ),
+		);
+		foreach ( $ranges as $key => $range ) {
+			if ( isset( $data[ $key ] ) ) {
+				$data[ $key ] = min( $range[1], max( $range[0], (int) $data[ $key ] ) );
+			}
+		}
+		if ( isset( $data['ip_source'] ) && ! in_array( $data['ip_source'], array( 'remote_addr', 'cf', 'xff', 'x_real_ip' ), true ) ) {
+			$data['ip_source'] = 'remote_addr';
+		}
+		if ( isset( $data['login_limit_whitelist'] ) ) {
+			$lines = preg_split( '/[\s,]+/', (string) $data['login_limit_whitelist'] ) ?: array();
+			$lines = array_filter( array_map( static fn( $l ) => preg_replace( '/[^0-9a-fA-F:.\/]/', '', (string) $l ), $lines ) );
+			$data['login_limit_whitelist'] = implode( "\n", array_unique( $lines ) );
+		}
+		return $data;
+	}
+
+	/**
+	 * AJAX: Security actions (unlock all locked IPs).
+	 *
+	 * @return void
+	 */
+	public function ajax_security_action(): void {
+		$this->verify_ajax();
+		if ( ! isset( $this->loader->modules['security'] ) ) {
+			wp_send_json_error( array( 'message' => __( '安全防护模块未启用。', 'wp-super-toolkit' ) ) );
+		}
+		$op = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
+		if ( 'unlock_all' === $op ) {
+			$count = $this->loader->modules['security']->unlock_all();
+			wp_send_json_success( array( 'message' => sprintf( __( '已解锁 %d 个 IP，并清空所有失败记录。', 'wp-super-toolkit' ), $count ) ) );
+		}
+		wp_send_json_error( array( 'message' => __( '未知的操作。', 'wp-super-toolkit' ) ) );
 	}
 
 	/**

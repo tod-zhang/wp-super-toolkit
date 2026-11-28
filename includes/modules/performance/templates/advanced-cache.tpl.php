@@ -4,7 +4,7 @@
  *
  * Served before WordPress loads the database for sub-2ms static HTML delivery.
  *
- * WPST_DROPIN_VERSION 2
+ * WPST_DROPIN_VERSION 3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -117,6 +117,22 @@ define( 'WP_SUPER_TOOLKIT_ADVANCED_CACHE', true );
 	header( 'ETag: ' . $etag );
 	// Browsers may keep the page but must revalidate (cheap 304) so purges show up immediately.
 	header( 'Cache-Control: no-cache' );
+
+	// Security headers configured in the Security module (WordPress is not loaded on a HIT).
+	$extra = is_array( $config['extra_headers'] ?? null ) ? $config['extra_headers'] : array();
+	$extra_sets = array( is_array( $extra['always'] ?? null ) ? $extra['always'] : array() );
+	if ( $https ) {
+		$extra_sets[] = is_array( $extra['https'] ?? null ) ? $extra['https'] : array();
+	}
+	foreach ( $extra_sets as $set ) {
+		foreach ( $set as $h_name => $h_value ) {
+			$h_name  = (string) preg_replace( '/[^A-Za-z0-9\-]/', '', (string) $h_name );
+			$h_value = str_replace( array( "\r", "\n" ), '', (string) $h_value );
+			if ( '' !== $h_name ) {
+				header( $h_name . ': ' . $h_value );
+			}
+		}
+	}
 
 	// Conditional request: answer 304 Not Modified without a body.
 	$inm = trim( (string) ( $_SERVER['HTTP_IF_NONE_MATCH'] ?? '' ) );

@@ -264,6 +264,7 @@ class WPST_Installer {
 				'auto_featured_image' => true,
 				'image_optimizer'     => true,
 				'performance'         => true,
+				'security'            => true,
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall' => false,

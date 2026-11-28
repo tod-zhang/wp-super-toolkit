@@ -169,6 +169,14 @@ class WPST_Loader {
 			$this->modules['heartbeat']      = $heartbeat;
 		}
 
+		// 7. Basic Security hardening (risky options ship off by default).
+		if ( ! empty( $enabled['security'] ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/security/class-wpst-security.php';
+			$security = new WPST_Security();
+			$security->init();
+			$this->modules['security'] = $security;
+		}
+
 		// Native GitHub Releases One-Click Auto-Updater.
 		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
 			$updater = new WPST_GitHub_Updater();
@@ -236,6 +244,7 @@ class WPST_Loader {
 			'auto_featured_image' => true,
 			'image_optimizer'     => true,
 			'performance'         => true,
+			'security'            => true,
 		);
 		$saved = get_option( 'wpst_modules_settings', array() );
 		if ( ! is_array( $saved ) ) {

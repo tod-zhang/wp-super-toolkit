@@ -16,7 +16,7 @@ class WPST_Page_Cache {
 	/**
 	 * Drop-in template revision; bump when templates/advanced-cache.tpl.php changes.
 	 */
-	public const DROPIN_VERSION = '2';
+	public const DROPIN_VERSION = '3';
 
 	/**
 	 * Transient key holding cached directory stats.
@@ -229,6 +229,9 @@ class WPST_Page_Cache {
 		);
 
 		$cfg['excluded_cookies'] = $this->get_bypass_cookies();
+		// Headers the drop-in adds on a cache HIT (security headers; WordPress is not loaded then).
+		$extra_headers        = apply_filters( 'wpst_cached_page_headers', array() );
+		$cfg['extra_headers'] = is_array( $extra_headers ) ? $extra_headers : array();
 
 		@file_put_contents( $root . '/.htaccess', $this->get_cache_dir_htaccess() );
 

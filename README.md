@@ -2,7 +2,7 @@
 
 一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 六大核心模块
+## 七大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -35,6 +35,11 @@
    - JS 压缩、Defer JS、**Delay JS Execution**（延迟执行 JS 直到用户首次交互）。
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
+
+7. **基础安全防护（Security）**
+   - 默认开启（不影响访客）：隐藏 WordPress 版本号、模糊登录错误提示、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`。
+   - 默认关闭（按需开启，后台带风险提示）：限制登录尝试次数（默认同一 IP 30 分钟内失败 10 次封锁 30 分钟，支持 IP/网段白名单、Cloudflare/反向代理 IP 来源与一键解锁）、防止用户名枚举（`?author=N`、REST `/wp/v2/users`、用户站点地图、oEmbed 作者）、停用 XML-RPC、`X-Frame-Options: SAMEORIGIN`、HSTS、管理员新 IP 登录邮件通知。
+   - 安全响应头同样作用于静态缓存命中的页面。
 
 ## 旧站平滑切换指南（零迁移）
 

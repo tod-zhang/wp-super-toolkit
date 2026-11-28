@@ -20,6 +20,7 @@ $tabs = array(
 	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图', 'icon' => 'file', 'modules' => array( 'last_modified', 'auto_featured_image' ) ),
 	'images'      => array( 'slug' => 'wp-super-toolkit-images', 'label' => '图片优化', 'icon' => 'image', 'modules' => array( 'image_optimizer' ) ),
 	'performance' => array( 'slug' => 'wp-super-toolkit-performance', 'label' => '性能与缓存', 'icon' => 'zap', 'modules' => array( 'performance' ) ),
+	'security'    => array( 'slug' => 'wp-super-toolkit-security', 'label' => '安全防护', 'icon' => 'shield', 'modules' => array( 'security' ) ),
 	'settings'    => array( 'slug' => 'wp-super-toolkit-settings', 'label' => '设置与更新', 'icon' => 'sliders', 'modules' => array() ),
 );
 
@@ -117,7 +118,7 @@ $img_pct   = $img_total > 0 ? (int) round( $img_done / $img_total * 100 ) : 0;
 
 $nav_sections = array(
 	''     => array( 'overview' ),
-	'功能模块' => array( 'snippets', 'redirection', 'content', 'images', 'performance' ),
+	'功能模块' => array( 'snippets', 'redirection', 'content', 'images', 'performance', 'security' ),
 	'系统'   => array( 'settings' ),
 );
 ?>
@@ -170,7 +171,7 @@ $nav_sections = array(
 	</aside>
 
 	<main class="wpst-main">
-		<div class="wpst-container <?php echo 'performance' === $active_tab || 'content' === $active_tab || 'images' === $active_tab || 'settings' === $active_tab ? 'is-narrow' : ''; ?>">
+		<div class="wpst-container <?php echo 'performance' === $active_tab || 'security' === $active_tab || 'content' === $active_tab || 'images' === $active_tab || 'settings' === $active_tab ? 'is-narrow' : ''; ?>">
 		<hr class="wp-header-end" />
 
 	<?php if ( 'overview' === $active_tab ) : ?>
@@ -257,6 +258,7 @@ $nav_sections = array(
 						'auto_featured_image' => array( 'title' => '自动特色图', 'icon' => 'image', 'tab' => 'content', 'desc' => '未设置特色图时自动提取正文第一张图片，支持一键批量补全历史文章。' ),
 						'image_optimizer'     => array( 'title' => '图片优化', 'icon' => 'image', 'tab' => 'images', 'desc' => '本地智能压缩，自动生成 WebP / AVIF，可备份并一键还原原图。' ),
 						'performance'         => array( 'title' => '性能与缓存', 'icon' => 'zap', 'tab' => 'performance', 'desc' => '静态页面缓存、CSS/JS 优化、延迟 JS、懒加载与数据库清理。' ),
+						'security'            => array( 'title' => '安全防护', 'icon' => 'shield', 'tab' => 'security', 'desc' => '隐藏版本号、模糊登录错误、安全响应头；登录次数限制等进阶防护可按需开启。' ),
 					);
 					foreach ( $module_cards as $mkey => $card ) :
 						if ( ! isset( $tabs[ $card['tab'] ] ) ) {
@@ -775,6 +777,111 @@ $nav_sections = array(
 			</div>
 		</details>
 		<?php endif; ?>
+
+	<?php elseif ( 'security' === $active_tab ) : ?>
+
+		<header class="wpst-page-head">
+			<div>
+				<h1 class="wpst-title">安全防护</h1>
+				<p class="wpst-lead">基础安全加固。可能影响访客或网站功能的选项默认关闭，并标有 ⚠ 提醒。</p>
+			</div>
+		</header>
+
+		<?php if ( empty( $modules_settings['security'] ) ) : ?>
+			<div class="wpst-alert is-warning" role="status">
+				<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+				<span>安全防护模块目前已停用，以下设置不会生效。</span>
+				<a href="<?php echo esc_url( $page_url( 'overview' ) ); ?>">前往总览开启</a>
+			</div>
+		<?php endif; ?>
+
+		<form class="wpst-settings-form" data-group="security">
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>基础加固</h2>
+					<p>不影响访客，建议保持开启。</p>
+				</div>
+				<?php $wpst_toggle_row( 'hide_wp_version', ! empty( $sec_settings['hide_wp_version'] ), '隐藏 WordPress 版本号', '移除页面中的 generator 标签，以及 CSS/JS 网址里等于 WordPress 版本的 <code>ver=</code> 参数（插件与主题自己的版本号保留，不影响缓存刷新）。' ); ?>
+				<?php $wpst_toggle_row( 'generic_login_errors', ! empty( $sec_settings['generic_login_errors'] ), '模糊登录错误提示', '登录失败时统一显示“用户名或密码不正确”，不再透露账号是否存在。' ); ?>
+				<?php $wpst_toggle_row( 'header_nosniff', ! empty( $sec_settings['header_nosniff'] ), '禁止浏览器猜测文件类型', '发送 <code>X-Content-Type-Options: nosniff</code>。' ); ?>
+				<?php $wpst_toggle_row( 'header_referrer_policy', ! empty( $sec_settings['header_referrer_policy'] ), '来源信息保护', '发送 <code>Referrer-Policy: strict-origin-when-cross-origin</code>：跳转到其他网站时只带上域名，不带完整网址。' ); ?>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>限制登录尝试次数</h2>
+					<p>同一 IP 在时间窗口内登录失败达到次数后会被暂时封锁，期间即使密码正确也无法登录。同时适用于 xmlrpc.php 的登录。</p>
+				</div>
+				<?php $wpst_toggle_row( 'login_limit', ! empty( $sec_settings['login_limit'] ), '启用登录次数限制', '', '', '设置过严可能把真实用户或您自己锁在外面。被锁时可在下方“解锁全部”，或把自己的 IP 加入白名单。' ); ?>
+				<div data-wpst-depends="login_limit">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-sec-att">失败次数上限</label><span>在下面的时间窗口内累计达到此次数即封锁。</span></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-sec-att" name="login_limit_attempts" min="1" max="100" class="wpst-input is-num" value="<?php echo esc_attr( (string) $sec_settings['login_limit_attempts'] ); ?>" /><span>次</span></div>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-sec-win">时间窗口</label></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-sec-win" name="login_limit_window" min="1" max="1440" class="wpst-input is-num" value="<?php echo esc_attr( (string) $sec_settings['login_limit_window'] ); ?>" /><span>分钟</span></div>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-sec-lock">封锁时长</label></div>
+						<div class="wpst-input-unit"><input type="number" id="wpst-sec-lock" name="login_lockout_minutes" min="1" max="10080" class="wpst-input is-num" value="<?php echo esc_attr( (string) $sec_settings['login_lockout_minutes'] ); ?>" /><span>分钟</span></div>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-sec-wl">IP 白名单</label><span>每行一个 IP 或网段（如 <code>203.0.113.0/24</code>），白名单内的 IP 永不封锁。您当前的 IP：<code><?php echo esc_html( '' !== $sec_client_ip ? $sec_client_ip : '未知' ); ?></code></span></div>
+						<textarea id="wpst-sec-wl" name="login_limit_whitelist" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) $sec_settings['login_limit_whitelist'] ); ?></textarea>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-sec-ipsrc">访客 IP 来源</label><span>网站在 Cloudflare 或反向代理后面时，所有访客看起来都是同一个代理 IP，需要改成对应选项，否则一人被锁会连累所有人。没有使用代理时请保持默认，否则 IP 可被伪造。</span></div>
+						<select id="wpst-sec-ipsrc" name="ip_source" class="wpst-input">
+							<option value="remote_addr" <?php selected( $sec_settings['ip_source'], 'remote_addr' ); ?>>直连 REMOTE_ADDR（默认）</option>
+							<option value="cf" <?php selected( $sec_settings['ip_source'], 'cf' ); ?>>Cloudflare（CF-Connecting-IP）</option>
+							<option value="xff" <?php selected( $sec_settings['ip_source'], 'xff' ); ?>>反向代理（X-Forwarded-For）</option>
+							<option value="x_real_ip" <?php selected( $sec_settings['ip_source'], 'x_real_ip' ); ?>>反向代理（X-Real-IP）</option>
+						</select>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label">
+							<strong>当前被封锁的 IP：<span id="wpst-sec-lock-count"><?php echo esc_html( (string) count( $sec_lockouts ) ); ?></span> 个</strong>
+							<span id="wpst-sec-lock-list">
+							<?php
+							if ( empty( $sec_lockouts ) ) {
+								echo '目前没有被封锁的 IP。';
+							} else {
+								$shown = array_slice( $sec_lockouts, 0, 20 );
+								$parts = array();
+								foreach ( $shown as $lk ) {
+									$parts[] = '<code>' . esc_html( $lk['ip'] ) . '</code>（' . esc_html( function_exists( 'wp_date' ) ? (string) wp_date( 'm-d H:i', $lk['until'] ) : gmdate( 'm-d H:i', $lk['until'] ) ) . ' 解封）';
+								}
+								echo wp_kses( implode( '、', $parts ) . ( count( $sec_lockouts ) > 20 ? ' 等' : '' ), array( 'code' => array() ) );
+							}
+							?>
+							</span>
+						</div>
+						<button type="button" class="wpst-btn" id="wpst-sec-unlock-all">解锁全部</button>
+					</div>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>进阶防护</h2>
+					<p>可能影响访客或部分功能，请确认没有用到相关功能后再开启。</p>
+				</div>
+				<?php $wpst_toggle_row( 'block_user_enum', ! empty( $sec_settings['block_user_enum'] ), '防止用户名被枚举', '未登录访客访问 <code>?author=1</code> 会被转到首页；REST API <code>/wp/v2/users</code> 对未登录访客关闭；移除站点地图中的用户列表与 oEmbed 中的作者信息。作者页 <code>/author/xxx/</code> 不受影响。', '', '少数主题或插件会在前台通过 REST API 读取作者列表，开启后这部分可能无法显示。' ); ?>
+				<?php $wpst_toggle_row( 'disable_xmlrpc', ! empty( $sec_settings['disable_xmlrpc'] ), '停用 XML-RPC', '<code>xmlrpc.php</code> 直接返回 403，并关闭 Pingback。若已开启登录次数限制，通过 XML-RPC 的暴力破解本来就会被封锁。', '', '会导致 Jetpack、WordPress 官方手机 App 与部分远程发文工具无法连接。' ); ?>
+				<?php $wpst_toggle_row( 'header_frame_options', ! empty( $sec_settings['header_frame_options'] ), '禁止被其他网站嵌入', '发送 <code>X-Frame-Options: SAMEORIGIN</code>，防止其他网站用 iframe 套用您的页面进行点击劫持。', '', '如果您在其他网站用 iframe 嵌入了本站页面，开启后会无法显示。' ); ?>
+				<?php $wpst_toggle_row( 'hsts', ! empty( $sec_settings['hsts'] ), '强制 HTTPS（HSTS）', '告诉浏览器在有效期内只能通过 HTTPS 访问本站。仅在 HTTPS 访问时发送。', $wpst_badge( '高风险', 'danger' ), '浏览器会记住这个设置直到有效期结束，即使之后关闭也无法立即撤回。如果 SSL 证书过期或配置出错，访客将完全无法打开网站。请仅在全站 HTTPS 长期稳定时开启。' ); ?>
+				<div data-wpst-depends="hsts" class="wpst-sub">
+					<div class="wpst-input-unit">
+						<label for="wpst-sec-hsts">有效期</label>
+						<input type="number" id="wpst-sec-hsts" name="hsts_max_age_days" min="1" max="730" class="wpst-input is-num" value="<?php echo esc_attr( (string) $sec_settings['hsts_max_age_days'] ); ?>" />
+						<span>天（第一次开启建议先设短一点，例如 1 天，确认无误后再加长）</span>
+					</div>
+					<?php $wpst_toggle_row( 'hsts_subdomains', ! empty( $sec_settings['hsts_subdomains'] ), '包含所有子域名', '加上 <code>includeSubDomains</code>。', '', '所有子域名都必须支持 HTTPS，否则这些子域名会打不开。' ); ?>
+				</div>
+				<?php $wpst_toggle_row( 'login_notify', ! empty( $sec_settings['login_notify'] ), '管理员新 IP 登录邮件通知', '管理员账号从没用过的 IP 登录时，寄信到该管理员的邮箱。开启后第一次登录只记录 IP，不会寄信。', '', '会寄出邮件；IP 经常变动的网络（如手机网络）可能收到较多通知。' ); ?>
+			</section>
+		</form>
 
 	<?php elseif ( 'performance' === $active_tab ) : ?>
 
