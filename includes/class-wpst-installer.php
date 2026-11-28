@@ -256,6 +256,9 @@ class WPST_Installer {
 	 * @return void
 	 */
 	public static function seed_default_options(): void {
+		if ( ! class_exists( 'WPST_Last_Modified' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/class-wpst-last-modified.php';
+		}
 		$defaults = array(
 			'wpst_modules_settings'         => array(
 				'code_snippets'       => true,
@@ -280,9 +283,9 @@ class WPST_Installer {
 				'enabled'            => true,
 				'position'           => 'before_content', // before_content, after_content, replace_date, manual
 				'post_types'         => array( 'post', 'page' ),
-				'template'           => '最后更新于 %post_modified% · 作者：%author_name%',
+				'template'           => WPST_Last_Modified::default_template(),
 				'time_format_mode'   => 'default', // default, custom, human
-				'custom_date_format' => 'Y年m月d日 H:i',
+				'custom_date_format' => WPST_Last_Modified::default_date_format(),
 				'min_gap_minutes'    => 60,
 				'schema_mode'        => 'auto', // auto, inline, off
 				'show_admin_column'  => true,
