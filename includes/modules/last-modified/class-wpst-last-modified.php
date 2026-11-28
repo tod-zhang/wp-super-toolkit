@@ -428,9 +428,6 @@ class WPST_Last_Modified {
 			if ( defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) || defined( 'AIOSEO_VERSION' ) || defined( 'SEOPRESS_VERSION' ) ) {
 				return '';
 			}
-			if ( function_exists( 'wpst' ) && ! empty( wpst()->modules['rank_math_frontend'] ) ) {
-				return '';
-			}
 		}
 
 		if ( null === $post ) {

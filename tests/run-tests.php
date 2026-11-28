@@ -520,11 +520,6 @@ require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloade
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
-require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-meta.php';
-require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-frontend.php';
-require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-sitemap.php';
-require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-rest.php';
-require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/compat-functions.php';
 
 WPST_Installer::activate();
 
@@ -950,130 +945,6 @@ $cleaned       = $db_cleaner->clean( array( 'revisions', 'optimize_tables' ) );
 wpst_assert( 1 === $counts_before['revisions'] && 1 === $cleaned['revisions'], 'DB Cleaner accurately counts and cleans post revisions' );
 
 // =========================================================================
-// TEST 7: Rank Math SEO & Compatible REST API (`rankmath/v1`)
-// =========================================================================
-echo "\n=== 7. Rank Math SEO & Compatible API (rankmath/v1) Tests ===\n";
-$rm_meta     = new WPST_RankMath_Meta();
-$rm_frontend = new WPST_RankMath_Frontend( $rm_meta );
-$rm_sitemap  = new WPST_RankMath_Sitemap( $rm_meta );
-$rm_rest     = new WPST_RankMath_REST( $rm_meta, $rm_frontend, $rd_db );
-
-$rm_meta->register_rest_meta();
-$rm_frontend->init();
-$rm_rest->register_routes();
-
-wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateMeta'] ), 'REST route /rankmath/v1/updateMeta registered' );
-wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateSchemas'] ), 'REST route /rankmath/v1/updateSchemas registered' );
-wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/updateRedirection'] ), 'REST route /rankmath/v1/updateRedirection registered' );
-wpst_assert( isset( $wpst_mock_rest_routes['rankmath/v1/getHead'] ), 'REST route /rankmath/v1/getHead registered' );
-wpst_assert( ! empty( $wpst_mock_registered_meta['rank_math_title']['show_in_rest'] ), 'rank_math_title registered with show_in_rest=true for /wp/v2/posts' );
-
-// Populate realistic post 101 in SQLite wp_posts for sitemap & getHead tests.
-$sample_post->post_content = '<p>WordPress 性能优化指南：本文详细讲解缓存与图片压缩策略。</p><h2>WordPress 性能优化指南核心步骤</h2><p>' . str_repeat( '深度优化技巧内容说明。', 35 ) . '<a href="https://external-docs.org/ref">外链参考</a><img src="https://example.com/wp-content/uploads/2026/11/hero.jpg" alt="WordPress 性能优化指南"></p>';
-$wpst_mock_posts[101]      = $sample_post;
-$wpdb->insert( $wpdb->posts, array(
-	'ID'                => 101,
-	'post_title'        => $sample_post->post_title,
-	'post_content'      => $sample_post->post_content,
-	'post_type'         => 'post',
-	'post_status'       => 'publish',
-	'post_name'         => 'wp-perf-guide',
-	'post_modified'     => '2026-11-20 15:30:00',
-	'post_modified_gmt' => '2026-11-20 07:30:00',
-) );
-
-// 7a. POST /rankmath/v1/updateMeta + arbitrary meta security rejection.
-$um_resp = $rm_rest->update_meta( new WP_REST_Request( 'POST', array(), array(
-	'objectType' => 'post',
-	'objectID'   => 101,
-	'meta'       => array(
-		'rank_math_title'         => '%title% %sep% %sitename%',
-		'rank_math_description'   => '全面解析 WordPress 性能优化指南与缓存加速实战。',
-		'rank_math_focus_keyword' => 'WordPress 性能优化指南',
-		'rank_math_robots'        => array( 'index' ),
-		'wp_capabilities'         => 'administrator', // MUST be rejected!
-	),
-) ) );
-$um_data = $um_resp->get_data();
-wpst_assert( true === $um_data['success'] && in_array( 'rank_math_title', $um_data['updated'], true ), 'POST /rankmath/v1/updateMeta updates rank_math_* post meta' );
-wpst_assert( in_array( 'wp_capabilities', $um_data['rejected'], true ) && '' === get_post_meta( 101, 'wp_capabilities', true ), 'updateMeta strictly rejects arbitrary non-rank_math_* keys (security guard)' );
-
-// Pure malicious request with no valid keys returns 400 WP_Error.
-$mal_resp = $rm_rest->update_meta( new WP_REST_Request( 'POST', array(), array(
-	'objectType' => 'post',
-	'objectID'   => 101,
-	'meta'       => array( 'evil_meta' => '1' ),
-) ) );
-wpst_assert( is_wp_error( $mal_resp ) && 'wpst_rm_invalid_meta_keys' === $mal_resp->get_error_code(), 'updateMeta returns WP_Error when only non-rank_math_* keys supplied' );
-
-// 7b. POST /rankmath/v1/updateSchemas.
-$us_resp = $rm_rest->update_schemas( new WP_REST_Request( 'POST', array(), array(
-	'objectType' => 'post',
-	'objectID'   => 101,
-	'schemas'    => array(
-		'new-1' => array(
-			'@type'      => 'FAQPage',
-			'mainEntity' => array(
-				array(
-					'@type'          => 'Question',
-					'name'           => '如何提升 WordPress 速度？',
-					'acceptedAnswer' => array( '@type' => 'Answer', 'text' => '使用静态缓存与 AVIF 图片压缩。' ),
-				),
-			),
-		),
-	),
-) ) );
-wpst_assert( true === $us_resp->get_data()['success'] && 'faqpage' === get_post_meta( 101, 'rank_math_rich_snippet', true ), 'POST /rankmath/v1/updateSchemas stores custom FAQPage schema & updates rich_snippet' );
-
-// 7c. POST /rankmath/v1/updateRedirection bridges into Module 2 Redirection DB.
-$ur_resp = $rm_rest->update_redirection( new WP_REST_Request( 'POST', array(), array(
-	'objectID'            => 101,
-	'hasRedirect'         => true,
-	'redirectionSources'  => array( array( 'pattern' => 'legacy-seo-url', 'comparison' => 'exact' ) ),
-	'redirectionUrl'      => '/wp-perf-guide/',
-	'redirectionBehavior' => 301,
-) ) );
-$ur_match = $rd_engine->match_request( '/legacy-seo-url/' );
-wpst_assert( true === $ur_resp->get_data()['success'] && null !== $ur_match && '/wp-perf-guide/' === $ur_match['target'], 'POST /rankmath/v1/updateRedirection bridges seamlessly into Redirection engine' );
-
-// 7d. GET /rankmath/v1/getHead (valid internal URL + invalid/external URL checks).
-$gh_resp = $rm_rest->get_head( new WP_REST_Request( 'GET', array( 'url' => 'https://example.com/wp-perf-guide/' ) ) );
-$gh_data = $gh_resp->get_data();
-$head    = (string) ( $gh_data['head'] ?? '' );
-wpst_assert( 200 === $gh_resp->get_status() && true === $gh_data['success'], 'GET /rankmath/v1/getHead returns 200 & { success: true, head }' );
-wpst_assert( str_contains( $head, '<title>WordPress 性能优化指南 - My WP Site</title>' ), 'getHead replaces %title% %sep% %sitename% variables in <title>' );
-wpst_assert( str_contains( $head, '<meta name="description" content="全面解析 WordPress 性能优化指南与缓存加速实战。"' ) && str_contains( $head, '<link rel="canonical" href="https://example.com/wp-perf-guide/"' ), 'getHead includes meta description & canonical' );
-wpst_assert( str_contains( $head, 'property="og:title"' ) && str_contains( $head, 'name="twitter:card"' ), 'getHead includes OpenGraph & Twitter Cards' );
-wpst_assert( str_contains( $head, 'class="rank-math-schema"' ) && str_contains( $head, '"@type":"FAQPage"' ), 'getHead includes JSON-LD @graph with stored FAQPage schema' );
-
-$gh_missing = $rm_rest->get_head( new WP_REST_Request( 'GET', array() ) );
-$gh_ext     = $rm_rest->get_head( new WP_REST_Request( 'GET', array( 'url' => 'https://evil.com/attack' ) ) );
-wpst_assert( is_wp_error( $gh_missing ) && is_wp_error( $gh_ext ), 'getHead rejects missing URL and external domain with 400 WP_Error' );
-
-// 7e. XML Sitemap generation (noindex exclusion + <image:loc>).
-$post_noindex = (object) array( 'ID' => 102, 'post_title' => 'Hidden Post', 'post_content' => '', 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hidden-secret' );
-$wpst_mock_posts[102] = $post_noindex;
-$wpdb->insert( $wpdb->posts, array( 'ID' => 102, 'post_title' => 'Hidden Post', 'post_content' => '', 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hidden-secret', 'post_modified' => '2026-11-20 15:30:00' ) );
-update_post_meta( 102, 'rank_math_robots', array( 'noindex' ) );
-
-$sm_index = $rm_sitemap->build_sitemap_index_xml();
-$sm_posts = $rm_sitemap->build_post_type_sitemap_xml( 'post' );
-wpst_assert( str_contains( $sm_index, 'post-sitemap.xml' ) && str_contains( $sm_index, 'page-sitemap.xml' ), 'build_sitemap_index_xml() emits Rank Math sitemap index' );
-wpst_assert( str_contains( $sm_posts, '/wp-perf-guide/' ) && str_contains( $sm_posts, '<image:loc>https://example.com/wp-content/uploads/2026/11/hero.jpg</image:loc>' ) && ! str_contains( $sm_posts, 'hidden-secret' ), 'Post XML Sitemap includes images & excludes noindex posts' );
-
-// 7f. Breadcrumbs, Compat functions, Image SEO auto-alt & SEO Score.
-$bc_html = do_shortcode( '[rank_math_breadcrumb]' );
-wpst_assert( str_contains( $bc_html, 'class="rank-math-breadcrumb"' ) && str_contains( $bc_html, 'WordPress 性能优化指南' ), '[rank_math_breadcrumb] shortcode renders breadcrumb trail' );
-wpst_assert( rank_math_get_breadcrumbs() === $bc_html && '%title% %sep% %sitename%' === \RankMath\Post::get_meta( 'title', 101 ), 'rank_math_get_breadcrumbs() & RankMath\\Post::get_meta() compat helpers work' );
-
-update_option( 'wpst_rankmath_settings', array_merge( $rm_meta->get_settings(), array( 'image_auto_alt' => true, 'ext_links_nofollow' => true ) ) );
-$enh_html = $rm_frontend->enhance_content_seo( '<p><img src="https://example.com/wp-content/uploads/my-fast-server.jpg"><a href="https://other.org/page">Ext</a></p>', $sample_post );
-wpst_assert( str_contains( $enh_html, 'alt="my fast server"' ) && str_contains( $enh_html, 'rel="nofollow noopener"' ), 'Image SEO auto-fills missing alt & external link adds rel="nofollow noopener"' );
-
-$score_data = $rm_meta->calculate_seo_score( $sample_post );
-wpst_assert( $score_data['score'] >= 80, "Local SEO Score Analyzer accurately scores optimized post ({$score_data['score']}/100)" );
-
-// =========================================================================
 // TEST 8: GitHub Releases One-Click Auto-Updater (`WPST_GitHub_Updater`)
 // =========================================================================
 echo "\n=== 8. GitHub Releases Auto-Updater Tests ===\n";
@@ -1188,7 +1059,7 @@ if ( $v_ok ) {
 	$verify_zip->close();
 }
 
-wpst_assert( $has_main && $has_rm && ! $has_tests && $num_files >= 34, "Verified dist/wp-super-toolkit.zip ({$num_files} files, top-level wp-super-toolkit/, includes Rank Math module, excludes tests/ & dist/)" );
+wpst_assert( $has_main && ! $has_rm && ! $has_tests && $num_files >= 29, "Verified dist/wp-super-toolkit.zip ({$num_files} files, top-level wp-super-toolkit/, no Rank Math module, excludes tests/ & dist/)" );
 
 // Clean temporary test directory.
 $clean_iter = new RecursiveIteratorIterator(

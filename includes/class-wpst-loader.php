@@ -167,35 +167,6 @@ class WPST_Loader {
 			$this->modules['heartbeat']      = $heartbeat;
 		}
 
-		// 7. Rank Math SEO & Compatible API module.
-		if ( ! empty( $enabled['rank_math'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-meta.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-frontend.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-sitemap.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/class-wpst-rankmath-rest.php';
-
-			$rm_meta = new WPST_RankMath_Meta();
-			$this->modules['rank_math_meta'] = $rm_meta;
-
-			if ( empty( $this->conflicts['rank_math'] ) ) {
-				require_once WPST_PLUGIN_DIR . 'includes/modules/rank-math/compat-functions.php';
-				$rm_meta->init();
-
-				$rm_frontend = new WPST_RankMath_Frontend( $rm_meta );
-				$rm_frontend->init();
-
-				$rm_sitemap = new WPST_RankMath_Sitemap( $rm_meta );
-				$rm_sitemap->init();
-
-				$rm_rest = new WPST_RankMath_REST( $rm_meta, $rm_frontend, $this->modules['redirection_db'] ?? null );
-				$rm_rest->init();
-
-				$this->modules['rank_math_frontend'] = $rm_frontend;
-				$this->modules['rank_math_sitemap']  = $rm_sitemap;
-				$this->modules['rank_math_rest']     = $rm_rest;
-			}
-		}
-
 		// Native GitHub Releases One-Click Auto-Updater.
 		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
 			$updater = new WPST_GitHub_Updater();
@@ -233,10 +204,6 @@ class WPST_Loader {
 		if ( defined( 'WPLMI_VERSION' ) ) {
 			$this->conflicts['last_modified'] = __( '检测到原版 WP Last Modified Info 插件仍在启用中，本插件已自动暂停最后修改时间模块以避免重复输出；停用原版插件后即可自动接管。', 'wp-super-toolkit' );
 		}
-
-		if ( defined( 'RANK_MATH_VERSION' ) || ( class_exists( 'RankMath', false ) && ! defined( 'WPST_RANK_MATH_COMPAT' ) ) ) {
-			$this->conflicts['rank_math'] = __( '检测到原版 Rank Math SEO 插件仍在启用中，本插件已自动暂停 SEO 模块与 REST API 接管以避免重复输出 Meta/Schema 或路由冲突；停用原版插件后将自动零迁移无缝接管所有 rank_math_* 数据与接口。', 'wp-super-toolkit' );
-		}
 	}
 
 	/**
@@ -267,7 +234,6 @@ class WPST_Loader {
 			'auto_featured_image' => true,
 			'image_optimizer'     => true,
 			'performance'         => true,
-			'rank_math'           => true,
 		);
 		$saved = get_option( 'wpst_modules_settings', array() );
 		if ( ! is_array( $saved ) ) {
