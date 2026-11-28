@@ -23,6 +23,7 @@ class WPST_Installer {
 	public static function activate( bool $network_wide = false ): void {
 		self::create_tables( $network_wide );
 		self::seed_default_options();
+		self::seed_default_snippets();
 		self::ensure_directories();
 
 		update_option( 'wpst_version', WPST_VERSION );
@@ -345,6 +346,78 @@ class WPST_Installer {
 				add_option( $key, $value );
 			}
 		}
+	}
+
+	/**
+	 * Seed the built-in default snippets (see code-snippets/default-snippets.php).
+	 *
+	 * Each default is inserted at most once: its key is remembered in the
+	 * `wpst_default_snippets_seeded` option, so a snippet the user deletes is
+	 * never re-created. A snippet whose name already exists in the table is
+	 * marked as seeded without inserting a duplicate.
+	 *
+	 * Cheap to call on every request: returns early once every key is seeded.
+	 *
+	 * @return void
+	 */
+	public static function seed_default_snippets(): void {
+		global $wpdb;
+
+		if ( ! isset( $wpdb ) ) {
+			return;
+		}
+
+		$defaults = require WPST_PLUGIN_DIR . 'includes/modules/code-snippets/default-snippets.php';
+		if ( ! is_array( $defaults ) || empty( $defaults ) ) {
+			return;
+		}
+
+		$seeded = get_option( 'wpst_default_snippets_seeded', array() );
+		if ( ! is_array( $seeded ) ) {
+			$seeded = array();
+		}
+
+		$pending = array();
+		foreach ( $defaults as $snippet ) {
+			if ( ! in_array( $snippet['key'], $seeded, true ) ) {
+				$pending[] = $snippet;
+			}
+		}
+		if ( empty( $pending ) ) {
+			return;
+		}
+
+		$table = $wpdb->prefix . 'snippets';
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			return; // Table not provisioned yet; try again on a later request.
+		}
+
+		$now = function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' );
+
+		foreach ( $pending as $snippet ) {
+			$exists = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE name = %s", $snippet['name'] ) );
+			if ( 0 === $exists ) {
+				$inserted = $wpdb->insert(
+					$table,
+					array(
+						'name'        => $snippet['name'],
+						'description' => $snippet['description'],
+						'code'        => $snippet['code'],
+						'tags'        => 'wpst-default',
+						'scope'       => $snippet['scope'],
+						'priority'    => (int) $snippet['priority'],
+						'active'      => (int) $snippet['active'],
+						'modified'    => $now,
+					)
+				);
+				if ( false === $inserted ) {
+					continue; // Leave unseeded so it is retried.
+				}
+			}
+			$seeded[] = $snippet['key'];
+		}
+
+		update_option( 'wpst_default_snippets_seeded', array_values( array_unique( $seeded ) ) );
 	}
 
 	/**

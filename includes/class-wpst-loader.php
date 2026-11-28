@@ -74,6 +74,8 @@ class WPST_Loader {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-executor.php';
 			require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-rest.php';
 
+			WPST_Installer::seed_default_snippets();
+
 			$snippets_db = new WPST_Snippets_DB();
 			$this->modules['snippets_db'] = $snippets_db;
 
