@@ -1244,6 +1244,7 @@ delete_option( 'wpst_performance_settings' );
 WPST_Installer::seed_default_options();
 $perf_fresh = get_option( 'wpst_performance_settings' );
 wpst_assert( true === $perf_fresh['delay_js'] && 10 === $perf_fresh['delay_js_timeout'], 'Fresh install enables Delay JS by default with a 10s fallback' );
+wpst_assert( empty( $perf_fresh['minify_css'] ) && empty( $perf_fresh['minify_js'] ) && empty( $perf_fresh['defer_js'] ) && empty( $perf_fresh['async_css'] ) && empty( $perf_fresh['rucss_enabled'] ), 'Fresh install keeps risky file optimizations (CSS/JS minify, Defer, async CSS, RUCSS) off' );
 update_option( 'wpst_performance_settings', $perf_backup );
 wpst_assert( str_contains( $out_html, 'fetchpriority="high"' ) && str_contains( $out_html, 'alt="BelowFold3" width="600" height="400" loading="lazy" decoding="async"' ), 'LazyLoad protects first 2 LCP images, adds fetchpriority="high" + dimensions + lazy on 3rd image' );
 wpst_assert( str_contains( $out_html, 'class="wpst-yt-facade"' ) && str_contains( $out_html, 'i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' ), 'YouTube iframe replaced with lightweight thumbnail facade' );

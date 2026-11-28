@@ -306,14 +306,15 @@ class WPST_Installer {
 				'excluded_urls'       => "/cart/*\n/checkout/*\n/my-account/*",
 				'excluded_cookies'    => "woocommerce_items_in_cart\nwp_woocommerce_session_",
 				'minify_html'         => true,
-				'minify_css'          => true,
+				// Options flagged with a risk note in the admin UI ship off by default.
+				'minify_css'          => false,
 				'combine_css'         => false,
 				'async_css'           => false,
 				'critical_css'        => '',
 				'rucss_enabled'       => false,
 				'rucss_safelist'      => "active\nopen\nshow\nhide\nis-.*\nhas-.*\nswiper-.*\nelementor-.*\nwp-block-.*\nmodal.*\nmenu.*\nsub-menu.*",
-				'minify_js'           => true,
-				'defer_js'            => true,
+				'minify_js'           => false,
+				'defer_js'            => false,
 				'defer_js_exclude'    => "jquery.min.js\njquery.js",
 				// On by default for new installs (existing sites keep their saved choice).
 				// Interaction runs scripts immediately; the timeout is only a fallback for
