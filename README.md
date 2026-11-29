@@ -54,7 +54,7 @@
    - 输出 `<title>`、meta description、robots（走 `wp_robots`，不重复）、Canonical、Open Graph、Twitter Card、10 个搜索引擎的站长验证（Google、Bing、百度、Yandex、360、搜狗、神马、Naver、Pinterest、Norton）与自定义 meta 标签。
    - 文章编辑页「SEO」框（SERP 预览、主分类、robots、Canonical、社交分享），分类与标签编辑页同样可填写；主分类用于固定链接中的 `%category%`。
    - 兼容 `POST /wp-json/rankmath/v1/updateMeta`（`objectID`、`objectType`、`meta`），发布脚本无需修改；只接受 rank_math_* 白名单字段，空值表示删除并回到模板。另提供只读 REST 字段 `wpst_seo`。
-   - Sitemap：在 WordPress 自带的 `wp-sitemap.xml` 上扩展，带 lastmod，自动去掉 noindex、密码保护和排除的内容，包含所有公开分类法（含 `product_cat`、`product_tag`）；`/sitemap_index.xml`、`/post-sitemap.xml` 等旧网址 301 到新的索引。
+   - Sitemap：沿用 Rank Math 的网址格式（`/sitemap_index.xml`、`/post-sitemap.xml`、`/post-sitemap2.xml`、`/product_cat-sitemap.xml`、`/author-sitemap.xml`，样式表 `/main-sitemap.xsl`），从 Rank Math 切换过来时 Search Console 不用改。内容由 WordPress 自带的 sitemap 产生，带 lastmod，自动去掉 noindex、密码保护和排除的内容，包含所有公开分类法（含 `product_cat`、`product_tag`）；`/wp-sitemap.xml` 等核心网址 301 到对应的 Rank Math 网址。
    - 虚拟 robots.txt（可从 Rank Math 导入，自动补 Sitemap 行）、去掉分类前缀（旧网址 301）、附件页跳转、外链 nofollow / 新标签页、图片自动补 alt / title（只在输出时添加）。
    - WooCommerce：去掉产品前缀、产品分类前缀与父级（旧网址 301）、隐藏产品 noindex、移除 generator 标签。
    - .htaccess 编辑器：仅管理员可用，需勾选风险确认；保存前自动备份（保留 10 份），保存后首页返回 5xx 自动恢复；设置 `DISALLOW_FILE_EDIT` 时只读。

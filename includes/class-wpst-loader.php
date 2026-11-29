@@ -214,6 +214,7 @@ class WPST_Loader {
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-meta.php';
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-rest.php';
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-sitemap.php';
 				$settings = $seo->get_settings();
 				if ( WPST_SEO::rank_math_options_exist() ) {
 					if ( empty( $settings['imported_at'] ) ) {

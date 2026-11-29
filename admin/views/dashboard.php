@@ -1724,7 +1724,7 @@ $nav_sections = array(
 				<section class="wpst-card">
 					<div class="wpst-card-head">
 						<h2>Sitemap</h2>
-						<p>在 WordPress 自带的 <a class="wpst-link" href="<?php echo esc_url( home_url( '/wp-sitemap.xml' ) ); ?>" target="_blank" rel="noopener">wp-sitemap.xml</a> 上扩展：带 lastmod，自动去掉 noindex 和密码保护的内容。旧的 /sitemap_index.xml 等网址会 301 跳到这里，记得在 Search Console 里提交新网址。</p>
+						<p>网址沿用 Rank Math 的格式：<a class="wpst-link" href="<?php echo esc_url( home_url( '/sitemap_index.xml' ) ); ?>" target="_blank" rel="noopener">sitemap_index.xml</a>、post-sitemap.xml 等，从 Rank Math 切换过来时 Search Console 不用改。带 lastmod，自动去掉 noindex 和密码保护的内容；WordPress 自带的 /wp-sitemap.xml 会 301 跳到这里。</p>
 					</div>
 					<?php $wpst_toggle_row( 'sitemap', ! empty( $seo_settings['sitemap'] ), '启用 Sitemap' ); ?>
 					<div data-wpst-depends="sitemap" class="wpst-sub">
@@ -1755,7 +1755,7 @@ $nav_sections = array(
 					<div class="wpst-card-head is-split">
 						<div>
 							<h2>robots.txt</h2>
-							<p>留空则使用 WordPress 默认内容。没有 Sitemap 行时会自动加上；指向旧 sitemap_index.xml 的行会改成新网址。</p>
+							<p>留空则使用 WordPress 默认内容。没有 Sitemap 行时会自动加上；指向 wp-sitemap.xml 的行会改成 sitemap_index.xml。</p>
 						</div>
 						<a class="wpst-link" href="<?php echo esc_url( home_url( '/robots.txt' ) ); ?>" target="_blank" rel="noopener">查看线上版本<?php echo $wpst_icon( 'arrow', 'is-sm' ); // phpcs:ignore ?></a>
 					</div>
