@@ -995,6 +995,61 @@ $nav_sections = array(
 						<div><button type="button" class="wpst-btn wpst-cache-btn" data-act="sg_flush"<?php echo $wpst_sg_on ? '' : ' disabled'; ?>><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>清除 SiteGround 缓存</button></div>
 					</div>
 				</section>
+
+				<?php
+				$wpst_cf      = isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_cloudflare() : null;
+				$wpst_cf_on   = null !== $wpst_cf && $wpst_cf->is_connected();
+				$wpst_cf_last = null !== $wpst_cf ? $wpst_cf->get_last_purge() : null;
+				$wpst_cf_const = null !== $wpst_cf && $wpst_cf->token_from_constant();
+				?>
+				<section class="wpst-card" id="wpst-cloudflare-box">
+					<div class="wpst-card-head">
+						<h2>Cloudflare 缓存</h2>
+						<p>连接后，每次清除页面缓存（发布/更新文章、评论、分类、REST <code>POST /wpst/v1/cache/purge</code>、全部清除）都会在 SiteGround 之后同步清除 Cloudflare 上对应的页面。</p>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><strong>状态</strong><span><?php echo $wpst_cf_on ? esc_html( '已连接站点（Zone）：' . $wpst_cf->get_zone_name() ) : '未连接'; ?><?php echo $wpst_cf_const ? '；Token 来自 wp-config.php 的 WPST_CLOUDFLARE_API_TOKEN' : ''; ?></span></div>
+						<div><?php echo $wpst_badge( $wpst_cf_on ? '已连接' : '未连接', $wpst_cf_on ? 'success' : 'neutral' ); // phpcs:ignore ?></div>
+					</div>
+					<?php if ( ! $wpst_cf_on ) : ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label">
+								<strong>第 1 步：创建 Token</strong>
+								<span>打开 Cloudflare 已预填权限（Zone → Cache Purge、Zone → Zone → Read）的页面，点「继续以显示摘要」→「创建令牌」，复制生成的 Token。若权限没有自动带上，手动添加这两项即可。</span>
+							</div>
+							<div><a class="wpst-btn" href="<?php echo esc_url( WPST_Cloudflare_Cache::token_template_url() ); ?>" target="_blank" rel="noopener noreferrer">打开 Cloudflare 创建 Token</a></div>
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-cf-token"><strong>第 2 步：粘贴 Token</strong></label><span>插件会按本站域名自动找到 Zone ID。Token 加密保存，不会显示在页面或接口里。</span></div>
+							<div class="wpst-input-unit">
+								<input type="password" id="wpst-cf-token" class="wpst-input is-code" style="min-width:280px" autocomplete="off" spellcheck="false" placeholder="<?php echo $wpst_cf_const ? '已在 wp-config.php 中设置，直接点连接' : '粘贴 API Token'; ?>" />
+								<button type="button" class="wpst-btn is-primary wpst-cache-btn" data-act="cf_connect" data-token-input="wpst-cf-token">连接</button>
+							</div>
+						</div>
+					<?php else : ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label">
+								<strong>上次清除</strong>
+								<?php if ( is_array( $wpst_cf_last ) ) : ?>
+									<span>
+										<?php echo esc_html( wp_date( 'Y-m-d H:i:s', (int) $wpst_cf_last['time'] ) ); ?> ·
+										<?php echo esc_html( 'all' === ( $wpst_cf_last['scope'] ?? '' ) ? '全部缓存' : sprintf( '%d 个 URL、%d 个前缀', (int) ( $wpst_cf_last['files'] ?? 0 ), (int) ( $wpst_cf_last['prefixes'] ?? 0 ) ) ); ?> ·
+										<?php echo ! empty( $wpst_cf_last['ok'] ) ? 'OK' : esc_html( '失败：' . implode( '；', array_map( 'strval', (array) ( $wpst_cf_last['errors'] ?? array() ) ) ) ); ?>
+									</span>
+									<?php if ( ! empty( $wpst_cf_last['sample'] ) ) : ?>
+										<span><code><?php echo esc_html( implode( '  ', array_map( 'strval', (array) $wpst_cf_last['sample'] ) ) ); ?></code></span>
+									<?php endif; ?>
+								<?php else : ?>
+									<span>尚无记录。</span>
+								<?php endif; ?>
+							</div>
+							<div>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="cf_purge"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>清除 Cloudflare 全部缓存</button>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="cf_disconnect" data-confirm="断开后不再自动清除 Cloudflare，并删除已保存的 Token。确定？">断开连接</button>
+							</div>
+						</div>
+					<?php endif; ?>
+				</section>
 			</div>
 
 			<div class="wpst-pane" data-pane-group="perf" data-pane="files" hidden>

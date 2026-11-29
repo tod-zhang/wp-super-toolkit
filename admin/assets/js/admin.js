@@ -1009,9 +1009,17 @@
 
 	document.querySelectorAll('.wpst-cache-btn').forEach(function (btn) {
 		btn.addEventListener('click', async function () {
+			const ask = btn.getAttribute('data-confirm');
+			if (ask && !window.confirm(ask)) return;
+			const payload = { cache_action: btn.getAttribute('data-act') };
+			const tokenId = btn.getAttribute('data-token-input');
+			if (tokenId) {
+				const input = document.getElementById(tokenId);
+				payload.token = input ? input.value.trim() : '';
+			}
 			await withBusy(btn, async function () {
 				try {
-					const res = await ajaxCall('wpst_cache_action', { cache_action: btn.getAttribute('data-act') });
+					const res = await ajaxCall('wpst_cache_action', payload);
 					toast(res.message || '操作已完成');
 					if (res.reload) setTimeout(function () { window.location.reload(); }, 2500);
 				} catch (err) {

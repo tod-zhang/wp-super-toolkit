@@ -11,6 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/class-wpst-wp-config.php';
 require_once __DIR__ . '/class-wpst-siteground.php';
+require_once __DIR__ . '/class-wpst-cloudflare.php';
 
 class WPST_Page_Cache {
 
@@ -44,6 +45,13 @@ class WPST_Page_Cache {
 	private ?WPST_SiteGround_Cache $siteground = null;
 
 	/**
+	 * Cloudflare purger (created on first use).
+	 *
+	 * @var WPST_Cloudflare_Cache|null
+	 */
+	private ?WPST_Cloudflare_Cache $cloudflare = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param string $cache_root_override Optional custom cache directory.
@@ -75,13 +83,36 @@ class WPST_Page_Cache {
 	}
 
 	/**
-	 * Send queued upstream cache flushes. Called before `wpst_cache_purged_*` fire so
-	 * listeners (e.g. a Cloudflare purge) never refill from a stale SiteGround copy.
+	 * Cloudflare purger used by every purge.
+	 *
+	 * @return WPST_Cloudflare_Cache
+	 */
+	public function get_cloudflare(): WPST_Cloudflare_Cache {
+		if ( null === $this->cloudflare ) {
+			$this->cloudflare = new WPST_Cloudflare_Cache();
+		}
+		return $this->cloudflare;
+	}
+
+	/**
+	 * Replace the Cloudflare purger (tests).
+	 *
+	 * @param WPST_Cloudflare_Cache $cloudflare Purger.
+	 * @return void
+	 */
+	public function set_cloudflare( WPST_Cloudflare_Cache $cloudflare ): void {
+		$this->cloudflare = $cloudflare;
+	}
+
+	/**
+	 * Send queued upstream cache flushes: SiteGround first, then Cloudflare, so Cloudflare
+	 * never refills from a stale SiteGround copy. Called before `wpst_cache_purged_*` fire.
 	 *
 	 * @return void
 	 */
 	public function flush_upstream(): void {
 		$this->get_siteground()->flush();
+		$this->get_cloudflare()->flush();
 	}
 
 	/**
@@ -160,6 +191,7 @@ class WPST_Page_Cache {
 					'scope'      => 'all',
 					'deleted'    => $deleted,
 					'siteground' => $this->get_siteground_rest_status(),
+					'cloudflare' => $this->get_cloudflare()->get_rest_status(),
 				),
 				200
 			);
@@ -195,6 +227,7 @@ class WPST_Page_Cache {
 				'purged'     => $purged,
 				'skipped'    => $skipped,
 				'siteground' => $this->get_siteground_rest_status(),
+				'cloudflare' => $this->get_cloudflare()->get_rest_status(),
 			),
 			200
 		);
@@ -592,6 +625,7 @@ class WPST_Page_Cache {
 		$host = (string) ( parse_url( $url, PHP_URL_HOST ) ?: ( parse_url( home_url(), PHP_URL_HOST ) ?: 'localhost' ) );
 		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?? '/' );
 		$this->get_siteground()->queue_url( $url );
+		$this->get_cloudflare()->queue_url( $url );
 
 		foreach ( array( true, false ) as $https ) {
 			foreach ( array( true, false ) as $mobile ) {
@@ -621,6 +655,7 @@ class WPST_Page_Cache {
 			return 0;
 		}
 		$this->get_siteground()->queue_tree( $url );
+		$this->get_cloudflare()->queue_tree( $url );
 
 		$dir     = dirname( $this->get_cache_file_path( $path, $host, true, false ) );
 		$deleted = $this->delete_dir_files( $dir );
@@ -805,6 +840,7 @@ class WPST_Page_Cache {
 		}
 		$this->clear_stats_cache();
 		$this->get_siteground()->queue_all();
+		$this->get_cloudflare()->queue_all();
 		$this->flush_upstream();
 		if ( function_exists( 'do_action' ) ) {
 			do_action( 'wpst_cache_purged_all' );

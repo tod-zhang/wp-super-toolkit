@@ -2003,6 +2003,127 @@ if ( function_exists( 'pcntl_fork' ) && function_exists( 'stream_socket_server' 
 @unlink( $sg_sock );
 delete_option( WPST_SiteGround_Cache::STATUS_OPTION );
 
+echo "\n=== 11. Cloudflare Cache Purge ===\n";
+$cf_replies = array();
+$cf_transport = static function ( string $method, string $url, array $args ) use ( &$cf_replies ) {
+	$GLOBALS['wpst_sg_log'][] = array( 'cf', $method, $url, isset( $args['body'] ) ? json_decode( $args['body'], true ) : null, $args['headers']['Authorization'] ?? '' );
+	return array_shift( $cf_replies ) ?? array( 'code' => 200, 'body' => '{"success":true,"errors":[],"result":{"id":"x"}}' );
+};
+$cf_calls = static function (): array {
+	return array_values( array_filter( $GLOBALS['wpst_sg_log'], static fn( $e ) => 'cf' === $e[0] ) );
+};
+$cf_new = static function () use ( $cf_transport ): array {
+	$GLOBALS['wpst_sg_log'] = array();
+	$cf = new WPST_Cloudflare_Cache( $cf_transport );
+	$pc = new WPST_Page_Cache( WP_CONTENT_DIR . '/cache/wpst-cache' );
+	$pc->set_siteground( new WPST_SiteGround_Cache( '' ) );
+	$pc->set_cloudflare( $cf );
+	return array( $cf, $pc );
+};
+$cf_token = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ab';
+delete_option( WPST_Cloudflare_Cache::OPTION );
+delete_option( WPST_Cloudflare_Cache::STATUS_OPTION );
+
+// Token template link.
+$cf_link = WPST_Cloudflare_Cache::token_template_url();
+parse_str( (string) parse_url( $cf_link, PHP_URL_QUERY ), $cf_q );
+wpst_assert( str_starts_with( $cf_link, 'https://dash.cloudflare.com/profile/api-tokens?' ) && array( array( 'key' => 'cache', 'type' => 'purge' ), array( 'key' => 'zone', 'type' => 'read' ) ) === json_decode( $cf_q['permissionGroupKeys'], true ) && '*' === $cf_q['accountId'] && 'all' === $cf_q['zoneId'] && str_contains( $cf_q['name'], 'example.com' ), 'Token link pre-fills Cache Purge + Zone Read, all zones, named after the site' );
+wpst_assert( array( 'blog.example.co.uk', 'example.co.uk', 'co.uk' ) === WPST_Cloudflare_Cache::zone_candidates( 'www.blog.example.co.uk' ) && array( 'example.com' ) === WPST_Cloudflare_Cache::zone_candidates( 'example.com' ), 'Zone names are tried from the host up to the registrable domain' );
+
+// Not connected: nothing queued or sent.
+[ $cf, $pc ] = $cf_new();
+$pc->purge_all( true );
+$pc->purge_url( 'https://example.com/x/' );
+$pc->flush_upstream();
+wpst_assert( ! $cf->is_connected() && ! $cf->is_enabled() && array() === $cf_calls() && false === wpst_cloudflare_is_active(), 'Not connected: no Cloudflare calls and wpst_cloudflare_is_active() is false' );
+
+// Connect.
+$cf_res = $cf->connect( 'not a token' );
+wpst_assert( false === $cf_res['ok'] && array() === $cf_calls(), 'Malformed token is refused without calling Cloudflare' );
+$cf_replies = array( array( 'code' => 403, 'body' => '{"success":false,"errors":[{"code":9109,"message":"Invalid access token"}]}' ) );
+$cf_res = $cf->connect( $cf_token );
+wpst_assert( false === $cf_res['ok'] && str_contains( $cf_res['message'], 'Invalid access token' ) && ! $cf->is_connected(), 'Rejected token reports Cloudflare\'s error and saves nothing' );
+$cf_replies = array( array( 'code' => 200, 'body' => '{"success":true,"result":[]}' ) );
+$cf_res = $cf->connect( $cf_token );
+wpst_assert( false === $cf_res['ok'] && str_contains( $cf_res['message'], 'example.com' ), 'Token that cannot see the domain reports the missing zone' );
+[ $cf, $pc ] = $cf_new();
+$cf_replies = array( array( 'code' => 200, 'body' => '{"success":true,"result":[{"id":"zone123","name":"example.com"}]}' ) );
+$cf_res = $cf->connect( ' ' . $cf_token . ' ' );
+$cf_c = $cf_calls();
+wpst_assert( true === $cf_res['ok'] && 'zone123' === $cf->get_zone_id() && 'example.com' === $cf->get_zone_name() && $cf->is_connected() && wpst_cloudflare_is_active(), 'Valid token: zone found by domain and saved' );
+wpst_assert( 1 === count( $cf_c ) && 'GET' === $cf_c[0][1] && str_contains( $cf_c[0][2], '/zones?name=example.com' ) && 'Bearer ' . $cf_token === $cf_c[0][4], 'Zone lookup is GET /zones?name=<domain> with a Bearer token' );
+$cf_saved = get_option( WPST_Cloudflare_Cache::OPTION );
+wpst_assert( is_array( $cf_saved ) && ! str_contains( serialize( $cf_saved ), $cf_token ) && $cf_token === WPST_Cloudflare_Cache::decrypt( (string) $cf_saved['token'] ), 'Token is stored encrypted, not in plain text, and decrypts back' );
+wpst_assert( '' === WPST_Cloudflare_Cache::decrypt( 's1:' . base64_encode( str_repeat( 'x', 60 ) ) ) && '' === WPST_Cloudflare_Cache::decrypt( 'garbage' ), 'Tampered or unknown stored values decrypt to an empty token' );
+
+// Post save: files + prefixes after SiteGround, before wpst_cache_purged_urls.
+[ $cf, $pc ] = $cf_new();
+$wpst_mock_posts[ 9902 ] = (object) array( 'ID' => 9902, 'post_name' => 'cf-post', 'post_type' => 'post', 'post_status' => 'publish', 'post_author' => 0 );
+$pc->on_save_post_purge( 9902 );
+$cf_c   = $cf_calls();
+$cf_log = $GLOBALS['wpst_sg_log'];
+$cf_files = $cf_c[0][3]['files'] ?? array();
+sort( $cf_files );
+wpst_assert( 2 === count( $cf_c ) && str_ends_with( $cf_c[0][2], '/zones/zone123/purge_cache' ) && 'POST' === $cf_c[0][1], 'Saved post: two purge_cache calls (files, prefixes) to the saved zone' );
+wpst_assert( array( 'https://example.com/', 'https://example.com/cf-post/', 'https://example.com/page/' ) === $cf_files && array( 'example.com/page/' ) === ( $cf_c[1][3]['prefixes'] ?? null ), 'Exact URLs go as files, trees as host/path prefixes without scheme' );
+$cf_first_action = array_search( array( 'action', 'wpst_cache_purged_urls' ), $cf_log, true );
+$cf_last_call    = max( array_keys( array_filter( $cf_log, static fn( $e ) => 'cf' === $e[0] ) ) );
+wpst_assert( false !== $cf_first_action && $cf_last_call < $cf_first_action, 'Cloudflare is purged before wpst_cache_purged_urls fires' );
+$cf_last = $cf->get_last_purge();
+wpst_assert( is_array( $cf_last ) && true === $cf_last['ok'] && 'urls' === $cf_last['scope'] && 3 === $cf_last['files'] && 1 === $cf_last['prefixes'], 'Last purge result is recorded' );
+unset( $wpst_mock_posts[ 9902 ] );
+
+// SiteGround then Cloudflare.
+touch( $sg_sock );
+[ $cf, $pc ] = $cf_new();
+$pc->set_siteground( new WPST_SiteGround_Cache( $sg_sock, $sg_transport ) );
+$pc->purge_url( 'https://example.com/order/' );
+$pc->flush_upstream();
+$cf_kinds = array_values( array_filter( array_map( static fn( $e ) => $e[0], $GLOBALS['wpst_sg_log'] ), static fn( $k ) => 'action' !== $k ) );
+wpst_assert( array( 'sg', 'cf' ) === $cf_kinds, 'SiteGround is flushed before Cloudflare' );
+@unlink( $sg_sock );
+
+// Purge all: one purge_everything, later purges in the request are swallowed.
+[ $cf, $pc ] = $cf_new();
+$pc->purge_url( 'https://example.com/before/' );
+$pc->purge_all( true );
+$pc->purge_url( 'https://example.com/after/' );
+$pc->flush_upstream();
+$cf_c = $cf_calls();
+wpst_assert( 1 === count( $cf_c ) && array( 'purge_everything' => true ) === $cf_c[0][3], 'Purge all sends exactly one purge_everything' );
+
+// REST: batching, other hosts skipped, no token in the response.
+[ $cf, $pc ] = $cf_new();
+$cf_urls = array( 'https://evil.test/x/' );
+for ( $i = 0; $i < 250; $i++ ) {
+	$cf_urls[] = 'https://example.com/p' . $i . '/';
+}
+$cf_rest = $pc->rest_purge( new WP_REST_Request( 'POST', array(), array( 'urls' => $cf_urls ) ) )->get_data();
+$cf_c    = $cf_calls();
+wpst_assert( array( 100, 100, 50 ) === array_map( static fn( $e ) => count( $e[3]['files'] ?? array() ), $cf_c ), 'REST purge of 250 URLs is sent in batches of 100, 100, 50' );
+wpst_assert( true === $cf_rest['cloudflare']['connected'] && 250 === $cf_rest['cloudflare']['purge']['files'] && ! str_contains( (string) json_encode( $cf_rest ), $cf_token ), 'REST response reports the Cloudflare result and never the token' );
+[ $cf, $pc ] = $cf_new();
+$cf_rest = $pc->rest_purge( new WP_REST_Request( 'POST' ) )->get_data();
+wpst_assert( 'all' === $cf_rest['cloudflare']['purge']['scope'] && array( 'purge_everything' => true ) === ( $cf_calls()[0][3] ?? null ), 'REST purge all purges everything on Cloudflare' );
+
+// Errors.
+[ $cf, $pc ] = $cf_new();
+$cf_replies = array( array( 'code' => 429, 'body' => '{"success":false,"errors":[{"code":10000,"message":"Rate limited"}]}' ) );
+$pc->purge_url( 'https://example.com/err/' );
+$pc->flush_upstream();
+$cf_last = $cf->get_last_purge();
+wpst_assert( false === $cf_last['ok'] && array( 'files: 10000 Rate limited' ) === $cf_last['errors'], 'API error is recorded with Cloudflare\'s message' );
+[ $cf, $pc ] = $cf_new();
+$cf_replies = array( new WP_Error( 'http', 'timeout' ) );
+$cf_res = $cf->purge_all_now();
+wpst_assert( false === $cf_res['ok'] && array( 'timeout' ) === $cf_res['errors'], 'Transport failure is recorded' );
+
+// Disconnect.
+$cf->disconnect();
+wpst_assert( ! $cf->is_connected() && false === get_option( WPST_Cloudflare_Cache::OPTION ) && null === $cf->get_last_purge(), 'Disconnect removes the token, zone and last result' );
+$pc->purge_all( true );
+wpst_assert( 1 === count( $cf_calls() ), 'No Cloudflare calls after disconnect' );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );

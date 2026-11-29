@@ -36,6 +36,7 @@
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
    - **SiteGround 动态缓存联动清除**：检测到 Site Tools 套接字时，清除页面缓存（含 REST `POST /wpst/v1/cache/purge`）会先清除 SiteGround 的 NGINX 缓存，再触发 `wpst_cache_purged_*`，避免 Cloudflare 回源拿到旧页面；后台显示检测状态、上次清除结果，并提供手动清除按钮。
+   - **Cloudflare 缓存清除**：在「性能与缓存」页点一下打开 Cloudflare 已预填权限（Zone → Cache Purge、Zone → Zone → Read）的建 Token 页面，把 Token 贴回来即可，Zone ID 按站点域名自动查找。Token 加密存在不自动加载的选项里，不出现在页面或 REST 响应中（也可在 `wp-config.php` 定义 `WPST_CLOUDFLARE_API_TOKEN`）。清除时机与页面缓存/SiteGround 相同，在 SiteGround 之后执行：单个 URL 用 `files`（每次最多 100 个，分批发送），分类/分页等目录用 `prefixes`，全部清除用 `purge_everything`；后台显示连接状态、上次结果，提供手动清除与断开。其它代码可用 `wpst_cloudflare_is_active()` 判断插件是否已在清除 Cloudflare，避免重复清除。
 
 7. **本机反垃圾评论（类 Akismet，无需 API 密钥）**
    - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。
