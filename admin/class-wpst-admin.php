@@ -500,6 +500,30 @@ class WPST_Admin {
 			wp_send_json_error( array( 'message' => __( 'SiteGround 动态缓存清除失败：', 'wp-super-toolkit' ) . ( is_array( $res ) ? implode( '；', $res['errors'] ) : '' ) ) );
 		}
 
+		if ( in_array( $act, array( 'cf_connect', 'cf_disconnect', 'cf_purge' ), true ) && isset( $this->loader->modules['page_cache'] ) ) {
+			$cf = $this->loader->modules['page_cache']->get_cloudflare();
+			if ( 'cf_connect' === $act ) {
+				$token = preg_replace( '/\s+/', '', (string) wp_unslash( $_POST['token'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				$res   = $cf->connect( (string) $token );
+				if ( $res['ok'] ) {
+					wp_send_json_success( array( 'message' => $res['message'], 'reload' => true ) );
+				}
+				wp_send_json_error( array( 'message' => $res['message'] ) );
+			}
+			if ( 'cf_disconnect' === $act ) {
+				$cf->disconnect();
+				wp_send_json_success( array( 'message' => __( '已断开 Cloudflare，Token 已从数据库删除。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			if ( ! $cf->is_connected() ) {
+				wp_send_json_error( array( 'message' => __( '尚未连接 Cloudflare。', 'wp-super-toolkit' ) ) );
+			}
+			$res = $cf->purge_all_now();
+			if ( is_array( $res ) && $res['ok'] ) {
+				wp_send_json_success( array( 'message' => __( '已清除 Cloudflare 全部缓存。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			wp_send_json_error( array( 'message' => __( 'Cloudflare 缓存清除失败：', 'wp-super-toolkit' ) . ( is_array( $res ) ? implode( '；', $res['errors'] ) : __( '已被禁用', 'wp-super-toolkit' ) ) ) );
+		}
+
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
 			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
 			wp_send_json_success( $res );
