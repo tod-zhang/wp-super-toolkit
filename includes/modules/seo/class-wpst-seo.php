@@ -1120,6 +1120,28 @@ class WPST_SEO {
 	public function resolve_posts_page( $page, int $paged = 1 ): array {
 		$data         = $this->resolve_post( $page, $paged );
 		$data['type'] = 'website';
+		if ( $paged > 1 ) {
+			// Archive pages 2+ need the page number even when the page's title template has no %page%.
+			$s   = $this->get_settings();
+			$tpl = (string) get_post_meta( (int) $page->ID, 'rank_math_title', true );
+			$tpl = '' !== $tpl ? $tpl : (string) ( $s[ 'title_pt_' . (string) ( $page->post_type ?? 'page' ) ] ?? '%title% %sep% %sitename%' );
+			if ( false === strpos( $tpl, '%page%' ) ) {
+				$tpl = false !== strpos( $tpl, '%title%' ) ? (string) preg_replace( '/%title%/', '%title% %page%', $tpl, 1 ) : $tpl . ' %page%';
+			}
+			$ctx               = $this->post_context( $page );
+			$ctx['pagenumber'] = $paged;
+			$ctx['pagetotal']  = (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 );
+			$old_title         = (string) $data['title'];
+			$title             = $this->replace_vars( $tpl, $ctx );
+			if ( '' !== trim( $title ) ) {
+				$data['title'] = $title;
+				foreach ( array( 'og_title', 'tw_title' ) as $k ) {
+					if ( ! isset( $data[ $k ] ) || $old_title === $data[ $k ] ) {
+						$data[ $k ] = $title;
+					}
+				}
+			}
+		}
 		if ( '' === trim( (string) get_post_meta( (int) $page->ID, 'rank_math_canonical_url', true ) ) ) {
 			$url               = (string) get_permalink( $page );
 			$data['canonical'] = $paged > 1 ? $this->paged_url( $url, $paged ) : $url;

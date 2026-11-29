@@ -2401,6 +2401,7 @@ $seo_bp = new WPST_SEO();
 $bp     = $seo_bp->resolve_posts_page( $wpst_mock_posts[9150], 2 );
 wpst_assert( '' !== $bp['description'] && $bp['description'] === $bp['og_desc'] && 'website' === $bp['type'], 'Posts page without its own description falls back to the homepage description / tagline' );
 wpst_assert( 'https://example.com/blog/page/2/' === $bp['canonical'], 'Posts page canonical uses archive pagination' );
+wpst_assert( 1 === preg_match( '/^Blog - (Page 2 of 2|第 2 页，共 2 页) - My WP Site$/', $bp['title'] ) && $bp['title'] === $bp['og_title'], 'Posts page 2+ titles carry the page number: ' . $bp['title'] );
 update_post_meta( 9150, 'rank_math_description', 'Latest articles' );
 $bp = $seo_bp->resolve_posts_page( $wpst_mock_posts[9150], 1 );
 wpst_assert( 'Latest articles' === $bp['description'] && 'https://example.com/blog/' === $bp['canonical'], 'Posts page uses its own rank_math_description' );

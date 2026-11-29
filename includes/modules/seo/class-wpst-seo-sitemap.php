@@ -22,7 +22,7 @@ class WPST_SEO_Sitemap {
 	public function init(): void {
 		add_action( 'parse_request', array( $this, 'handle_request' ), 1 );
 		// Clear cached sitemap copies (page cache, SiteGround, Cloudflare) when content changes.
-		add_filter( 'wpst_post_purge_urls', array( $this, 'add_purge_urls' ), 10, 2 );
+		add_filter( 'wpst_post_purge_tree_urls', array( $this, 'add_purge_urls' ), 10, 2 );
 		if ( ! class_exists( 'WPST_Page_Cache' ) ) {
 			// Performance module off: still tell SiteGround / Cloudflare.
 			foreach ( array( 'save_post', 'wp_trash_post', 'before_delete_post' ) as $hook ) {
@@ -58,8 +58,8 @@ class WPST_SEO_Sitemap {
 		$sg = new WPST_SiteGround_Cache();
 		$cf = new WPST_Cloudflare_Cache();
 		foreach ( $urls as $u ) {
-			$sg->queue_url( $u );
-			$cf->queue_url( $u );
+			$sg->queue_tree( $u );
+			$cf->queue_tree( $u );
 		}
 		// SiteGround first so Cloudflare never refills from a stale SiteGround copy.
 		$sg->flush();
@@ -267,6 +267,11 @@ class WPST_SEO_Sitemap {
 	 */
 	private function send( string $body, string $type = 'application/xml' ): void {
 		status_header( 200 );
+		// Never let SiteGround / Cloudflare / browsers keep a copy: a stale sitemap hides new posts.
+		if ( function_exists( 'nocache_headers' ) ) {
+			nocache_headers();
+		}
+		header( 'Cache-Control: no-cache, no-store, must-revalidate, max-age=0, private', true );
 		header( 'Content-Type: ' . $type . '; charset=UTF-8' );
 		header( 'X-Robots-Tag: noindex, follow', true );
 		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the builders.
