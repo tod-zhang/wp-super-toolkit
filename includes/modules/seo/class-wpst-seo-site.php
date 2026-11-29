@@ -64,6 +64,7 @@ class WPST_SEO_Site {
 			add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_posts_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_taxonomies_query_args', array( $this, 'filter_sitemap_terms_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_posts_entry', array( $this, 'filter_sitemap_post_entry' ), 10, 2 );
+			add_filter( 'wp_sitemaps_users_query_args', array( $this, 'filter_sitemap_users_query' ) );
 			( new WPST_SEO_Sitemap() )->init();
 		}
 
@@ -222,6 +223,47 @@ class WPST_SEO_Site {
 				),
 			)
 		);
+		return $args;
+	}
+
+	/**
+	 * Leave out noindex authors: a user's own Rank Math robots win, otherwise the
+	 * "noindex author archives" setting decides (then only users marked "index" stay).
+	 *
+	 * @param array $args WP_User_Query args.
+	 * @return array
+	 */
+	public function filter_sitemap_users_query( $args ): array {
+		$args = (array) $args;
+		if ( ! empty( $this->seo->get_settings()['noindex_author'] ) ) {
+			$clause = array(
+				'relation' => 'AND',
+				array(
+					'key'     => 'rank_math_robots',
+					'value'   => '"index"',
+					'compare' => 'LIKE',
+				),
+				array(
+					'key'     => 'rank_math_robots',
+					'value'   => '"noindex"',
+					'compare' => 'NOT LIKE',
+				),
+			);
+		} else {
+			$clause = array(
+				'relation' => 'OR',
+				array(
+					'key'     => 'rank_math_robots',
+					'compare' => 'NOT EXISTS',
+				),
+				array(
+					'key'     => 'rank_math_robots',
+					'value'   => '"noindex"',
+					'compare' => 'NOT LIKE',
+				),
+			);
+		}
+		$args['meta_query'] = array_merge( (array) ( $args['meta_query'] ?? array() ), array( $clause ) );
 		return $args;
 	}
 

@@ -728,8 +728,18 @@ class WPST_Page_Cache {
 			}
 		}
 
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Extra URLs to purge with a post (the SEO module adds its sitemaps).
+			 *
+			 * @param array<int, string> $exact   URLs purged individually.
+			 * @param int                $post_id Post ID.
+			 */
+			$exact = (array) apply_filters( 'wpst_post_purge_urls', $exact, $post_id );
+		}
+
 		return array(
-			'exact' => array_values( array_unique( $exact ) ),
+			'exact' => array_values( array_unique( array_map( 'strval', $exact ) ) ),
 			'tree'  => array_values( array_unique( $tree ) ),
 		);
 	}

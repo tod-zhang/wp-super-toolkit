@@ -2374,6 +2374,38 @@ $entry = $site->filter_sitemap_post_entry( array( 'loc' => 'x' ), (object) array
 wpst_assert( '2026-03-04T05:06:07+00:00' === $entry['lastmod'], 'Sitemap entries carry lastmod' );
 wpst_assert( false === $site->filter_sitemap_provider( 'p', 'users' ) && 'p' === $site->filter_sitemap_provider( 'p', 'posts' ), 'Author sitemap is off by default' );
 
+// Author sitemap: noindex authors are left out.
+$uq = $site->filter_sitemap_users_query( array() );
+wpst_assert( 'OR' === $uq['meta_query'][0]['relation'] && 'NOT LIKE' === $uq['meta_query'][0][1]['compare'], 'Author sitemap drops users whose own robots say noindex' );
+update_option( WPST_SEO::OPTION, array( 'noindex_author' => true ) );
+$site_na = new WPST_SEO_Site( new WPST_SEO() );
+$uq      = $site_na->filter_sitemap_users_query( array() );
+wpst_assert( 'AND' === $uq['meta_query'][0]['relation'] && '"index"' === $uq['meta_query'][0][0]['value'] && 'LIKE' === $uq['meta_query'][0][0]['compare'], 'With author archives noindex, only users marked index stay in the author sitemap' );
+$GLOBALS['wpst_mock_usermeta'][71]['rank_math_robots'] = array( 'index' );
+$GLOBALS['wpst_mock_usermeta'][72]['rank_math_robots'] = array( 'noindex' );
+wpst_assert( WPST_SEO::user_is_noindex( 70, array( 'noindex_author' => true ) ) && ! WPST_SEO::user_is_noindex( 71, array( 'noindex_author' => true ) ), 'Author noindex setting applies unless the user is marked index' );
+wpst_assert( WPST_SEO::user_is_noindex( 72, array( 'noindex_author' => false ) ) && ! WPST_SEO::user_is_noindex( 70, array( 'noindex_author' => false ) ), 'A user marked noindex is noindex even with the setting off' );
+
+// Sitemap purge list.
+wpst_assert( array( 'sitemap_index.xml', 'post-sitemap.xml', 'post-sitemap2.xml', 'post-sitemap3.xml', 'category-sitemap.xml', 'category-sitemap2.xml', 'author-sitemap.xml' ) === WPST_SEO_Sitemap::purge_paths( array( 'post' => 2, 'category' => 1, 'author' => 0 ) ), 'Saving a post purges the index and every page of the affected sitemaps' );
+
+// Posts page (/blog/).
+update_option( WPST_SEO::OPTION, array() );
+$wpst_mock_posts[9150] = (object) array(
+	'ID' => 9150, 'post_type' => 'page', 'post_title' => 'Blog', 'post_name' => 'blog', 'post_excerpt' => '',
+	'post_content' => '', 'post_author' => 1, 'post_password' => '', 'post_parent' => 0,
+	'post_date' => '2026-01-02 10:00:00', 'post_date_gmt' => '2026-01-02 02:00:00', 'post_modified' => '2026-02-03 10:00:00', 'post_modified_gmt' => '2026-02-03 02:00:00',
+);
+update_option( 'permalink_structure', '/%postname%/' );
+$seo_bp = new WPST_SEO();
+$bp     = $seo_bp->resolve_posts_page( $wpst_mock_posts[9150], 2 );
+wpst_assert( '' !== $bp['description'] && $bp['description'] === $bp['og_desc'] && 'website' === $bp['type'], 'Posts page without its own description falls back to the homepage description / tagline' );
+wpst_assert( 'https://example.com/blog/page/2/' === $bp['canonical'], 'Posts page canonical uses archive pagination' );
+update_post_meta( 9150, 'rank_math_description', 'Latest articles' );
+$bp = $seo_bp->resolve_posts_page( $wpst_mock_posts[9150], 1 );
+wpst_assert( 'Latest articles' === $bp['description'] && 'https://example.com/blog/' === $bp['canonical'], 'Posts page uses its own rank_math_description' );
+delete_option( 'permalink_structure' );
+
 // robots.txt.
 $rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\r\nDisallow: /wp-admin/", 'https://example.com/sitemap_index.xml' );
 wpst_assert( str_contains( $rt, "Disallow: /wp-admin/\n" ) && str_contains( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ), 'robots.txt gets a Sitemap line when it has none' );
