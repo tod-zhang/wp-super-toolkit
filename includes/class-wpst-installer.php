@@ -381,6 +381,7 @@ class WPST_Installer {
 				'dns_prefetch'        => '',
 				'preconnect'          => '',
 				'preload_fonts'       => '',
+				'self_host_google_fonts' => false,
 				'cdn_enabled'         => false,
 				'cdn_cname'           => '',
 				'cdn_dirs'            => 'wp-content,wp-includes',

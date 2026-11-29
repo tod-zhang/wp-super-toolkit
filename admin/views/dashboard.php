@@ -126,7 +126,7 @@ $page_url = static function ( string $tab ) use ( $tabs ): string {
 $perf_page_cache_on = ! empty( $perf_settings['page_cache'] );
 $wp_cache_on        = ! empty( $cache_stats['wp_cache_defined'] );
 $dropin_on          = ! empty( $cache_stats['advanced_cache_active'] );
-$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled' );
+$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts' );
 $perf_on_count      = 0;
 foreach ( $perf_flags as $flag ) {
 	if ( ! empty( $perf_settings[ $flag ] ) ) {
@@ -1101,6 +1101,43 @@ $nav_sections = array(
 							<textarea id="wpst-pf-rucss" name="rucss_safelist" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['rucss_safelist'] ?? '' ) ); ?></textarea>
 						</div>
 					</div>
+				</section>
+
+				<?php
+				$wpst_gf          = $loader->modules['google_fonts'] ?? null;
+				$wpst_gf_stats    = null !== $wpst_gf ? $wpst_gf->get_stats() : null;
+				$wpst_gf_conflict = class_exists( 'WPST_Google_Fonts', false ) ? WPST_Google_Fonts::conflicting_plugin() : '';
+				?>
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>Google Fonts</h2>
+						<p>把 Google Fonts 的 CSS 和字体文件下载到本站，不再连接 Google 服务器：更快、更利于隐私合规（GDPR）。</p>
+					</div>
+					<?php $wpst_toggle_row( 'self_host_google_fonts', ! empty( $perf_settings['self_host_google_fonts'] ), '本地托管 Google Fonts', '自动识别页面里的 <code>fonts.googleapis.com</code> 样式表（含 <code>@import</code> 和内联 <code>@font-face</code>），下载到 <code>uploads/wpst-fonts/</code> 后改用本地地址，统一加上 <code>font-display: swap</code>，并移除指向 Google 字体域名的 preconnect / dns-prefetch。下载在后台进行，未下载完成或下载失败时页面继续使用 Google 原地址，不会影响前台显示。' ); ?>
+					<?php if ( '' !== $wpst_gf_conflict ) : ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><strong>已暂停</strong><span><?php echo esc_html( sprintf( '检测到 %s 仍在启用中，它会自行处理字体，为避免重复处理，本功能暂不生效。', $wpst_gf_conflict ) ); ?></span></div>
+						</div>
+					<?php endif; ?>
+					<?php if ( is_array( $wpst_gf_stats ) ) : ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label">
+								<strong>本地字体</strong>
+								<span>
+									<?php echo esc_html( sprintf( '%d 个样式表、%d 个字体文件，共 %s', $wpst_gf_stats['css'], $wpst_gf_stats['fonts'], size_format( $wpst_gf_stats['bytes'] ) ?: '0 B' ) ); ?>
+									<?php echo $wpst_gf_stats['queued'] > 0 ? esc_html( sprintf( ' · %d 项等待后台下载', $wpst_gf_stats['queued'] ) ) : ''; ?>
+									<?php echo $wpst_gf_stats['last_run'] > 0 ? esc_html( ' · 上次下载 ' . wp_date( 'Y-m-d H:i', $wpst_gf_stats['last_run'] ) ) : ''; ?>
+								</span>
+								<?php foreach ( array_slice( $wpst_gf_stats['failed'], 0, 3, true ) as $wpst_gf_url => $wpst_gf_fail ) : ?>
+									<span class="wpst-risk"><span aria-hidden="true">⚠</span> <?php echo esc_html( sprintf( '下载失败（已重试 %d 次，继续使用 Google 原地址）：%s', (int) ( $wpst_gf_fail['tries'] ?? 1 ), (string) ( $wpst_gf_fail['error'] ?? '' ) ) ); ?></span>
+								<?php endforeach; ?>
+							</div>
+							<div>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="gfonts_regenerate"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>重新下载</button>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="gfonts_clear" data-confirm="删除所有本地字体文件？页面会暂时改回 Google 地址，之后自动重新下载。">清除字体缓存</button>
+							</div>
+						</div>
+					<?php endif; ?>
 				</section>
 
 				<section class="wpst-card">

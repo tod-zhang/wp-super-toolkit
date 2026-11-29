@@ -586,6 +586,7 @@ require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-imag
 require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloader.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-google-fonts.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
@@ -3125,6 +3126,82 @@ foreach ( (array) $wpst_child_res as $wpst_page => $wpst_problem ) {
 foreach ( wpst_admin_render_check() as $wpst_page => $wpst_problem ) {
 	wpst_assert( '' === $wpst_problem, "Admin page {$wpst_page} renders with every module off (module classes loaded)" . ( '' !== $wpst_problem ? ' -> ' . $wpst_problem : '' ) );
 }
+
+echo "\n=== 16. Self-Host Google Fonts ===\n";
+$gf_dir = $tmp_env . '/wp-content/uploads/wpst-fonts';
+$gf_url = 'https://example.com/wp-content/uploads/wpst-fonts';
+$gf     = new WPST_Google_Fonts( null, $gf_dir, $gf_url );
+delete_option( WPST_Google_Fonts::OPTION );
+
+$gf_remote = 'https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap';
+wpst_assert( $gf_remote === WPST_Google_Fonts::normalize_css_url( '//fonts.googleapis.com/css2?family=Roboto:wght@400;700&amp;display=swap' ), 'Google CSS URL: protocol-relative and &amp; are normalized' );
+wpst_assert( null === WPST_Google_Fonts::normalize_css_url( 'https://evil.test/css2?family=Roboto' ) && null === WPST_Google_Fonts::normalize_css_url( 'https://fonts.googleapis.com/' ) && null === WPST_Google_Fonts::normalize_css_url( 'https://fonts.googleapis.com.evil.test/css?family=x' ), 'Non-Google or non-stylesheet URLs are not treated as Google Fonts' );
+wpst_assert( null === WPST_Google_Fonts::normalize_font_url( 'https://evil.test/s/roboto/v30/a.woff2' ) && null !== WPST_Google_Fonts::normalize_font_url( '//fonts.gstatic.com/s/roboto/v30/a.woff2' ), 'Font downloads are limited to fonts.gstatic.com' );
+$gf_disp = WPST_Google_Fonts::ensure_font_display( "@font-face{font-family:'A';src:url(a.woff2)}@font-face{font-family:'B';font-display:block;src:url(b.woff2)}" );
+wpst_assert( 2 === substr_count( $gf_disp, 'font-display: swap' ) && ! str_contains( $gf_disp, 'block' ), 'font-display: swap is added or replaces another value in every @font-face' );
+
+$gf_page = '<html><head><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+	. '<link rel="stylesheet" id="gf-css" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&amp;display=swap" media="all">'
+	. '<style>@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap");body{font-family:Roboto}</style></head><body>x</body></html>';
+$gf_first = $gf->rewrite_html( $gf_page );
+$gf_state = $gf->get_state();
+wpst_assert( $gf_first === $gf_page, 'Before download the page keeps the Google URLs and hints untouched' );
+wpst_assert( array( $gf_remote ) === $gf_state['queue']['css'], 'Unknown Google stylesheet is queued once for background download (link + @import deduplicated)' );
+
+$gf_css_body = "/* latin */\n@font-face {\n  font-family: 'Roboto';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/roboto/v30/KFOmCnqEu92Fr1Mu4mxK.woff2) format('woff2');\n  unicode-range: U+0000-00FF;\n}\n@font-face {\n  font-family: 'Roboto';\n  font-weight: 700;\n  font-display: block;\n  src: url(https://fonts.gstatic.com/s/roboto/v30/KFOlCnqEu92Fr1MmWUlfBBc4.woff2) format('woff2');\n}\n";
+$wpst_mock_http_queue   = array();
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => $gf_css_body );
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => 'WOFF2-A' );
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => 'WOFF2-B' );
+$gf_run = $gf->run_queue();
+$gf_local_css = $gf_dir . '/css/' . WPST_Google_Fonts::css_file_name( $gf_remote );
+wpst_assert( 1 === $gf_run['ok'] && 0 === $gf_run['failed'] && is_file( $gf_local_css ), 'Background job downloads the stylesheet and writes a local copy' );
+$gf_local_body = (string) @file_get_contents( $gf_local_css );
+wpst_assert( 2 === substr_count( $gf_local_body, 'url(../fonts/roboto-' ) && ! str_contains( $gf_local_body, 'fonts.gstatic.com/s/' ) && 2 === substr_count( $gf_local_body, 'font-display: swap' ), 'Local CSS points at local woff2 files and forces font-display: swap' );
+wpst_assert( 2 === count( glob( $gf_dir . '/fonts/*.woff2' ) ?: array() ) && is_file( $gf_dir . '/.htaccess' ) && str_contains( (string) file_get_contents( $gf_dir . '/.htaccess' ), 'Access-Control-Allow-Origin' ), 'Font files are stored with a CORS .htaccess for CDN use' );
+
+$gf_second = $gf->rewrite_html( $gf_page );
+wpst_assert( str_contains( $gf_second, 'href="' . $gf_url . '/css/' . WPST_Google_Fonts::css_file_name( $gf_remote ) . '"' ) && str_contains( $gf_second, 'id="gf-css"' ) && str_contains( $gf_second, 'media="all"' ), 'Google <link> is rewritten to the local stylesheet, other attributes kept' );
+wpst_assert( str_contains( $gf_second, '@import url("' . $gf_url . '/css/' ) && ! str_contains( $gf_second, 'fonts.googleapis.com' ) && ! str_contains( $gf_second, 'fonts.gstatic.com' ), 'Inline @import is rewritten and preconnect hints to Google hosts are removed' );
+
+// Font preload hints and inline @font-face pointing at fonts.gstatic.com use the local files too.
+$gf_inline = '<html><head><link rel="preload" as="font" href="https://fonts.gstatic.com/s/roboto/v30/KFOmCnqEu92Fr1Mu4mxK.woff2" crossorigin><style>@font-face{font-family:R;src:url(https://fonts.gstatic.com/s/roboto/v30/KFOmCnqEu92Fr1Mu4mxK.woff2) format("woff2")}</style></head></html>';
+$gf_inline_out = $gf->rewrite_html( $gf_inline );
+wpst_assert( 2 === substr_count( $gf_inline_out, $gf_url . '/fonts/roboto-' ) && str_contains( $gf_inline_out, 'font-display: swap' ), 'Font preload links and inline @font-face src use the local font file' );
+
+// A failed font download never produces a half-local stylesheet; it backs off and keeps Google's URL.
+$gf_bad = 'https://fonts.googleapis.com/css?family=Lato';
+$gf->enqueue( array( $gf_bad ) );
+$wpst_mock_http_queue   = array();
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => "@font-face{font-family:Lato;src:url(https://fonts.gstatic.com/s/lato/v24/a.woff2) format('woff2'),url(https://fonts.gstatic.com/s/lato/v24/b.woff2) format('woff2')}" );
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => 'LATO-A' );
+$wpst_mock_http_queue[] = array( 'code' => 503, 'body' => '' );
+$gf_run2  = $gf->run_queue();
+$gf_state = $gf->get_state();
+wpst_assert( 0 === $gf_run2['ok'] && 1 === $gf_run2['failed'] && ! is_file( $gf_dir . '/css/' . WPST_Google_Fonts::css_file_name( $gf_bad ) ), 'Stylesheet is not used when one of its fonts fails to download' );
+wpst_assert( isset( $gf_state['failed'][ $gf_bad ] ) && $gf_state['failed'][ $gf_bad ]['next'] > time() && 0 === $gf->enqueue( array( $gf_bad ) ), 'Failed stylesheet waits out a back-off before being queued again' );
+$gf_bad_page = '<html><head><link rel="preconnect" href="https://fonts.gstatic.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Lato"></head></html>';
+wpst_assert( $gf_bad_page === $gf->rewrite_html( $gf_bad_page ), 'Page keeps the Google URL and its preconnect while the local copy is missing' );
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => '@font-face{src:url(https://evil.test/x.woff2)}' ) );
+wpst_assert( '' !== $gf->download_css( 'https://fonts.googleapis.com/css?family=Evil' ) && ! is_file( $gf_dir . '/css/' . WPST_Google_Fonts::css_file_name( 'https://fonts.googleapis.com/css?family=Evil' ) ), 'Stylesheet referencing a non-Google font host is rejected' );
+$wpst_mock_http_queue = array( new WP_Error( 'http_request_failed', 'timeout' ) );
+wpst_assert( str_contains( $gf->download_css( 'https://fonts.googleapis.com/css?family=Timeout' ), 'timeout' ), 'Network errors are reported, nothing written' );
+
+// Pipeline: optimizer runs it only when the setting is on, and also drops its own Google hints.
+$gf_saved_perf = get_option( 'wpst_performance_settings' );
+update_option( 'wpst_performance_settings', array( 'self_host_google_fonts' => true, 'dns_prefetch' => 'fonts.googleapis.com' ) );
+$gf_pc  = new WPST_Page_Cache();
+$gf_opt = new WPST_HTML_Optimizer( $gf_pc, null, new WPST_Preloader( $gf_pc ) );
+$gf_opt->set_google_fonts( $gf );
+$gf_opt_out = $gf_opt->optimize_html( $gf_page, array( 'site_url' => 'https://example.com', 'abspath' => ABSPATH ) );
+wpst_assert( str_contains( $gf_opt_out, $gf_url . '/css/' ) && ! str_contains( $gf_opt_out, 'fonts.googleapis.com' ), 'HTML optimizer self-hosts Google Fonts and drops the configured Google dns-prefetch' );
+update_option( 'wpst_performance_settings', array( 'self_host_google_fonts' => false ) );
+wpst_assert( str_contains( $gf_opt->optimize_html( $gf_page, array( 'site_url' => 'https://example.com', 'abspath' => ABSPATH ) ), 'https://fonts.googleapis.com/css2' ), 'With the setting off the page is left on Google Fonts' );
+update_option( 'wpst_performance_settings', $gf_saved_perf );
+
+// Clear removes every local copy so pages fall back to Google.
+wpst_assert( $gf->clear() >= 3 && null === $gf->local_css_url( $gf_remote ) && array() === $gf->get_state()['queue']['css'], 'Clearing deletes the local fonts and the queue' );
+$wpst_mock_http_queue = array();
 
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
