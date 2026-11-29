@@ -963,6 +963,38 @@ $nav_sections = array(
 						</div>
 					</div>
 				</section>
+
+				<?php
+				$wpst_sg      = isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_siteground() : null;
+				$wpst_sg_on   = null !== $wpst_sg && $wpst_sg->is_detected();
+				$wpst_sg_last = null !== $wpst_sg ? $wpst_sg->get_last_flush() : null;
+				?>
+				<section class="wpst-card" id="wpst-siteground-box">
+					<div class="wpst-card-head">
+						<h2>SiteGround 动态缓存</h2>
+						<p>SiteGround 主机在 WordPress 前面有一层 NGINX 缓存（响应头 <code>x-proxy-cache</code>）。开启后，每次清除页面缓存都会先通过 Site Tools 清除这层缓存，再触发 Cloudflare 等后续清除，避免 CDN 重新缓存旧页面。</p>
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><strong>状态</strong><span>SiteGround Dynamic Cache: <?php echo $wpst_sg_on ? 'detected' : 'not detected'; ?></span></div>
+						<div><?php echo $wpst_badge( $wpst_sg_on ? '已检测到' : '未检测到', $wpst_sg_on ? 'success' : 'neutral' ); // phpcs:ignore ?></div>
+					</div>
+					<?php $wpst_toggle_row( 'siteground_flush', (bool) ( $perf_settings['siteground_flush'] ?? true ), '清除页面缓存时同步清除 SiteGround 动态缓存', '默认开启；只有检测到 SiteGround 的 Site Tools 套接字时才会执行。' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label">
+							<strong>上次清除</strong>
+							<?php if ( is_array( $wpst_sg_last ) ) : ?>
+								<span>
+									<?php echo esc_html( wp_date( 'Y-m-d H:i:s', (int) $wpst_sg_last['time'] ) ); ?> ·
+									<?php echo ! empty( $wpst_sg_last['ok'] ) ? 'OK' : esc_html( '失败：' . implode( '；', array_map( 'strval', (array) ( $wpst_sg_last['errors'] ?? array() ) ) ) ); ?>
+								</span>
+								<span><code><?php echo esc_html( implode( '  ', array_map( 'strval', (array) ( $wpst_sg_last['paths'] ?? array() ) ) ) ); ?></code></span>
+							<?php else : ?>
+								<span>尚无记录。</span>
+							<?php endif; ?>
+						</div>
+						<div><button type="button" class="wpst-btn wpst-cache-btn" data-act="sg_flush"<?php echo $wpst_sg_on ? '' : ' disabled'; ?>><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>清除 SiteGround 缓存</button></div>
+					</div>
+				</section>
 			</div>
 
 			<div class="wpst-pane" data-pane-group="perf" data-pane="files" hidden>

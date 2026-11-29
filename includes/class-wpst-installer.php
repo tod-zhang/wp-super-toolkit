@@ -319,6 +319,8 @@ class WPST_Installer {
 				'page_cache'          => false,
 				'mobile_cache'        => false,
 				'cache_lifespan_hrs'  => 10,
+				// Only acts when SiteGround's Site Tools socket exists.
+				'siteground_flush'    => true,
 				'ignored_query_args'  => "utm_source\nutm_medium\nutm_campaign\nutm_term\nutm_content\nfbclid\ngclid\nmsclkid",
 				'excluded_urls'       => "/cart/*\n/checkout/*\n/my-account/*",
 				'excluded_cookies'    => "woocommerce_items_in_cart\nwp_woocommerce_session_",

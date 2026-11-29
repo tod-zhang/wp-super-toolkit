@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-wpst-wp-config.php';
+require_once __DIR__ . '/class-wpst-siteground.php';
 
 class WPST_Page_Cache {
 
@@ -36,12 +37,51 @@ class WPST_Page_Cache {
 	private string $cache_root_override = '';
 
 	/**
+	 * SiteGround Dynamic Cache flusher (created on first use).
+	 *
+	 * @var WPST_SiteGround_Cache|null
+	 */
+	private ?WPST_SiteGround_Cache $siteground = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param string $cache_root_override Optional custom cache directory.
 	 */
 	public function __construct( string $cache_root_override = '' ) {
 		$this->cache_root_override = $cache_root_override;
+	}
+
+	/**
+	 * SiteGround Dynamic Cache flusher used by every purge.
+	 *
+	 * @return WPST_SiteGround_Cache
+	 */
+	public function get_siteground(): WPST_SiteGround_Cache {
+		if ( null === $this->siteground ) {
+			$this->siteground = new WPST_SiteGround_Cache();
+		}
+		return $this->siteground;
+	}
+
+	/**
+	 * Replace the SiteGround flusher (tests).
+	 *
+	 * @param WPST_SiteGround_Cache $siteground Flusher.
+	 * @return void
+	 */
+	public function set_siteground( WPST_SiteGround_Cache $siteground ): void {
+		$this->siteground = $siteground;
+	}
+
+	/**
+	 * Send queued upstream cache flushes. Called before `wpst_cache_purged_*` fire so
+	 * listeners (e.g. a Cloudflare purge) never refill from a stale SiteGround copy.
+	 *
+	 * @return void
+	 */
+	public function flush_upstream(): void {
+		$this->get_siteground()->flush();
 	}
 
 	/**
@@ -78,7 +118,8 @@ class WPST_Page_Cache {
 	 * - `POST /wpst/v1/cache/purge`                    purge all pages + minified CSS/JS
 	 * - `POST /wpst/v1/cache/purge {"urls": [...]}`    purge only these URLs
 	 *
-	 * Both fire the usual `wpst_cache_purged_all` / `wpst_cache_purged_urls` actions.
+	 * Both flush SiteGround's Dynamic Cache (when present) and then fire the usual
+	 * `wpst_cache_purged_all` / `wpst_cache_purged_urls` actions.
 	 *
 	 * @return void
 	 */
@@ -116,8 +157,9 @@ class WPST_Page_Cache {
 			return new WP_REST_Response(
 				array(
 					'success' => true,
-					'scope'   => 'all',
-					'deleted' => $deleted,
+					'scope'      => 'all',
+					'deleted'    => $deleted,
+					'siteground' => $this->get_siteground_rest_status(),
 				),
 				200
 			);
@@ -141,6 +183,7 @@ class WPST_Page_Cache {
 			$purged[] = $url;
 		}
 		$this->clear_stats_cache();
+		$this->flush_upstream();
 		if ( ! empty( $purged ) && function_exists( 'do_action' ) ) {
 			do_action( 'wpst_cache_purged_urls', $purged );
 		}
@@ -149,10 +192,25 @@ class WPST_Page_Cache {
 			array(
 				'success' => true,
 				'scope'   => 'urls',
-				'purged'  => $purged,
-				'skipped' => $skipped,
+				'purged'     => $purged,
+				'skipped'    => $skipped,
+				'siteground' => $this->get_siteground_rest_status(),
 			),
 			200
+		);
+	}
+
+	/**
+	 * SiteGround part of the REST purge response.
+	 *
+	 * @return array{detected: bool, enabled: bool, flush: array|null}
+	 */
+	private function get_siteground_rest_status(): array {
+		$sg = $this->get_siteground();
+		return array(
+			'detected' => $sg->is_detected(),
+			'enabled'  => $sg->is_enabled(),
+			'flush'    => $sg->get_request_result(),
 		);
 	}
 
@@ -533,6 +591,7 @@ class WPST_Page_Cache {
 	public function purge_url( string $url ): void {
 		$host = (string) ( parse_url( $url, PHP_URL_HOST ) ?: ( parse_url( home_url(), PHP_URL_HOST ) ?: 'localhost' ) );
 		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?? '/' );
+		$this->get_siteground()->queue_url( $url );
 
 		foreach ( array( true, false ) as $https ) {
 			foreach ( array( true, false ) as $mobile ) {
@@ -561,6 +620,7 @@ class WPST_Page_Cache {
 			$this->purge_url( $url );
 			return 0;
 		}
+		$this->get_siteground()->queue_tree( $url );
 
 		$dir     = dirname( $this->get_cache_file_path( $path, $host, true, false ) );
 		$deleted = $this->delete_dir_files( $dir );
@@ -673,6 +733,7 @@ class WPST_Page_Cache {
 			$this->purge_tree( $u );
 		}
 		$this->clear_stats_cache();
+		$this->flush_upstream();
 
 		if ( function_exists( 'do_action' ) ) {
 			do_action( 'wpst_cache_purged_urls', array_merge( $urls['exact'], $urls['tree'] ) );
@@ -706,6 +767,7 @@ class WPST_Page_Cache {
 		if ( $c && ! empty( $c->comment_post_ID ) ) {
 			$this->purge_url( (string) get_permalink( (int) $c->comment_post_ID ) );
 			$this->clear_stats_cache();
+			$this->flush_upstream();
 		}
 	}
 
@@ -727,6 +789,7 @@ class WPST_Page_Cache {
 		}
 		$this->purge_url( home_url( '/' ) );
 		$this->clear_stats_cache();
+		$this->flush_upstream();
 	}
 
 	/**
@@ -741,6 +804,8 @@ class WPST_Page_Cache {
 			$deleted += $this->delete_dir_files( WP_CONTENT_DIR . '/cache/wpst-min' );
 		}
 		$this->clear_stats_cache();
+		$this->get_siteground()->queue_all();
+		$this->flush_upstream();
 		if ( function_exists( 'do_action' ) ) {
 			do_action( 'wpst_cache_purged_all' );
 		}

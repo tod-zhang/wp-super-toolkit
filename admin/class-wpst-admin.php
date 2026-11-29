@@ -485,6 +485,21 @@ class WPST_Admin {
 			);
 		}
 
+		if ( 'sg_flush' === $act && isset( $this->loader->modules['page_cache'] ) ) {
+			$sg = $this->loader->modules['page_cache']->get_siteground();
+			if ( ! $sg->is_detected() ) {
+				wp_send_json_error( array( 'message' => __( '未检测到 SiteGround 动态缓存（Site Tools 套接字不存在）。', 'wp-super-toolkit' ) ) );
+			}
+			if ( ! $sg->is_setting_on() ) {
+				wp_send_json_error( array( 'message' => __( '“清除 SiteGround 动态缓存”已关闭，请先开启并保存。', 'wp-super-toolkit' ) ) );
+			}
+			$res = $sg->flush_all_now();
+			if ( is_array( $res ) && $res['ok'] ) {
+				wp_send_json_success( array( 'message' => __( '已清除 SiteGround 动态缓存（全站）。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			wp_send_json_error( array( 'message' => __( 'SiteGround 动态缓存清除失败：', 'wp-super-toolkit' ) . ( is_array( $res ) ? implode( '；', $res['errors'] ) : '' ) ) );
+		}
+
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
 			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
 			wp_send_json_success( $res );

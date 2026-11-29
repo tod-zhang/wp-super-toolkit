@@ -35,6 +35,7 @@
    - JS 压缩、Defer JS、**Delay JS Execution**（延迟执行 JS 直到用户首次交互）。
    - 媒体优化（首屏 LCP 保护懒加载、`fetchpriority="high"`、YouTube 预览图替换、自动补齐图片 `width`/`height` 防 CLS、禁用 Emoji/Embed）。
    - 数据库一键与定时清理、CDN CNAME 静态域名重写、Heartbeat 频率控制。
+   - **SiteGround 动态缓存联动清除**：检测到 Site Tools 套接字时，清除页面缓存（含 REST `POST /wpst/v1/cache/purge`）会先清除 SiteGround 的 NGINX 缓存，再触发 `wpst_cache_purged_*`，避免 Cloudflare 回源拿到旧页面；后台显示检测状态、上次清除结果，并提供手动清除按钮。
 
 7. **本机反垃圾评论（类 Akismet，无需 API 密钥）**
    - 完全在本机运行，不向第三方发送任何评论数据；已登录用户的评论始终不做检查。

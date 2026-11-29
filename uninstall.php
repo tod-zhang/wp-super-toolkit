@@ -35,6 +35,7 @@ $options_to_delete = array(
 	'wpst_default_snippets_seeded',
 	'wpst_db_cleaner_last_run',
 	'wpst_preloader_status',
+	'wpst_siteground_last_flush',
 	'wpst_image_bulk_state',
 	'wpst_image_bulk_lock',
 	'wpst_af_bulk_state',
