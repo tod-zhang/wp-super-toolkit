@@ -1080,6 +1080,68 @@ class WPST_SEO {
 	}
 
 	/**
+	 * Whether an author archive is noindex: the user's own Rank Math robots win, else the
+	 * "noindex author archives" setting.
+	 *
+	 * @param int $user_id User ID.
+	 * @return bool
+	 */
+	public function user_noindex( int $user_id ): bool {
+		return self::user_is_noindex( $user_id, $this->get_settings() );
+	}
+
+	/**
+	 * See user_noindex().
+	 *
+	 * @param int   $user_id  User ID.
+	 * @param array $settings Settings.
+	 * @return bool
+	 */
+	public static function user_is_noindex( int $user_id, array $settings ): bool {
+		$robots = function_exists( 'get_user_meta' ) ? self::normalize_robots( get_user_meta( $user_id, 'rank_math_robots', true ) ) : array();
+		if ( in_array( 'noindex', $robots, true ) ) {
+			return true;
+		}
+		if ( in_array( 'index', $robots, true ) ) {
+			return false;
+		}
+		return ! empty( $settings['noindex_author'] );
+	}
+
+	/**
+	 * The posts page (Settings → Reading → Posts page, e.g. /blog/): the page's own SEO fields like
+	 * Rank Math, archive-style pagination, and a description that falls back to the homepage
+	 * description and then the tagline when the page has none.
+	 *
+	 * @param WP_Post|object $page  The posts page.
+	 * @param int            $paged Archive page number.
+	 * @return array<string, mixed>
+	 */
+	public function resolve_posts_page( $page, int $paged = 1 ): array {
+		$data         = $this->resolve_post( $page, $paged );
+		$data['type'] = 'website';
+		if ( '' === trim( (string) get_post_meta( (int) $page->ID, 'rank_math_canonical_url', true ) ) ) {
+			$url               = (string) get_permalink( $page );
+			$data['canonical'] = $paged > 1 ? $this->paged_url( $url, $paged ) : $url;
+		}
+		if ( '' === trim( (string) $data['description'] ) ) {
+			$s    = $this->get_settings();
+			$ctx  = array( 'pagenumber' => $paged, 'title' => (string) ( $page->post_title ?? '' ) );
+			$desc = trim( $this->replace_vars( (string) ( $s['desc_home'] ?? '' ), $ctx ) );
+			if ( '' === $desc && function_exists( 'get_bloginfo' ) ) {
+				$desc = trim( (string) get_bloginfo( 'description' ) );
+			}
+			$data['description'] = $desc;
+			foreach ( array( 'og_desc', 'tw_desc' ) as $k ) {
+				if ( '' === trim( (string) ( $data[ $k ] ?? '' ) ) ) {
+					$data[ $k ] = $desc;
+				}
+			}
+		}
+		return $data;
+	}
+
+	/**
 	 * Resolve SEO data for the current request.
 	 *
 	 * @return array<string, mixed>
@@ -1098,6 +1160,8 @@ class WPST_SEO {
 			$data = $this->resolve_post( $post, $paged );
 		} elseif ( ( is_category() || is_tag() || is_tax() ) && ( $term = get_queried_object() ) && isset( $term->term_id ) ) {
 			$data = $this->resolve_term( $term, $paged );
+		} elseif ( is_home() && ! is_front_page() && (int) get_option( 'page_for_posts' ) > 0 && is_object( $blog_page = get_post( (int) get_option( 'page_for_posts' ) ) ) ) {
+			$data = $this->resolve_posts_page( $blog_page, $paged );
 		} else {
 			$key = '';
 			$ctx = array( 'pagenumber' => $paged, 'pagetotal' => $total );
@@ -1114,6 +1178,7 @@ class WPST_SEO {
 				$key        = 'author';
 				$author     = get_queried_object();
 				$ctx['name'] = is_object( $author ) ? (string) $author->display_name : '';
+				$user_noindex = is_object( $author ) && self::user_is_noindex( (int) $author->ID, $s );
 				$url        = is_object( $author ) ? (string) get_author_posts_url( (int) $author->ID ) : '';
 			} elseif ( is_date() ) {
 				$key         = 'date';
@@ -1131,10 +1196,10 @@ class WPST_SEO {
 			$title_tpl = '' !== $key ? (string) $s[ 'title_' . $key ] : '%title% %page% %sep% %sitename%';
 			$desc_tpl  = '' !== $key ? (string) $s[ 'desc_' . $key ] : '';
 			$robots    = array();
-			if ( '' !== $key && ! empty( $s[ 'noindex_' . $key ] ) ) {
+			if ( '' !== $key && 'author' !== $key && ! empty( $s[ 'noindex_' . $key ] ) ) {
 				$robots[] = 'noindex';
 			}
-			if ( ( 'search' === $key && ! empty( $s['noindex_search'] ) ) || '404' === $key || ( 'author' === $key && ! empty( $s['noindex_author'] ) ) || ( 'date' === $key && ! empty( $s['noindex_date'] ) ) ) {
+			if ( ( 'search' === $key && ! empty( $s['noindex_search'] ) ) || '404' === $key || ( 'author' === $key && ! empty( $user_noindex ) ) || ( 'date' === $key && ! empty( $s['noindex_date'] ) ) ) {
 				$robots[] = 'noindex';
 			}
 			$title = $this->replace_vars( $title_tpl, $ctx );

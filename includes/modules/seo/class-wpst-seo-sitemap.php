@@ -21,6 +21,97 @@ class WPST_SEO_Sitemap {
 	 */
 	public function init(): void {
 		add_action( 'parse_request', array( $this, 'handle_request' ), 1 );
+		// Clear cached sitemap copies (page cache, SiteGround, Cloudflare) when content changes.
+		add_filter( 'wpst_post_purge_urls', array( $this, 'add_purge_urls' ), 10, 2 );
+		if ( ! class_exists( 'WPST_Page_Cache' ) ) {
+			// Performance module off: still tell SiteGround / Cloudflare.
+			foreach ( array( 'save_post', 'wp_trash_post', 'before_delete_post' ) as $hook ) {
+				add_action( $hook, array( $this, 'purge_upstream' ), 30 );
+			}
+		}
+	}
+
+	/**
+	 * Append the sitemaps a post change affects to the page cache's purge list.
+	 *
+	 * @param array $urls    URLs.
+	 * @param int   $post_id Post ID.
+	 * @return array
+	 */
+	public function add_purge_urls( $urls, $post_id = 0 ): array {
+		return array_merge( (array) $urls, $this->sitemap_urls_for_post( (int) $post_id ) );
+	}
+
+	/**
+	 * Purge the affected sitemaps on SiteGround and Cloudflare when the page cache is not loaded.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return void
+	 */
+	public function purge_upstream( $post_id ): void {
+		$urls = $this->sitemap_urls_for_post( (int) $post_id );
+		if ( empty( $urls ) || ! defined( 'WPST_PLUGIN_DIR' ) ) {
+			return;
+		}
+		require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-siteground.php';
+		require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-cloudflare.php';
+		$sg = new WPST_SiteGround_Cache();
+		$cf = new WPST_Cloudflare_Cache();
+		foreach ( $urls as $u ) {
+			$sg->queue_url( $u );
+			$cf->queue_url( $u );
+		}
+		// SiteGround first so Cloudflare never refills from a stale SiteGround copy.
+		$sg->flush();
+		$cf->flush();
+	}
+
+	/**
+	 * Sitemap URLs that list a post: the index, its post type's pages, its taxonomies' pages
+	 * and the author sitemap.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return array<int, string>
+	 */
+	public function sitemap_urls_for_post( int $post_id ): array {
+		$post = $post_id > 0 && function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+		if ( ! is_object( $post ) || empty( $post->post_type ) || 'revision' === $post->post_type || 'auto-draft' === ( $post->post_status ?? '' ) || ! function_exists( 'wp_sitemaps_get_server' ) ) {
+			return array();
+		}
+		$server = wp_sitemaps_get_server();
+		if ( ! $server->sitemaps_enabled() ) {
+			return array();
+		}
+		$names = array_merge( array( (string) $post->post_type ), function_exists( 'get_object_taxonomies' ) ? (array) get_object_taxonomies( (string) $post->post_type ) : array(), array( 'author' ) );
+		$pages = array();
+		foreach ( $this->catalog( $server ) as $name => $entry ) {
+			if ( in_array( $name, $names, true ) ) {
+				$pages[ $name ] = (int) $entry[0]->get_max_num_pages( $entry[1] );
+			}
+		}
+		return array_map(
+			static function ( string $path ): string {
+				return home_url( '/' . $path );
+			},
+			self::purge_paths( $pages )
+		);
+	}
+
+	/**
+	 * Paths to purge (pure function for tests): the index plus every page of each sitemap and one
+	 * more, in case the change removed the last entry of a page.
+	 *
+	 * @param array<string, int> $pages Sitemap name → page count.
+	 * @return array<int, string>
+	 */
+	public static function purge_paths( array $pages ): array {
+		$out = array( 'sitemap_index.xml' );
+		foreach ( $pages as $name => $count ) {
+			for ( $p = 1; $p <= max( 1, (int) $count + 1 ); $p++ ) {
+				$out[] = self::sitemap_path( (string) $name, $p );
+			}
+		}
+		return $out;
 	}
 
 	/**
