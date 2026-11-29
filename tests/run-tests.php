@@ -2298,6 +2298,153 @@ delete_option( 'rank-math-options-titles' );
 delete_option( 'rank-math-options-general' );
 delete_option( WPST_SEO::OPTION );
 
+
+// --- PR2: sitemap, robots.txt, links, images, category base, attachments, WooCommerce, .htaccess.
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( string $url, int $component = -1 ) { return parse_url( $url, $component ); }
+}
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-htaccess.php';
+
+$mapped2 = WPST_SEO::map_rank_math_options(
+	array(),
+	array(
+		'strip_category_base'             => 'on',
+		'attachment_redirect_urls'        => 'on',
+		'attachment_redirect_default'     => 'https://cowseal.com',
+		'nofollow_external_links'         => 'off',
+		'new_window_external_links'       => 'on',
+		'nofollow_exclude_domains'        => "a.com\nb.org",
+		'add_img_alt'                     => 'on',
+		'img_alt_format'                  => '%filename%',
+		'robots_txt_content'              => "User-agent: *\nDisallow: /wp-admin/",
+		'wc_remove_product_base'          => 'on',
+		'wc_remove_category_parent_slugs' => 'on',
+		'noindex_hidden_products'         => 'off',
+	),
+	array(
+		'pt_page_sitemap'  => 'off',
+		'tax_post_tag_sitemap' => 'on',
+		'authors_sitemap'  => 'on',
+		'exclude_posts'    => '12, 34,x',
+	)
+);
+wpst_assert( true === $mapped2['strip_category_base'] && true === $mapped2['attachment_redirect'] && 'https://cowseal.com' === $mapped2['attachment_redirect_url'], 'Import maps category base and attachment redirect' );
+wpst_assert( false === $mapped2['nofollow_external'] && true === $mapped2['new_window_external'] && "a.com\nb.org" === $mapped2['nofollow_exclude_domains'], 'Import maps link options' );
+wpst_assert( true === $mapped2['img_alt'] && '%filename%' === $mapped2['img_alt_format'] && str_contains( $mapped2['robots_txt'], 'Disallow: /wp-admin/' ), 'Import maps image options and robots.txt' );
+wpst_assert( true === $mapped2['wc_remove_product_base'] && true === $mapped2['wc_remove_parent_slugs'] && false === $mapped2['wc_noindex_hidden'], 'Import maps WooCommerce options' );
+wpst_assert( false === $mapped2['sitemap_pt_page'] && true === $mapped2['sitemap_tax_post_tag'] && true === $mapped2['sitemap_users'] && '12,34' === $mapped2['sitemap_exclude_ids'], 'Import maps sitemap options' );
+
+// Upgrade import only adds keys the user never saved.
+update_option( 'rank-math-options-titles', array( 'title_separator' => '|' ) );
+update_option( 'rank-math-options-general', array( 'strip_category_base' => 'on' ) );
+update_option( WPST_SEO::OPTION, array( 'separator' => '~', 'imported_at' => 1 ) );
+$seo = new WPST_SEO();
+$seo->import_from_rank_math( true );
+$up = get_option( WPST_SEO::OPTION );
+wpst_assert( '~' === $up['separator'] && true === $up['strip_category_base'] && WPST_SEO::IMPORT_VERSION === $up['import_version'] && 1 === $up['imported_at'], 'Upgrade import keeps saved values and adds the new keys' );
+delete_option( 'rank-math-options-titles' );
+delete_option( 'rank-math-options-general' );
+
+// Sitemap.
+wpst_assert( WPST_SEO_Site::is_legacy_sitemap_path( 'sitemap_index.xml' ) && WPST_SEO_Site::is_legacy_sitemap_path( '/post-sitemap2.xml' ) && WPST_SEO_Site::is_legacy_sitemap_path( 'product_cat-sitemap.xml' ), 'Rank Math sitemap URLs are recognised' );
+wpst_assert( ! WPST_SEO_Site::is_legacy_sitemap_path( 'wp-sitemap.xml' ) && ! WPST_SEO_Site::is_legacy_sitemap_path( 'wp-sitemap-posts-post-1.xml' ) && ! WPST_SEO_Site::is_legacy_sitemap_path( 'my-post/' ), 'Core sitemap and normal URLs are not redirected' );
+update_option( WPST_SEO::OPTION, array( 'sitemap_pt_page' => false, 'noindex_tax_post_tag' => true, 'sitemap_exclude_ids' => '7,8', 'sitemap_exclude_terms' => '9' ) );
+$seo  = new WPST_SEO();
+$site = new WPST_SEO_Site( $seo );
+$pts  = $site->filter_sitemap_post_types( array( 'post' => 1, 'page' => 1, 'product' => 1, 'attachment' => 1 ) );
+wpst_assert( array( 'post', 'product' ) === array_keys( $pts ), 'Sitemap drops switched-off and attachment post types, keeps new ones' );
+$taxes = $site->filter_sitemap_taxonomies( array( 'category' => 1, 'post_tag' => 1, 'product_cat' => 1, 'product_tag' => 1, 'post_format' => 1 ) );
+wpst_assert( array( 'category', 'product_cat', 'product_tag' ) === array_keys( $taxes ), 'Sitemap keeps product_cat / product_tag and drops noindex taxonomies' );
+$q = $site->filter_sitemap_posts_query( array( 'post__not_in' => array( 3 ) ), 'post' );
+wpst_assert( array( 3, 7, 8 ) === $q['post__not_in'] && false === $q['has_password'] && 'NOT LIKE' === $q['meta_query'][0][1]['compare'], 'Sitemap query excludes IDs, password posts and noindex posts' );
+$tq = $site->filter_sitemap_terms_query( array(), 'category' );
+wpst_assert( array( 9 ) === $tq['exclude'], 'Sitemap term query excludes term IDs' );
+$entry = $site->filter_sitemap_post_entry( array( 'loc' => 'x' ), (object) array( 'post_modified_gmt' => '2026-03-04 05:06:07' ) );
+wpst_assert( '2026-03-04T05:06:07+00:00' === $entry['lastmod'], 'Sitemap entries carry lastmod' );
+wpst_assert( false === $site->filter_sitemap_provider( 'p', 'users' ) && 'p' === $site->filter_sitemap_provider( 'p', 'posts' ), 'Author sitemap is off by default' );
+
+// robots.txt.
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\r\nDisallow: /wp-admin/", 'https://example.com/wp-sitemap.xml' );
+wpst_assert( str_contains( $rt, "Disallow: /wp-admin/\n" ) && str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'robots.txt gets a Sitemap line when it has none' );
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/sitemap_index.xml", 'https://example.com/wp-sitemap.xml' );
+wpst_assert( 1 === substr_count( $rt, 'Sitemap:' ) && str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'Old Rank Math Sitemap line is pointed at the core sitemap' );
+wpst_assert( 'default' === $site->filter_robots_txt( 'default', true ), 'Empty robots.txt setting keeps WordPress default' );
+
+// Links.
+$html = '<a href="https://other.com/x">a</a> <a href="https://example.com/y">b</a> <a href="https://www.a.com/z" rel="sponsored">c</a> <a href="/img/p.JPG">d</a> <a href="https://other.com/q" target="_self">e</a>';
+$out  = WPST_SEO_Site::process_links( $html, 'example.com', array( 'a.com' ), true, true, true );
+wpst_assert( str_contains( $out, '<a href="https://other.com/x" rel="nofollow noopener" target="_blank">' ), 'External links get nofollow, noopener and a new tab' );
+wpst_assert( str_contains( $out, '<a href="https://example.com/y">' ) && str_contains( $out, '<a href="https://www.a.com/z" rel="sponsored">' ), 'Internal and excluded-domain links are untouched' );
+wpst_assert( str_contains( $out, '<a href="/img/p.JPG" rel="nofollow">' ), 'Image links get nofollow' );
+wpst_assert( str_contains( $out, '<a href="https://other.com/q" target="_self" rel="nofollow">' ), 'An existing target is kept' );
+wpst_assert( $html === WPST_SEO_Site::process_links( $html, 'example.com', array(), false, false, false ), 'Links are untouched when every option is off' );
+wpst_assert( array( 'a.com', 'b.org' ) === WPST_SEO_Site::domain_list( "https://www.a.com/path\n b.org " ), 'Excluded domains accept URLs' );
+
+// Images.
+wpst_assert( 'red mechanical seal' === WPST_SEO_Site::filename_label( 'https://example.com/wp-content/uploads/red-mechanical_seal-300x200.webp' ), '%filename% is readable and drops the size suffix' );
+update_option( WPST_SEO::OPTION, array( 'img_alt' => true, 'img_title' => true ) );
+$site = new WPST_SEO_Site( new WPST_SEO() );
+$img  = $site->fill_image_tag( '<img src="/u/blue-pump.jpg" alt="">', 'Pump Guide', 2 );
+wpst_assert( str_contains( $img, 'alt="blue pump"' ) && str_contains( $img, 'title="Pump Guide 2"' ), 'Empty alt and missing title are filled' );
+$img  = $site->fill_image_tag( '<img src="/u/a.jpg" alt="Kept" title="T" />', 'X', 1 );
+wpst_assert( '<img src="/u/a.jpg" alt="Kept" title="T" />' === $img, 'Existing alt and title are kept' );
+$img  = $site->fill_image_tag( '<img src="/u/c-d.png" />', 'X', 1 );
+wpst_assert( str_contains( $img, 'alt="c d"' ) && str_ends_with( $img, ' />' ), 'Missing alt is added before the tag end' );
+
+// Category base.
+wpst_assert( 'https://example.com/news/sub/' === WPST_SEO_Site::strip_base_from_link( 'https://example.com/category/news/sub/', 'https://example.com/', 'category' ), 'Category base is stripped from links' );
+wpst_assert( 'https://example.com/blog/category/x/' === WPST_SEO_Site::strip_base_from_link( 'https://example.com/blog/category/x/', 'https://example.com/', 'category' ), 'Only a base right after the home URL is stripped' );
+$rules = WPST_SEO_Site::build_category_rules( array( 'news', 'news/sub' ), 'category' );
+wpst_assert( isset( $rules['(news)/?$'], $rules['(news/sub)/page/?([0-9]{1,})/?$'] ) && 'index.php?' . WPST_SEO_Site::CAT_REDIRECT_VAR . '=$matches[1]' === $rules['category/(.*)$'], 'Rewrite rules cover each category, paging, and old-base redirects' );
+
+// Attachments.
+update_option( WPST_SEO::OPTION, array( 'attachment_redirect_url' => '' ) );
+$site = new WPST_SEO_Site( new WPST_SEO() );
+$wpst_mock_posts[9201] = (object) array( 'ID' => 9201, 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'parent-post', 'post_title' => 'P' );
+wpst_assert( 'https://example.com/parent-post/' === $site->attachment_target( (object) array( 'post_parent' => 9201 ) ), 'Attachment page goes to its published parent' );
+wpst_assert( 'https://example.com/' === $site->attachment_target( (object) array( 'post_parent' => 0 ) ), 'Orphan attachment goes home by default' );
+update_option( WPST_SEO::OPTION, array( 'attachment_redirect_url' => 'https://cowseal.com' ) );
+$site = new WPST_SEO_Site( new WPST_SEO() );
+wpst_assert( 'https://cowseal.com' === $site->attachment_target( (object) array( 'post_parent' => 0 ) ), 'Orphan attachment uses the configured URL' );
+
+// WooCommerce.
+update_option( 'woocommerce_permalinks', array( 'product_base' => '/shop/%product_cat%' ) );
+wpst_assert( '' === WPST_SEO_Site::product_base(), 'A %product_cat% product base is not removable' );
+update_option( 'woocommerce_permalinks', array( 'product_base' => '/product' ) );
+wpst_assert( 'product' === WPST_SEO_Site::product_base() && 'product-category' === WPST_SEO_Site::product_cat_base(), 'WooCommerce bases are read from its permalinks' );
+update_option( WPST_SEO::OPTION, array( 'wc_remove_product_base' => true, 'wc_remove_category_base' => true, 'wc_remove_parent_slugs' => true ) );
+$site = new WPST_SEO_Site( new WPST_SEO() );
+wpst_assert( 'https://example.com/seal-a/' === $site->filter_product_link( 'https://example.com/product/seal-a/', (object) array( 'post_type' => 'product' ) ), 'Product base is removed' );
+wpst_assert( 'https://example.com/child/' === $site->filter_product_cat_link( 'https://example.com/product-category/parent/child/', (object) array( 'slug' => 'child' ), 'product_cat' ), 'Product category base and parent slugs are removed' );
+wpst_assert( 'https://example.com/category/x/' === $site->filter_product_cat_link( 'https://example.com/category/x/', (object) array( 'slug' => 'x' ), 'category' ), 'Other taxonomies are untouched' );
+wpst_assert( WPST_SEO_Site::should_redirect_wc( 'product/seal-a', 'seal-a', 'product', 'product-category' ) && ! WPST_SEO_Site::should_redirect_wc( 'seal-a', 'seal-a', 'product', 'product-category' ) && ! WPST_SEO_Site::should_redirect_wc( 'about', 'seal-a', 'product', 'product-category' ), 'Only old-base WooCommerce URLs are 301ed' );
+delete_option( 'woocommerce_permalinks' );
+
+// .htaccess editor.
+$ht_dir = sys_get_temp_dir() . '/wpst-ht-' . getmypid();
+@mkdir( $ht_dir . '/bak', 0755, true );
+$ht = $ht_dir . '/.htaccess';
+file_put_contents( $ht, "# BEGIN WordPress\nRewriteEngine On\n# END WordPress\n" );
+$r = WPST_SEO_Htaccess::save( "# custom\n# BEGIN WordPress\nRewriteEngine On\n# END WordPress\n", static fn() => 200, $ht, $ht_dir . '/bak' );
+wpst_assert( $r['ok'] && str_starts_with( (string) file_get_contents( $ht ), '# custom' ) && 1 === count( WPST_SEO_Htaccess::list_backups( $ht_dir . '/bak' ) ), '.htaccess saves with a backup' );
+$r = WPST_SEO_Htaccess::save( "Broken <<<\n", static fn() => 500, $ht, $ht_dir . '/bak' );
+wpst_assert( ! $r['ok'] && ! empty( $r['restored'] ) && str_starts_with( (string) file_get_contents( $ht ), '# custom' ), 'A 500 after saving restores the previous .htaccess' );
+for ( $i = 0; $i < 12; $i++ ) {
+	WPST_SEO_Htaccess::save( "# v{$i}\n", static fn() => 200, $ht, $ht_dir . '/bak' );
+}
+$baks = WPST_SEO_Htaccess::list_backups( $ht_dir . '/bak' );
+wpst_assert( WPST_SEO_Htaccess::KEEP === count( $baks ), '.htaccess keeps only the newest 10 backups' );
+$r = WPST_SEO_Htaccess::restore( $baks[0]['name'], static fn() => 200, $ht, $ht_dir . '/bak' );
+wpst_assert( $r['ok'] && "# v10\n" === file_get_contents( $ht ), 'A backup can be restored' );
+wpst_assert( ! WPST_SEO_Htaccess::restore( '../wp-config.php', null, $ht, $ht_dir . '/bak' )['ok'], 'Restore rejects names that are not backups' );
+wpst_assert( ! WPST_SEO_Htaccess::save( str_repeat( 'x', WPST_SEO_Htaccess::MAX_LEN + 1 ), static fn() => 200, $ht, $ht_dir . '/bak' )['ok'], 'Oversized .htaccess content is refused' );
+array_map( 'unlink', glob( $ht_dir . '/bak/*' ) ?: array() );
+@unlink( $ht );
+@rmdir( $ht_dir . '/bak' );
+@rmdir( $ht_dir );
+delete_option( WPST_SEO::OPTION );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );

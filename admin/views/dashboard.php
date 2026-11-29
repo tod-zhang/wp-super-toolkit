@@ -1383,7 +1383,132 @@ $nav_sections = array(
 					<textarea id="wpst-seo-vc" name="verify_custom" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) $seo_settings['verify_custom'] ); ?></textarea>
 				</div>
 			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>Sitemap</h2>
+					<p>在 WordPress 自带的 <a class="wpst-link" href="<?php echo esc_url( home_url( '/wp-sitemap.xml' ) ); ?>" target="_blank" rel="noopener">wp-sitemap.xml</a> 上扩展：带 lastmod，自动去掉 noindex 和密码保护的内容。旧的 /sitemap_index.xml 等网址会 301 跳到这里，记得在 Search Console 里提交新网址。</p>
+				</div>
+				<?php $wpst_toggle_row( 'sitemap', ! empty( $seo_settings['sitemap'] ), '启用 Sitemap' ); ?>
+				<div data-wpst-depends="sitemap" class="wpst-sub">
+					<?php foreach ( WPST_SEO::public_post_types() as $sm_pt => $sm_label ) : ?>
+						<?php $wpst_toggle_row( 'sitemap_pt_' . $sm_pt, ! empty( $seo_settings[ 'sitemap_pt_' . $sm_pt ] ), '包含' . $sm_label, '<code>' . esc_html( $sm_pt ) . '</code>' ); ?>
+					<?php endforeach; ?>
+					<?php foreach ( WPST_SEO::public_taxonomies() as $sm_tax => $sm_label ) : ?>
+						<?php $wpst_toggle_row( 'sitemap_tax_' . $sm_tax, ! empty( $seo_settings[ 'sitemap_tax_' . $sm_tax ] ), '包含' . $sm_label, '<code>' . esc_html( $sm_tax ) . '</code>' ); ?>
+					<?php endforeach; ?>
+					<?php $wpst_toggle_row( 'sitemap_users', ! empty( $seo_settings['sitemap_users'] ), '包含作者页' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-smx">排除的文章 ID</label><span>用逗号分隔。</span></div>
+						<input type="text" id="wpst-seo-smx" name="sitemap_exclude_ids" class="wpst-input" placeholder="12, 34" value="<?php echo esc_attr( (string) $seo_settings['sitemap_exclude_ids'] ); ?>" />
+					</div>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-smt">排除的分类 ID</label><span>用逗号分隔。</span></div>
+						<input type="text" id="wpst-seo-smt" name="sitemap_exclude_terms" class="wpst-input" placeholder="5, 8" value="<?php echo esc_attr( (string) $seo_settings['sitemap_exclude_terms'] ); ?>" />
+					</div>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>robots.txt</h2>
+					<p>留空则使用 WordPress 默认内容。没有 Sitemap 行时会自动加上；指向旧 sitemap_index.xml 的行会改成新网址。</p>
+				</div>
+				<?php if ( WPST_SEO_Site::physical_robots_exists() ) : ?>
+					<div class="wpst-alert is-warning" role="status">
+						<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+						<span>网站根目录有一个真实的 robots.txt 文件，访客看到的是那个文件，这里的内容不会生效。</span>
+					</div>
+				<?php endif; ?>
+				<div class="wpst-row is-stacked">
+					<div class="wpst-row-label"><label for="wpst-seo-robots">robots.txt 内容</label></div>
+					<textarea id="wpst-seo-robots" name="robots_txt" rows="8" class="wpst-textarea is-code" placeholder="User-agent: *&#10;Disallow: /wp-admin/&#10;Allow: /wp-admin/admin-ajax.php"><?php echo esc_textarea( (string) $seo_settings['robots_txt'] ); ?></textarea>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>链接</h2>
+					<p>改变网址的选项会让旧网址 301 跳转到新网址。从 Rank Math 切换时请保持和原来一致。</p>
+				</div>
+				<?php $wpst_toggle_row( 'strip_category_base', ! empty( $seo_settings['strip_category_base'] ), '去掉分类前缀', '/category/news/ 变成 /news/，旧网址自动 301。', '', '分类网址会全部改变；分类和页面同名时页面优先。' ); ?>
+				<?php $wpst_toggle_row( 'attachment_redirect', ! empty( $seo_settings['attachment_redirect'] ), '附件页跳转到所属文章', '图片等附件的独立页面 301 到它所属的文章。' ); ?>
+				<div data-wpst-depends="attachment_redirect" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-orphan">无所属文章时跳转到</label><span>留空跳到首页。</span></div>
+						<input type="url" id="wpst-seo-orphan" name="attachment_redirect_url" class="wpst-input" placeholder="<?php echo esc_attr( home_url( '/' ) ); ?>" value="<?php echo esc_attr( (string) $seo_settings['attachment_redirect_url'] ); ?>" />
+					</div>
+				</div>
+				<?php $wpst_toggle_row( 'nofollow_external', ! empty( $seo_settings['nofollow_external'] ), '外部链接加 nofollow', '只改文章内容里的链接，输出时添加，不修改数据库。' ); ?>
+				<?php $wpst_toggle_row( 'nofollow_image', ! empty( $seo_settings['nofollow_image'] ), '图片链接加 nofollow', '指向图片文件的链接。' ); ?>
+				<?php $wpst_toggle_row( 'new_window_external', ! empty( $seo_settings['new_window_external'] ), '外部链接在新标签页打开', '同时加上 rel="noopener"。' ); ?>
+				<div class="wpst-row is-stacked">
+					<div class="wpst-row-label"><label for="wpst-seo-nfx">不处理的域名</label><span>每行一个，子域名也算在内。</span></div>
+					<textarea id="wpst-seo-nfx" name="nofollow_exclude_domains" rows="3" class="wpst-textarea is-code" placeholder="example.com"><?php echo esc_textarea( (string) $seo_settings['nofollow_exclude_domains'] ); ?></textarea>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>图片</h2>
+					<p>只在输出时给缺少的 alt / title 补上，已有的不会改，也不会写入数据库。可用 %filename% %title% %count(title)% 等变量。</p>
+				</div>
+				<?php $wpst_toggle_row( 'img_alt', ! empty( $seo_settings['img_alt'] ), '自动补 alt' ); ?>
+				<div data-wpst-depends="img_alt" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-altf">alt 格式</label></div>
+						<input type="text" id="wpst-seo-altf" name="img_alt_format" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings['img_alt_format'] ); ?>" />
+					</div>
+				</div>
+				<?php $wpst_toggle_row( 'img_title', ! empty( $seo_settings['img_title'] ), '自动补 title' ); ?>
+				<div data-wpst-depends="img_title" class="wpst-sub">
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-titf">title 格式</label></div>
+						<input type="text" id="wpst-seo-titf" name="img_title_format" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings['img_title_format'] ); ?>" />
+					</div>
+				</div>
+			</section>
+
+			<?php if ( class_exists( 'WooCommerce' ) ) : ?>
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>WooCommerce</h2>
+					<p>去掉前缀会改变产品和产品分类的网址，旧网址自动 301。与页面或文章同名时，页面和文章优先。</p>
+				</div>
+				<?php if ( '' === WPST_SEO_Site::product_base() ) : ?>
+					<div class="wpst-alert is-warning" role="status">
+						<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+						<span>产品固定链接里包含 %product_cat%，「去掉产品前缀」不会生效。</span>
+					</div>
+				<?php endif; ?>
+				<?php $wpst_toggle_row( 'wc_remove_product_base', ! empty( $seo_settings['wc_remove_product_base'] ), '去掉产品前缀', '/' . esc_html( WPST_SEO_Site::product_base() ?: 'product' ) . '/x/ 变成 /x/。', '', '所有产品网址会改变。' ); ?>
+				<?php $wpst_toggle_row( 'wc_remove_category_base', ! empty( $seo_settings['wc_remove_category_base'] ), '去掉产品分类前缀', '/' . esc_html( WPST_SEO_Site::product_cat_base() ) . '/x/ 变成 /x/。', '', '所有产品分类网址会改变。' ); ?>
+				<?php $wpst_toggle_row( 'wc_remove_parent_slugs', ! empty( $seo_settings['wc_remove_parent_slugs'] ), '产品分类网址去掉父级', '/a/b/ 变成 /b/。', '', '子分类网址会改变。' ); ?>
+				<?php $wpst_toggle_row( 'wc_noindex_hidden', ! empty( $seo_settings['wc_noindex_hidden'] ), '隐藏的产品 noindex', '目录可见性设为「隐藏」的产品。' ); ?>
+				<?php $wpst_toggle_row( 'wc_remove_generator', ! empty( $seo_settings['wc_remove_generator'] ), '移除 WooCommerce generator 标签' ); ?>
+			</section>
+			<?php endif; ?>
 		</form>
+
+		<details class="wpst-card wpst-details" id="wpst-htaccess-card">
+			<summary><span><strong>编辑 .htaccess</strong><small>保存前自动备份（保留 10 份），保存后若首页返回 500 会自动恢复。</small></span></summary>
+			<div class="wpst-card-body">
+				<?php if ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) : ?>
+					<p class="wpst-log">wp-config.php 设置了 DISALLOW_FILE_EDIT，只能查看。</p>
+				<?php endif; ?>
+				<div class="wpst-alert is-warning" role="status">
+					<?php echo $wpst_icon( 'alert' ); // phpcs:ignore ?>
+					<span>.htaccess 写错会让整个网站打不开。只改你明白的部分，不要删除 # BEGIN WordPress 到 # END WordPress 之间的内容。</span>
+				</div>
+				<textarea id="wpst-htaccess-content" rows="16" class="wpst-textarea is-code" spellcheck="false" aria-label=".htaccess 内容" placeholder="点「载入」读取当前内容"></textarea>
+				<label class="wpst-check"><input type="checkbox" id="wpst-htaccess-confirm" /> 我了解修改 .htaccess 的风险</label>
+				<div class="wpst-head-actions">
+					<button type="button" class="wpst-btn" id="wpst-htaccess-load">载入</button>
+					<button type="button" class="wpst-btn is-primary" id="wpst-htaccess-save" disabled>保存 .htaccess</button>
+				</div>
+				<div id="wpst-htaccess-backups" class="wpst-log"></div>
+			</div>
+		</details>
 
 	<?php elseif ( 'antispam' === $active_tab ) : ?>
 

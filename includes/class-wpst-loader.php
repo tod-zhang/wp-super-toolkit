@@ -193,6 +193,19 @@ class WPST_Loader {
 		}
 
 		// 9. Basic SEO (shares Rank Math's rank_math_* data; paused while another SEO plugin is active).
+		// Rewrite rules are flushed after SEO URL settings or the module switch change, on or off.
+		add_action(
+			'init',
+			static function (): void {
+				if ( get_option( 'wpst_seo_flush_rewrite' ) ) {
+					delete_option( 'wpst_seo_flush_rewrite' );
+					if ( function_exists( 'flush_rewrite_rules' ) ) {
+						flush_rewrite_rules( false );
+					}
+				}
+			},
+			999
+		);
 		if ( ! empty( $enabled['seo'] ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
 			$seo = new WPST_SEO();
@@ -200,9 +213,14 @@ class WPST_Loader {
 			if ( empty( $this->conflicts['seo'] ) ) {
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-meta.php';
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-rest.php';
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
 				$settings = $seo->get_settings();
-				if ( empty( $settings['imported_at'] ) && WPST_SEO::rank_math_options_exist() ) {
-					$seo->import_from_rank_math();
+				if ( WPST_SEO::rank_math_options_exist() ) {
+					if ( empty( $settings['imported_at'] ) ) {
+						$seo->import_from_rank_math();
+					} elseif ( (int) $settings['import_version'] < WPST_SEO::IMPORT_VERSION ) {
+						$seo->import_from_rank_math( true );
+					}
 				}
 				$seo->init();
 				$seo_meta = new WPST_SEO_Meta( $seo );
@@ -211,6 +229,9 @@ class WPST_Loader {
 				$seo_rest->init();
 				$this->modules['seo_meta'] = $seo_meta;
 				$this->modules['seo_rest'] = $seo_rest;
+				$seo_site = new WPST_SEO_Site( $seo );
+				$seo_site->init();
+				$this->modules['seo_site'] = $seo_site;
 			}
 		}
 

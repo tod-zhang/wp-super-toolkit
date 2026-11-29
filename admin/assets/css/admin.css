@@ -1627,3 +1627,24 @@ body.wpst-drawer-open {
 		transition: none !important;
 	}
 }
+
+/* SEO: .htaccess editor */
+.wpst-app .wpst-check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 12px 0;
+	font-size: 13px;
+}
+.wpst-app #wpst-htaccess-content {
+	width: 100%;
+	margin-top: 12px;
+}
+.wpst-app .wpst-backup-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 6px 0;
+	border-top: 1px solid var(--wpst-border, #e5e7eb);
+}

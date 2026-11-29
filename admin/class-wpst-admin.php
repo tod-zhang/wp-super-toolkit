@@ -253,6 +253,9 @@ class WPST_Admin {
 		if ( ! class_exists( 'WPST_SEO' ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
 		}
+		if ( ! class_exists( 'WPST_SEO_Site' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
+		}
 		$seo_module   = $loader->modules['seo'] ?? new WPST_SEO();
 		$seo_settings = $seo_module->get_settings();
 		$seo_conflict = (string) ( $loader->conflicts['seo'] ?? '' );
@@ -314,6 +317,11 @@ class WPST_Admin {
 			$data = $this->sanitize_security_settings( $data );
 		} elseif ( 'seo' === $group ) {
 			$data = $this->sanitize_seo_settings( $data );
+		}
+
+		if ( 'seo' === $group || 'modules' === $group ) {
+			// Category base / WooCommerce URL options change rewrite rules: rebuild them on the next request.
+			update_option( 'wpst_seo_flush_rewrite', 1, false );
 		}
 
 		$opt_name = $option_map[ $group ];
@@ -400,6 +408,9 @@ class WPST_Admin {
 		if ( ! class_exists( 'WPST_SEO' ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
 		}
+		if ( ! class_exists( 'WPST_SEO_Site' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
+		}
 		$known = array_merge( WPST_SEO::defaults(), WPST_SEO::template_defaults() );
 		foreach ( array_keys( WPST_SEO::VERIFY ) as $v ) {
 			$known[ 'verify_' . $v ] = '';
@@ -407,12 +418,18 @@ class WPST_Admin {
 		$out = array();
 		foreach ( $data as $key => $value ) {
 			$key = (string) $key;
-			if ( ! array_key_exists( $key, $known ) || 'imported_at' === $key ) {
+			if ( ! array_key_exists( $key, $known ) || 'imported_at' === $key || 'import_version' === $key ) {
 				continue;
 			}
 			if ( is_bool( $known[ $key ] ) ) {
 				$out[ $key ] = (bool) $value;
-			} elseif ( 'og_default_image' === $key || 'facebook_url' === $key || 'facebook_author' === $key ) {
+			} elseif ( 'robots_txt' === $key ) {
+				$out[ $key ] = trim( str_replace( "\r\n", "\n", wp_strip_all_tags( (string) $value ) ) );
+			} elseif ( 'nofollow_exclude_domains' === $key ) {
+				$out[ $key ] = implode( "\n", WPST_SEO_Site::domain_list( (string) $value ) );
+			} elseif ( 'sitemap_exclude_ids' === $key || 'sitemap_exclude_terms' === $key ) {
+				$out[ $key ] = WPST_SEO::id_list( (string) $value );
+			} elseif ( 'og_default_image' === $key || 'facebook_url' === $key || 'facebook_author' === $key || 'attachment_redirect_url' === $key ) {
 				$out[ $key ] = esc_url_raw( trim( (string) $value ) );
 			} elseif ( 'social_profiles' === $key ) {
 				$lines       = preg_split( '/\r\n|\r|\n/', (string) $value ) ?: array();
@@ -458,6 +475,27 @@ class WPST_Admin {
 
 		if ( 'compare' === $op ) {
 			wp_send_json_success( $this->seo_compare( $seo ) );
+		}
+
+		if ( in_array( $op, array( 'htaccess_get', 'htaccess_save', 'htaccess_restore' ), true ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-htaccess.php';
+			if ( is_multisite() && ! is_super_admin() ) {
+				wp_send_json_error( array( 'message' => __( '多站点网络中只有超级管理员可以编辑 .htaccess。', 'wp-super-toolkit' ) ), 403 );
+			}
+			if ( 'htaccess_get' === $op ) {
+				wp_send_json_success( WPST_SEO_Htaccess::state() );
+			}
+			if ( empty( $_POST['confirm'] ) || 'true' !== (string) $_POST['confirm'] ) {
+				wp_send_json_error( array( 'message' => __( '请先勾选「我了解修改 .htaccess 的风险」。', 'wp-super-toolkit' ) ) );
+			}
+			$result = 'htaccess_save' === $op
+				? WPST_SEO_Htaccess::save( (string) wp_unslash( $_POST['content'] ?? '' ) ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- raw server config, admin only.
+				: WPST_SEO_Htaccess::restore( sanitize_file_name( (string) wp_unslash( $_POST['backup'] ?? '' ) ) );
+			$result['state'] = WPST_SEO_Htaccess::state();
+			if ( $result['ok'] ) {
+				wp_send_json_success( $result );
+			}
+			wp_send_json_error( $result );
 		}
 
 		wp_send_json_error( array( 'message' => __( '未知的操作。', 'wp-super-toolkit' ) ) );
