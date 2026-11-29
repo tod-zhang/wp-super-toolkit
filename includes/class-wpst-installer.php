@@ -274,9 +274,9 @@ class WPST_Installer {
 				'cleanup_on_uninstall'        => false,
 				'github_repo'                 => 'tod-zhang/wp-super-toolkit',
 				'github_token'                => '',
-				'disable_core_update_email'   => false,
-				'disable_plugin_update_email' => false,
-				'disable_theme_update_email'  => false,
+				'disable_core_update_email'   => true,
+				'disable_plugin_update_email' => true,
+				'disable_theme_update_email'  => true,
 				'update_email_on_failure'     => true,
 			),
 			'wpst_last_modified_settings'   => array(
