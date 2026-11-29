@@ -283,7 +283,7 @@ class WPST_Installer {
 			),
 			'wpst_last_modified_settings'   => array(
 				'enabled'            => true,
-				'position'           => 'before_content', // before_content, after_content, replace_date, manual
+				'position'           => 'manual', // before_content, after_content, replace_date, manual
 				'post_types'         => array( 'post', 'page' ),
 				'template'           => WPST_Last_Modified::default_template(),
 				'time_format_mode'   => 'default', // default, custom, human

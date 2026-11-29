@@ -108,12 +108,12 @@ class WPST_SEO {
 			'attachment_redirect_url'  => '',
 			'nofollow_external'        => false,
 			'nofollow_image'           => false,
-			'new_window_external'      => false,
+			'new_window_external'      => true,
 			'nofollow_exclude_domains' => '',
 			// Images.
-			'img_alt'                  => false,
+			'img_alt'                  => true,
 			'img_alt_format'           => '%filename%',
-			'img_title'                => false,
+			'img_title'                => true,
 			'img_title_format'         => '%title% %count(title)%',
 			// WooCommerce.
 			'wc_remove_product_base'   => false,

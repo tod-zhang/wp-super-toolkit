@@ -116,7 +116,7 @@ class WPST_Last_Modified {
 	public function get_settings(): array {
 		$defaults = array(
 			'enabled'            => true,
-			'position'           => 'before_content',
+			'position'           => 'manual',
 			'post_types'         => array( 'post', 'page' ),
 			'template'           => self::default_template(),
 			'time_format_mode'   => 'default', // default, custom, human
