@@ -182,6 +182,7 @@ class WPST_Loader {
 					'includes/modules/performance/class-wpst-google-fonts.php',
 					'includes/modules/performance/class-wpst-db-cleaner.php',
 					'includes/modules/performance/class-wpst-heartbeat.php',
+					'includes/modules/performance/class-wpst-bloat.php',
 				)
 			) ) {
 
@@ -204,12 +205,16 @@ class WPST_Loader {
 			$heartbeat = new WPST_Heartbeat();
 			$heartbeat->init();
 
+			$bloat = new WPST_Bloat();
+			$bloat->init();
+
 			$this->modules['page_cache']     = $page_cache;
 			$this->modules['html_optimizer'] = $html_opt;
 			$this->modules['preloader']      = $preloader;
 			$this->modules['google_fonts']   = $google_fonts;
 			$this->modules['db_cleaner']     = $db_cleaner;
 			$this->modules['heartbeat']      = $heartbeat;
+			$this->modules['bloat']          = $bloat;
 		}
 
 		// Performance module off: a static cache left behind would keep serving pages nobody purges.

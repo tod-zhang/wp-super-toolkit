@@ -454,6 +454,11 @@ class WPST_Admin {
 		$opt_name = $option_map[ $group ];
 		$existing = get_option( $opt_name, array() );
 		$merged   = array_merge( is_array( $existing ) ? $existing : array(), $data );
+
+		// Turning oEmbed off/on adds or removes the /embed/ rewrite rules.
+		if ( 'performance' === $group && array_key_exists( 'disable_embeds', $data ) && ! empty( $data['disable_embeds'] ) !== ! empty( $existing['disable_embeds'] ?? false ) ) {
+			update_option( 'wpst_seo_flush_rewrite', 1, false );
+		}
 		update_option( $opt_name, $merged );
 
 		// Static cache hits are served without WordPress, so the drop-in config carries the security headers.
