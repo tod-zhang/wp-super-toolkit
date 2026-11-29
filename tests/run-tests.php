@@ -1659,6 +1659,17 @@ $q_len = $preloader->queue_urls( array( 'https://example.com/', 'https://example
 $q_len = $preloader->queue_urls( array( 'https://example.com/' ) );
 wpst_assert( 2 === $q_len, 'Preloader de-duplicates re-warm queue for purged URLs' );
 
+// 6g2. Expired cache files map back to their page URLs so they can be re-warmed.
+$exp_root = $page_cache->get_cache_root();
+wpst_assert( 'https://example.com/' === $page_cache->cache_file_to_url( $exp_root . '/example.com/index-https.html' ), 'Expired home page cache file maps back to the home URL' );
+wpst_assert( 'https://example.com/blog/hello/' === $page_cache->cache_file_to_url( $exp_root . '/example.com/blog/hello/index-https-mobile.html.gz' ), 'Expired mobile gzip variant maps back to its page URL' );
+wpst_assert( null === $page_cache->cache_file_to_url( $exp_root . '/other.test/index-https.html' ) && null === $page_cache->cache_file_to_url( $exp_root . '/config.php' ), 'Files of other hosts and non-page files are not re-warmed' );
+$exp_file = $page_cache->get_cache_file_path( '/expired-page/', 'example.com', true, true );
+@mkdir( dirname( $exp_file ), 0755, true );
+file_put_contents( $exp_file, '<html>old</html>' );
+touch( $exp_file, time() - 30 * 3600 );
+wpst_assert( $page_cache->purge_expired() >= 1 && ! file_exists( $exp_file ), 'Hourly lifespan purge deletes pages older than the cache lifespan' );
+
 // 6h. Purge + preload works on a site that has never preloaded (no started_at yet).
 update_option( 'wpst_preloader_status', array() );
 $pp_res    = $preloader->purge_and_preload();

@@ -1118,7 +1118,16 @@ class WPST_Page_Cache {
 	}
 
 	/**
+	 * Most expired pages re-warmed per hourly run, so a huge cache does not flood the preloader.
+	 */
+	const EXPIRED_REWARM_MAX = 500;
+
+	/**
 	 * Purge only expired static HTML files based on cache lifespan setting.
+	 *
+	 * The URLs of the expired pages are passed to `wpst_cache_purged_urls`, so the preloader
+	 * fetches them again (desktop and, when enabled, mobile) instead of leaving the next
+	 * visitor with an uncached page.
 	 *
 	 * @return int Deleted file count.
 	 */
@@ -1135,6 +1144,7 @@ class WPST_Page_Cache {
 		}
 
 		$deleted = 0;
+		$urls    = array();
 		$now     = time();
 		$iter    = new \RecursiveIteratorIterator(
 			new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ),
@@ -1147,6 +1157,10 @@ class WPST_Page_Cache {
 				if ( ( $now - $file->getMTime() ) > $ttl ) {
 					if ( @unlink( $file->getPathname() ) ) {
 						++$deleted;
+						$url = $this->cache_file_to_url( $file->getPathname() );
+						if ( null !== $url && count( $urls ) < self::EXPIRED_REWARM_MAX ) {
+							$urls[ $url ] = true;
+						}
 					}
 				}
 			}
@@ -1155,7 +1169,41 @@ class WPST_Page_Cache {
 		if ( $deleted > 0 ) {
 			$this->clear_stats_cache();
 		}
+		if ( ! empty( $urls ) && function_exists( 'do_action' ) ) {
+			do_action( 'wpst_cache_purged_urls', array_keys( $urls ) );
+		}
 		return $deleted;
+	}
+
+	/**
+	 * Map a static cache file back to the page URL it was stored for.
+	 *
+	 * All variants of one page (http/https, desktop/mobile, .gz/.br) map to the same URL,
+	 * built with the scheme of the home URL and the site's trailing-slash setting. Files of other hosts or that are not page
+	 * copies give null.
+	 *
+	 * @param string $pathname Absolute cache file path.
+	 * @return string|null
+	 */
+	public function cache_file_to_url( string $pathname ): ?string {
+		$root = rtrim( str_replace( '\\', '/', $this->get_cache_root() ), '/' ) . '/';
+		$path = str_replace( '\\', '/', $pathname );
+		if ( ! str_starts_with( $path, $root ) ) {
+			return null;
+		}
+		$rel = substr( $path, strlen( $root ) );
+		if ( ! preg_match( '#^([a-z0-9.\-:]+)((?:/[^/]+)*)/index(?:-https)?(?:-mobile)?\.html(?:\.gz|\.br)?$#', $rel, $m ) ) {
+			return null;
+		}
+		if ( ! self::is_own_host( $m[1] ) ) {
+			return null;
+		}
+		$scheme = 'https';
+		if ( function_exists( 'home_url' ) ) {
+			$scheme = (string) ( parse_url( home_url(), PHP_URL_SCHEME ) ?: 'https' );
+		}
+		$page = '' === $m[2] ? '/' : ( function_exists( 'user_trailingslashit' ) ? user_trailingslashit( $m[2] ) : $m[2] . '/' );
+		return $scheme . '://' . $m[1] . $page;
 	}
 
 	/**
