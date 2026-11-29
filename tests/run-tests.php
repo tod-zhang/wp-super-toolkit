@@ -1610,7 +1610,11 @@ $ok_item   = (object) array( 'result' => true );
 $fail_item = (object) array( 'result' => new WP_Error( 'update_failed', 'x' ) );
 
 update_option( 'wpst_general_settings', array( 'github_repo' => 'tod-zhang/wp-super-toolkit' ) );
-wpst_assert( true === $upd_mail->filter_core_email( true, 'success' ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $ok_item ) ), 'Defaults keep every auto-update email' );
+wpst_assert( false === $upd_mail->filter_core_email( true, 'success' ) && false === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && false === $upd_mail->filter_theme_email( true, array( $ok_item ) ), 'Unsaved switches default to on: success emails are disabled' );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'fail' ) && true === $upd_mail->filter_plugin_email( true, array( $fail_item ) ), 'Unsaved switches default to on: failure emails are still sent' );
+
+update_option( 'wpst_general_settings', array( 'disable_core_update_email' => false, 'disable_plugin_update_email' => false, 'disable_theme_update_email' => false ) );
+wpst_assert( true === $upd_mail->filter_core_email( true, 'success' ) && true === $upd_mail->filter_plugin_email( true, array( $ok_item ) ) && true === $upd_mail->filter_theme_email( true, array( $ok_item ) ), 'Explicitly saved off switches keep every auto-update email' );
 
 update_option( 'wpst_general_settings', array( 'disable_core_update_email' => true, 'disable_plugin_update_email' => true, 'disable_theme_update_email' => true ) );
 wpst_assert( false === $upd_mail->filter_core_email( true, 'success' ) && false === $upd_mail->filter_core_email( true, 'manual' ), 'Core success/manual emails disabled' );

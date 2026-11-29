@@ -29,18 +29,23 @@ class WPST_Update_Emails {
 	}
 
 	/**
-	 * Read settings with safe defaults (all emails kept by default).
+	 * Read settings. Every switch defaults to on: success emails are disabled and
+	 * failure emails are still sent. A key the site never saved uses that default;
+	 * a saved value (on or off) is always kept.
 	 *
 	 * @return array<string, bool>
 	 */
 	public function get_settings(): array {
 		$saved = get_option( 'wpst_general_settings', array() );
 		$saved = is_array( $saved ) ? $saved : array();
+		$on = static function ( string $key ) use ( $saved ): bool {
+			return ! array_key_exists( $key, $saved ) || ! empty( $saved[ $key ] );
+		};
 		return array(
-			'core'       => ! empty( $saved['disable_core_update_email'] ),
-			'plugin'     => ! empty( $saved['disable_plugin_update_email'] ),
-			'theme'      => ! empty( $saved['disable_theme_update_email'] ),
-			'on_failure' => ! array_key_exists( 'update_email_on_failure', $saved ) || ! empty( $saved['update_email_on_failure'] ),
+			'core'       => $on( 'disable_core_update_email' ),
+			'plugin'     => $on( 'disable_plugin_update_email' ),
+			'theme'      => $on( 'disable_theme_update_email' ),
+			'on_failure' => $on( 'update_email_on_failure' ),
 		);
 	}
 

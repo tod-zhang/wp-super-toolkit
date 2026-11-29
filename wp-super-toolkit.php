@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/tod-zhang/wp-super-toolkit
  * Update URI:        https://github.com/tod-zhang/wp-super-toolkit
  * Description:       集成了 Code Snippets（完整数据库与 REST API 兼容）、Redirection（完整数据库与 REST API 兼容）、WP Last Modified Info、自动提取首图为特色图片、类 Imagify 本地智能自适应 WebP/AVIF 图片压缩优化、以及类 WP Rocket 全套页面缓存与前端性能加速的一站式 WordPress 插件。
- * Version:           1.3.4
+ * Version:           1.3.6
  * Requires at least: 6.0
  * Requires PHP:      8.0
  * Author:            WP Super Toolkit
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPST_VERSION', '1.3.4' );
+define( 'WPST_VERSION', '1.3.6' );
 define( 'WPST_PLUGIN_FILE', __FILE__ );
 define( 'WPST_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 define( 'WPST_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
