@@ -50,6 +50,7 @@ $options_to_delete = array(
 	// SEO settings only. rank_math_* post/term meta is shared with Rank Math and is never deleted.
 	'wpst_seo_settings',
 	'wpst_google_fonts_state',
+	'wpst_local_analytics_state',
 );
 
 foreach ( $options_to_delete as $option_name ) {
@@ -65,6 +66,7 @@ if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
 	wp_clear_scheduled_hook( 'wpst_image_bulk_run' );
 	wp_clear_scheduled_hook( 'wpst_af_bulk_run' );
 	wp_clear_scheduled_hook( 'wpst_google_fonts_download' );
+	wp_clear_scheduled_hook( 'wpst_local_analytics_refresh' );
 }
 if ( function_exists( 'delete_site_transient' ) ) {
 	delete_site_transient( 'wpst_gh_release_cache' );
@@ -95,5 +97,16 @@ if ( function_exists( 'wp_upload_dir' ) ) {
 		@unlink( $wpst_fonts . '/.htaccess' );
 		@unlink( $wpst_fonts . '/index.php' );
 		@rmdir( $wpst_fonts );
+	}
+	// Self-hosted gtag.js copies live in uploads/wpst-analytics/.
+	$wpst_ga_dir = ! empty( $wpst_upload['basedir'] ) ? rtrim( (string) $wpst_upload['basedir'], '/\\' ) . '/wpst-analytics' : '';
+	if ( '' !== $wpst_ga_dir && is_dir( $wpst_ga_dir ) ) {
+		foreach ( glob( $wpst_ga_dir . '/*' ) ?: array() as $wpst_file ) {
+			if ( is_file( $wpst_file ) ) {
+				@unlink( $wpst_file );
+			}
+		}
+		@unlink( $wpst_ga_dir . '/.htaccess' );
+		@rmdir( $wpst_ga_dir );
 	}
 }
