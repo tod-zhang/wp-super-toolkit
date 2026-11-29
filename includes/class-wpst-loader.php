@@ -232,6 +232,18 @@ class WPST_Loader {
 				$seo_site = new WPST_SEO_Site( $seo );
 				$seo_site->init();
 				$this->modules['seo_site'] = $seo_site;
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-breadcrumbs.php';
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-schema.php';
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-admin-list.php';
+				$seo_crumbs = new WPST_SEO_Breadcrumbs( $seo );
+				$seo_crumbs->init();
+				$seo_schema = new WPST_SEO_Schema( $seo, $seo_crumbs );
+				$seo_schema->init();
+				$seo_list = new WPST_SEO_Admin_List( $seo );
+				$seo_list->init();
+				$this->modules['seo_breadcrumbs'] = $seo_crumbs;
+				$this->modules['seo_schema']      = $seo_schema;
+				$this->modules['seo_list']        = $seo_list;
 			}
 		}
 

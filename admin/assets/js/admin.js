@@ -1149,6 +1149,17 @@
 					} else {
 						html += '<p class="wpst-log">没有发现不支持的变量。</p>';
 					}
+					const blocks = res.blocks || {};
+					const blockNames = Object.keys(blocks);
+					if (blockNames.length) {
+						html += '<div class="wpst-alert is-warning" role="status"><span>以下文章用了 Rank Math 的区块或短代码。停用 Rank Math 后，这些区块的样式、交互或结构化数据可能失效，内容本身会保留，请逐一检查：<br>'
+							+ blockNames.map(function (n) {
+								const b = blocks[n];
+								return '<strong>' + escapeHtml(n) + '</strong>（' + b.count + ' 篇）：' + b.posts.map(function (p) { return escapeHtml(p.title || ('#' + p.id)); }).join('、');
+							}).join('<br>') + '</span></div>';
+					} else {
+						html += '<p class="wpst-log">没有文章使用 Rank Math 区块或短代码。</p>';
+					}
 					seoResult.innerHTML = html;
 				} catch (err) {
 					toast(err.message, true);
@@ -1219,6 +1230,54 @@
 					toast(err.message, true);
 				}
 			});
+		});
+	}
+	const seoRedirects = document.getElementById('wpst-seo-import-redirects');
+	if (seoRedirects) {
+		seoRedirects.addEventListener('click', async function () {
+			await withBusy(seoRedirects, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'import_redirects' });
+					toast(res.message || '已导入');
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
+	const seoExport = document.getElementById('wpst-seo-export');
+	if (seoExport) {
+		seoExport.addEventListener('click', async function () {
+			await withBusy(seoExport, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'export' });
+					const blob = new Blob([res.json], { type: 'application/json' });
+					const a = document.createElement('a');
+					a.href = URL.createObjectURL(blob);
+					a.download = res.filename || 'wpst-seo-settings.json';
+					document.body.appendChild(a);
+					a.click();
+					setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
+	const seoImportFile = document.getElementById('wpst-seo-import-file');
+	if (seoImportFile) {
+		seoImportFile.addEventListener('change', async function () {
+			const file = seoImportFile.files && seoImportFile.files[0];
+			if (!file) return;
+			try {
+				const text = await file.text();
+				const res = await ajaxCall('wpst_seo_action', { op: 'import_settings', json: text });
+				toast(res.message || '已导入');
+				if (res.reload) setTimeout(function () { window.location.reload(); }, 800);
+			} catch (err) {
+				toast(err.message, true);
+			}
+			seoImportFile.value = '';
 		});
 	}
 })();

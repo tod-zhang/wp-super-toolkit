@@ -2445,6 +2445,168 @@ array_map( 'unlink', glob( $ht_dir . '/bak/*' ) ?: array() );
 @rmdir( $ht_dir );
 delete_option( WPST_SEO::OPTION );
 
+
+// --- PR3: structured data, Local SEO, breadcrumbs, tools, quick edit, WooCommerce brand / GTIN.
+if ( ! function_exists( 'get_term_link' ) ) {
+	function get_term_link( $term ) { return 'https://example.com/category/' . ( is_object( $term ) ? $term->slug ?? $term->term_id : $term ) . '/'; }
+}
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-breadcrumbs.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-schema.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-tools.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-admin-list.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/compat-functions.php';
+
+$mapped3 = WPST_SEO::map_rank_math_options(
+	array(
+		'knowledgegraph_type'    => 'company',
+		'knowledgegraph_name'    => 'Cowseal',
+		'website_alternate_name' => 'Mechanical seals Manufacturer',
+		'url'                    => 'https://cowseal.com',
+		'local_business_type'    => 'Organization',
+		'local_address'          => array( 'streetAddress' => '1 Road', 'addressLocality' => 'Ningbo', 'addressCountry' => 'CN' ),
+		'opening_hours'          => array( array( 'day' => 'Monday', 'time' => '09:00-17:00' ), array( 'day' => 'Tuesday', 'time' => '09:00-17:00' ) ),
+		'phone_numbers'          => array( array( 'type' => 'sales', 'number' => '+86 1' ) ),
+		'pt_post_default_article_type' => 'Article',
+	),
+	array(
+		'breadcrumbs'           => 'on',
+		'breadcrumbs_separator' => '&raquo;',
+		'breadcrumbs_home_label' => 'Home',
+		'product_brand'         => 'pa_brand',
+		'gtin'                  => 'gtin13',
+	)
+);
+wpst_assert( 'Organization' === $mapped3['local_type'] && 'Cowseal' === $mapped3['local_name'] && 'Mechanical seals Manufacturer' === $mapped3['local_alt_name'] && 'https://cowseal.com' === $mapped3['local_url'], 'Import maps the knowledge graph' );
+wpst_assert( '1 Road' === $mapped3['local_street'] && 'CN' === $mapped3['local_country'] && "Monday 09:00-17:00\nTuesday 09:00-17:00" === $mapped3['local_hours'] && 'sales | +86 1' === $mapped3['local_phones'], 'Import maps address, opening hours and phones' );
+wpst_assert( true === $mapped3['breadcrumbs'] && '»' === $mapped3['breadcrumbs_separator'] && 'Article' === $mapped3['schema_article_type'], 'Import maps breadcrumbs and article type' );
+wpst_assert( 'pa_brand' === $mapped3['wc_brand_taxonomy'] && 'gtin13' === $mapped3['wc_gtin_type'], 'Import maps WooCommerce brand and GTIN' );
+
+// Local SEO helpers.
+$hours = WPST_SEO_Schema::opening_hours( "Monday 09:00-17:00\ntuesday 09:00 - 17:00\nSaturday 10:00-12:00\nbogus line" );
+wpst_assert( 2 === count( $hours ) && array( 'Monday', 'Tuesday' ) === $hours[0]['dayOfWeek'] && '10:00' === $hours[1]['opens'], 'Opening hours are grouped by time' );
+wpst_assert( array( array( '@type' => 'ContactPoint', 'telephone' => '+86 1', 'contactType' => 'sales' ) ) === WPST_SEO_Schema::contact_points( "sales | +86 1\n" ), 'Phone lines become ContactPoints' );
+wpst_assert( '31.2' === WPST_SEO_Schema::geo( '31.2, 121.4' )['latitude'] && null === WPST_SEO_Schema::geo( 'nowhere' ), 'Geo coordinates are parsed' );
+wpst_assert( 'https://twitter.com/cowseal' === WPST_SEO_Schema::twitter_url( '@cowseal' ) && 'https://x.com/a' === WPST_SEO_Schema::twitter_url( 'https://x.com/a' ), 'Twitter handles become URLs' );
+
+update_option(
+	WPST_SEO::OPTION,
+	array(
+		'local_name'          => 'Cowseal',
+		'local_alt_name'      => 'Mechanical seals Manufacturer',
+		'local_business_type' => 'LocalBusiness',
+		'local_logo'          => 'https://example.com/logo.png',
+		'local_street'        => '1 Road',
+		'local_locality'      => 'Ningbo',
+		'local_region'        => '',
+		'local_postal'        => '315000',
+		'local_hours'         => 'Monday 09:00-17:00',
+		'local_phone'         => '+86 574 1',
+		'local_email'         => 'info@example.com',
+		'facebook_url'        => 'https://www.facebook.com/cowseal',
+		'twitter_username'    => 'cowseal',
+		'social_profiles'     => "https://www.linkedin.com/company/cowseal\nhttps://www.facebook.com/cowseal",
+		'breadcrumbs'         => true,
+	)
+);
+$seo    = new WPST_SEO();
+$schema = new WPST_SEO_Schema( $seo, new WPST_SEO_Breadcrumbs( $seo ) );
+$org    = $schema->publisher_node( true );
+wpst_assert( 'LocalBusiness' === $org['@type'] && 'https://example.com/#organization' === $org['@id'] && 'Mechanical seals Manufacturer' === $org['alternateName'], 'Publisher node uses Local SEO name and type' );
+wpst_assert( array( 'https://www.facebook.com/cowseal', 'https://twitter.com/cowseal', 'https://www.linkedin.com/company/cowseal' ) === $org['sameAs'], 'sameAs merges Facebook, Twitter and profiles without duplicates' );
+wpst_assert( 'Ningbo' === $org['address']['addressLocality'] && ! isset( $org['address']['addressRegion'] ) && 'Monday' === $org['openingHoursSpecification'][0]['dayOfWeek'][0] && '+86 574 1' === $org['telephone'], 'Front page publisher has address, hours and phone' );
+$org_min = $schema->publisher_node( false );
+wpst_assert( ! isset( $org_min['address'] ) && ! isset( $org_min['openingHoursSpecification'] ) && isset( $org_min['logo'] ), 'Other pages carry only a short publisher node' );
+$site_node = $schema->website_node( true );
+wpst_assert( 'SearchAction' === $site_node['potentialAction']['@type'] && 'https://example.com/#organization' === $site_node['publisher']['@id'], 'WebSite node has SearchAction and publisher' );
+delete_post_meta( 9101, 'rank_math_robots' );
+$nodes   = $schema->post_nodes( $wpst_mock_posts[9101] );
+$types   = array_column( $nodes, '@type' );
+$article = $nodes[ array_search( 'BlogPosting', $types, true ) ] ?? array();
+wpst_assert( in_array( 'WebPage', $types, true ) && ! empty( $article ), 'Posts get WebPage and BlogPosting nodes' );
+wpst_assert( 'Seal Guide' === $article['headline'] && '2026-02-03T02:00:00+00:00' === $article['dateModified'] && 'https://example.com/#organization' === $article['publisher']['@id'] && 'Person' === $article['author']['@type'], 'Article has headline, dates, publisher and author' );
+$page_post = (object) array_merge( (array) $wpst_mock_posts[9101], array( 'ID' => 9103, 'post_type' => 'page' ) );
+wpst_assert( ! in_array( 'BlogPosting', array_column( $schema->post_nodes( $page_post ), '@type' ), true ), 'Pages get no Article node' );
+$script = WPST_SEO_Schema::script( array( array( 'name' => '</script><script>alert(1)</script>' ) ) );
+wpst_assert( 1 === substr_count( $script, '</script>' ) && str_contains( $script, '"@graph"' ), 'JSON-LD escapes closing script tags' );
+
+// [rank_math_contact_info].
+$ci = WPST_SEO_Schema::contact_info_html( $seo->get_settings(), 'all', 'my-box' );
+wpst_assert( str_contains( $ci, 'class="rank-math-contact-info my-box"' ) && str_contains( $ci, '<strong>Cowseal</strong>' ) && str_contains( $ci, '<address>1 Road Ningbo, 315000</address>' ), 'Contact info shows name and formatted address' );
+wpst_assert( str_contains( $ci, 'href="tel:+865741"' ) && str_contains( $ci, 'mailto:info@example.com' ) && str_contains( $ci, 'linkedin.com' ) && str_contains( $ci, 'Monday' ), 'Contact info shows phone, email, hours and social links' );
+$ci = WPST_SEO_Schema::contact_info_html( $seo->get_settings(), 'phone' );
+wpst_assert( str_contains( $ci, 'tel:' ) && ! str_contains( $ci, '<address>' ), 'show= limits the parts' );
+
+// Breadcrumbs.
+$settings = $seo->get_settings();
+$trail    = array( array( 'Home', 'https://example.com/' ), array( 'Seals & Pumps', 'https://example.com/seals/' ), array( 'Guide', 'https://example.com/guide/' ) );
+$bc       = WPST_SEO_Breadcrumbs::to_html( $trail, $settings );
+wpst_assert( '<nav aria-label="breadcrumbs" class="rank-math-breadcrumb"><p><a href="https://example.com/">Home</a><span class="separator"> - </span><a href="https://example.com/seals/">Seals &amp; Pumps</a><span class="separator"> - </span><span class="last">Guide</span></p></nav>' === $bc, 'Breadcrumb HTML matches Rank Math markup' );
+wpst_assert( str_starts_with( WPST_SEO_Breadcrumbs::to_html( $trail, $settings, array( 'wrap_before' => '<div class="x">', 'wrap_after' => '</div>' ) ), '<div class="x">' ), 'Rank Math wrap arguments are honoured' );
+$list = WPST_SEO_Breadcrumbs::schema_from_trail( $trail, 'https://example.com/guide/#breadcrumb' );
+wpst_assert( 'BreadcrumbList' === $list['@type'] && 3 === $list['itemListElement'][2]['position'] && 'https://example.com/guide/' === $list['itemListElement'][2]['item'], 'BreadcrumbList is built from the trail' );
+wpst_assert( null === WPST_SEO_Breadcrumbs::schema_from_trail( array( array( 'Home', '/' ) ), 'x' ), 'A single crumb gives no BreadcrumbList' );
+$crumbs = new WPST_SEO_Breadcrumbs( $seo );
+$pt     = $crumbs->post_trail( $wpst_mock_posts[9101] );
+wpst_assert( 'Mechanical Seals' === $pt[0][0] && 'Seal Guide' === $pt[1][0] && 'https://example.com/seal-guide/' === $pt[1][1], 'Post trail uses the primary category, then the title' );
+update_post_meta( 9101, 'rank_math_breadcrumb_title', 'Short Guide' );
+wpst_assert( 'Short Guide' === $crumbs->post_trail( $wpst_mock_posts[9101] )[1][0], 'rank_math_breadcrumb_title overrides the crumb label' );
+delete_post_meta( 9101, 'rank_math_breadcrumb_title' );
+WPST_SEO_Breadcrumbs::$instance = null;
+wpst_assert( function_exists( 'rank_math_the_breadcrumbs' ) && '' === rank_math_get_breadcrumbs(), 'rank_math_* breadcrumb functions exist and are safe before init' );
+
+// WooCommerce brand / GTIN.
+$GLOBALS['wpst_mock_terms'][61]                      = (object) array( 'term_id' => 61, 'name' => 'Cowseal Brand', 'taxonomy' => 'product_brand' );
+$GLOBALS['wpst_mock_post_terms'][9301]['product_brand'] = array( 61 );
+update_post_meta( 9301, '_rank_math_gtin_code', '0123456789012' );
+$fake_product = new class() {
+	public function get_id(): int { return 9301; }
+};
+$wc_markup = $schema->filter_wc_product_data( array( '@type' => 'Product' ), $fake_product );
+wpst_assert( 'Cowseal Brand' === $wc_markup['brand']['name'] && '0123456789012' === $wc_markup['gtin'], 'WooCommerce product data gets brand and GTIN' );
+wpst_assert( 'Fallback' === WPST_SEO_Schema::product_brand( 9302, '', 'Fallback' ), 'Default brand is used when the product has none' );
+
+// Tools: Rank Math redirects.
+wpst_assert( array( 'url' => '/old-page', 'regex' => false ) === WPST_SEO_Tools::convert_source( 'old-page', 'exact' ), 'Exact Rank Math source becomes a path' );
+wpst_assert( '^/blog/(.*)' === WPST_SEO_Tools::convert_source( '^blog/(.*)', 'regex' )['url'] && '^/shop' === WPST_SEO_Tools::convert_source( 'shop', 'start' )['url'] && 'old\.html$' === WPST_SEO_Tools::convert_source( 'old.html', 'end' )['url'], 'Regex, start and end comparisons convert to Redirection regex' );
+$rm_rows = array(
+	array( 'id' => 1, 'sources' => serialize( array( array( 'pattern' => 'a', 'comparison' => 'exact', 'ignore' => 'case' ), array( 'pattern' => 'b', 'comparison' => 'exact' ) ) ), 'url_to' => 'https://example.com/new/', 'header_code' => 301, 'status' => 'active' ),
+	array( 'id' => 2, 'sources' => serialize( array( array( 'pattern' => 'gone', 'comparison' => 'exact' ) ) ), 'url_to' => '', 'header_code' => 410, 'status' => 'inactive' ),
+	array( 'id' => 3, 'sources' => serialize( array( array( 'pattern' => 'x', 'comparison' => 'exact' ) ) ), 'url_to' => '/', 'header_code' => 301, 'status' => 'trashed' ),
+);
+$rm_items = WPST_SEO_Tools::map_rank_math_redirects( $rm_rows );
+wpst_assert( 3 === count( $rm_items ) && '/a' === $rm_items[0]['url'] && true === $rm_items[0]['match_data']['source']['flag_case'] && 'https://example.com/new/' === $rm_items[1]['action_data']['url'], 'Each Rank Math source becomes one redirect; trashed ones are skipped' );
+wpst_assert( 'error' === $rm_items[2]['action_type'] && 410 === $rm_items[2]['action_code'] && 'disabled' === $rm_items[2]['status'], '410 rules and inactive status carry over' );
+
+// Tools: Rank Math blocks scan.
+$scan = WPST_SEO_Tools::scan_blocks(
+	array(
+		array( 'ID' => 1, 'post_title' => 'FAQ post', 'post_content' => '<!-- wp:rank-math/faq-block {"x":1} --><div></div><!-- /wp:rank-math/faq-block --> [rank_math_breadcrumb]' ),
+		array( 'ID' => 2, 'post_title' => 'HowTo', 'post_content' => '<!-- wp:rank-math/howto-block --> [rank_math_rich_snippet id="1"]' ),
+	)
+);
+wpst_assert( 1 === $scan['rank-math/faq-block']['count'] && isset( $scan['rank-math/howto-block'], $scan['[rank_math_rich_snippet]'] ) && ! isset( $scan['[rank_math_breadcrumb]'] ), 'Blocks scan lists Rank Math blocks and unsupported shortcodes only' );
+
+// Tools: settings export / import.
+$export = json_decode( WPST_SEO_Tools::export_settings(), true );
+wpst_assert( 'seo-settings' === $export['type'] && 'Cowseal' === $export['settings']['local_name'] && ! isset( $export['settings']['imported_at'] ), 'Settings export holds saved settings only' );
+wpst_assert( 'Cowseal' === WPST_SEO_Tools::parse_import( (string) wp_json_encode( $export ) )['local_name'] && WPST_SEO_Tools::parse_import( '{"a":1}' ) instanceof WP_Error, 'Settings import accepts only export files' );
+
+// Quick edit.
+update_post_meta( 9101, 'rank_math_robots', array( 'index', 'nofollow' ) );
+WPST_SEO_Admin_List::apply( 9101, array( 'title' => 'QE title', 'desc' => '', 'noindex' => '1' ) );
+wpst_assert( 'QE title' === get_post_meta( 9101, 'rank_math_title', true ) && '' === get_post_meta( 9101, 'rank_math_description', true ) && array( 'noindex', 'nofollow' ) === get_post_meta( 9101, 'rank_math_robots', true ), 'Quick edit saves title, clears description and sets noindex' );
+WPST_SEO_Admin_List::apply( 9101, array( 'title' => '', 'desc' => 'D' ) );
+wpst_assert( array( 'nofollow' ) === get_post_meta( 9101, 'rank_math_robots', true ) && '' === get_post_meta( 9101, 'rank_math_title', true ), 'Quick edit removes noindex and keeps other directives' );
+$col = ( new WPST_SEO_Admin_List( $seo ) )->column_html( 9101 );
+wpst_assert( str_contains( $col, 'data-desc="D"' ) && str_contains( $col, 'data-noindex="0"' ), 'SEO column carries raw values for quick edit' );
+delete_post_meta( 9101, 'rank_math_robots' );
+
+// Last Modified skips its own JSON-LD while the SEO graph is active.
+WPST_SEO_Schema::$active = true;
+wpst_assert( '' === ( new WPST_Last_Modified() )->output_schema_json_ld( $wpst_mock_posts[9101] ), 'Last Modified schema is skipped while the SEO graph is active' );
+WPST_SEO_Schema::$active = false;
+delete_option( WPST_SEO::OPTION );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );

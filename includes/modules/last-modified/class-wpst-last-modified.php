@@ -559,7 +559,8 @@ class WPST_Last_Modified {
 		}
 
 		if ( 'auto' === $settings['schema_mode'] ) {
-			if ( defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) || defined( 'AIOSEO_VERSION' ) || defined( 'SEOPRESS_VERSION' ) ) {
+			// The Basic SEO module prints a full Article / WebPage graph with dateModified.
+			if ( defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) || defined( 'AIOSEO_VERSION' ) || defined( 'SEOPRESS_VERSION' ) || ( class_exists( 'WPST_SEO_Schema', false ) && WPST_SEO_Schema::$active ) ) {
 				return '';
 			}
 		}

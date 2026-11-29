@@ -1386,6 +1386,96 @@ $nav_sections = array(
 
 			<section class="wpst-card">
 				<div class="wpst-card-head">
+					<h2>结构化数据与本地 SEO</h2>
+					<p>首页输出 Organization（或本地商家 / 个人）和 WebSite；文章页输出 WebPage 与 Article，包含作者、图片、发布者和 sameAs。WooCommerce 的产品结构化数据由 WooCommerce 自己输出，这里只补品牌和 GTIN。</p>
+				</div>
+				<?php $wpst_toggle_row( 'schema', ! empty( $seo_settings['schema'] ), '输出 JSON-LD 结构化数据', '开启后「最后修改时间」模块不再单独输出 dateModified，避免重复。' ); ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-seo-art">文章类型</label></div>
+					<select id="wpst-seo-art" name="schema_article_type" class="wpst-input">
+						<?php foreach ( array( 'BlogPosting' => 'BlogPosting（博客文章）', 'Article' => 'Article（文章）', 'NewsArticle' => 'NewsArticle（新闻）' ) as $art_v => $art_l ) : ?>
+							<option value="<?php echo esc_attr( $art_v ); ?>" <?php selected( $seo_settings['schema_article_type'], $art_v ); ?>><?php echo esc_html( $art_l ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-seo-ltype">网站代表</label></div>
+					<select id="wpst-seo-ltype" name="local_type" class="wpst-input">
+						<option value="Organization" <?php selected( $seo_settings['local_type'], 'Organization' ); ?>>组织 / 公司</option>
+						<option value="Person" <?php selected( $seo_settings['local_type'], 'Person' ); ?>>个人</option>
+					</select>
+				</div>
+				<?php
+				$local_text_rows = array(
+					'local_name'          => array( '名称', '留空使用网站标题。' ),
+					'local_alt_name'      => array( '别名 / 简介', '例如 Mechanical seals Manufacturer。' ),
+					'local_business_type' => array( '商家类型', 'schema.org 类型，如 Organization、LocalBusiness、Store、Manufacturer。不是 Organization 时会输出营业时间、价格区间和坐标。' ),
+					'local_logo'          => array( 'Logo 网址', '' ),
+					'local_url'           => array( '网址', '留空使用首页网址。' ),
+					'local_email'         => array( '邮箱', '' ),
+					'local_phone'         => array( '电话', '' ),
+					'local_street'        => array( '街道地址', '' ),
+					'local_locality'      => array( '城市', '' ),
+					'local_region'        => array( '省 / 州', '' ),
+					'local_postal'        => array( '邮编', '' ),
+					'local_country'       => array( '国家', '' ),
+					'local_address_format' => array( '地址格式', '用于 [rank_math_contact_info]。可用 {address} {locality} {region} {postalcode} {country}。' ),
+					'local_price_range'   => array( '价格区间', '例如 $$。' ),
+					'local_geo'           => array( '坐标', '纬度,经度，例如 31.23,121.47。' ),
+				);
+				foreach ( $local_text_rows as $lk => $ll ) :
+					?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-seo-<?php echo esc_attr( $lk ); ?>"><?php echo esc_html( $ll[0] ); ?></label><?php if ( '' !== $ll[1] ) : ?><span><?php echo esc_html( $ll[1] ); ?></span><?php endif; ?></div>
+						<input type="text" id="wpst-seo-<?php echo esc_attr( $lk ); ?>" name="<?php echo esc_attr( $lk ); ?>" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings[ $lk ] ); ?>" />
+					</div>
+				<?php endforeach; ?>
+				<div class="wpst-row is-stacked">
+					<div class="wpst-row-label"><label for="wpst-seo-hours">营业时间</label><span>每行一天，例如 Monday 09:00-17:00。</span></div>
+					<textarea id="wpst-seo-hours" name="local_hours" rows="4" class="wpst-textarea is-code"><?php echo esc_textarea( (string) $seo_settings['local_hours'] ); ?></textarea>
+				</div>
+				<div class="wpst-row is-stacked">
+					<div class="wpst-row-label"><label for="wpst-seo-phones">其他电话</label><span>每行一个，格式：类型 | 号码，例如 customer support | +86 21 1234 5678。</span></div>
+					<textarea id="wpst-seo-phones" name="local_phones" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) $seo_settings['local_phones'] ); ?></textarea>
+				</div>
+				<div class="wpst-card-body"><p class="wpst-log">在页面里插入 <code>[rank_math_contact_info]</code> 显示联系信息，可用 show="name,address,hours,phone,email,social"。</p></div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
+					<h2>面包屑</h2>
+					<p>主题里的 <code>rank_math_the_breadcrumbs()</code>、短代码 <code>[rank_math_breadcrumb]</code> 和 <code>[wpst_breadcrumb]</code> 都会输出，HTML 结构与 Rank Math 相同，原来的样式照样生效。</p>
+				</div>
+				<?php $wpst_toggle_row( 'breadcrumbs', ! empty( $seo_settings['breadcrumbs'] ), '启用面包屑' ); ?>
+				<div data-wpst-depends="breadcrumbs" class="wpst-sub">
+					<?php $wpst_toggle_row( 'breadcrumbs_schema', ! empty( $seo_settings['breadcrumbs_schema'] ), '输出 BreadcrumbList 结构化数据' ); ?>
+					<?php $wpst_toggle_row( 'breadcrumbs_home', ! empty( $seo_settings['breadcrumbs_home'] ), '显示首页链接' ); ?>
+					<?php $wpst_toggle_row( 'breadcrumbs_ancestors', ! empty( $seo_settings['breadcrumbs_ancestors'] ), '显示上级分类' ); ?>
+					<?php $wpst_toggle_row( 'breadcrumbs_hide_taxonomy', ! empty( $seo_settings['breadcrumbs_hide_taxonomy'] ), '文章页不显示分类' ); ?>
+					<?php $wpst_toggle_row( 'breadcrumbs_hide_title', ! empty( $seo_settings['breadcrumbs_hide_title'] ), '不显示当前文章标题' ); ?>
+					<?php $wpst_toggle_row( 'breadcrumbs_blog_page', ! empty( $seo_settings['breadcrumbs_blog_page'] ), '文章页显示博客页' ); ?>
+					<?php
+					$crumb_rows = array(
+						'breadcrumbs_separator'      => '分隔符',
+						'breadcrumbs_home_label'     => '首页文字',
+						'breadcrumbs_home_link'      => '首页链接（留空为首页）',
+						'breadcrumbs_prefix'         => '前缀',
+						'breadcrumbs_archive_format' => '归档格式（%s 为名称）',
+						'breadcrumbs_search_format'  => '搜索格式（%s 为关键词）',
+						'breadcrumbs_404_label'      => '404 文字',
+					);
+					foreach ( $crumb_rows as $ck => $cl ) :
+						?>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-seo-<?php echo esc_attr( $ck ); ?>"><?php echo esc_html( $cl ); ?></label></div>
+							<input type="text" id="wpst-seo-<?php echo esc_attr( $ck ); ?>" name="<?php echo esc_attr( $ck ); ?>" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings[ $ck ] ); ?>" />
+						</div>
+					<?php endforeach; ?>
+				</div>
+			</section>
+
+			<section class="wpst-card">
+				<div class="wpst-card-head">
 					<h2>Sitemap</h2>
 					<p>在 WordPress 自带的 <a class="wpst-link" href="<?php echo esc_url( home_url( '/wp-sitemap.xml' ) ); ?>" target="_blank" rel="noopener">wp-sitemap.xml</a> 上扩展：带 lastmod，自动去掉 noindex 和密码保护的内容。旧的 /sitemap_index.xml 等网址会 301 跳到这里，记得在 Search Console 里提交新网址。</p>
 				</div>
@@ -1486,9 +1576,40 @@ $nav_sections = array(
 				<?php $wpst_toggle_row( 'wc_remove_parent_slugs', ! empty( $seo_settings['wc_remove_parent_slugs'] ), '产品分类网址去掉父级', '/a/b/ 变成 /b/。', '', '子分类网址会改变。' ); ?>
 				<?php $wpst_toggle_row( 'wc_noindex_hidden', ! empty( $seo_settings['wc_noindex_hidden'] ), '隐藏的产品 noindex', '目录可见性设为「隐藏」的产品。' ); ?>
 				<?php $wpst_toggle_row( 'wc_remove_generator', ! empty( $seo_settings['wc_remove_generator'] ), '移除 WooCommerce generator 标签' ); ?>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-seo-brandtax">品牌分类法</label><span>留空自动识别 product_brand、pwb-brand、yith_product_brand、pa_brand。</span></div>
+					<input type="text" id="wpst-seo-brandtax" name="wc_brand_taxonomy" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings['wc_brand_taxonomy'] ); ?>" />
+				</div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-seo-branddef">默认品牌</label><span>产品没有品牌时使用。</span></div>
+					<input type="text" id="wpst-seo-branddef" name="wc_brand_default" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings['wc_brand_default'] ); ?>" />
+				</div>
+				<div class="wpst-row">
+					<div class="wpst-row-label"><label for="wpst-seo-gtin">GTIN 类型</label><span>产品编辑页「库存」里的 GTIN 字段，与 Rank Math 共用数据。</span></div>
+					<select id="wpst-seo-gtin" name="wc_gtin_type" class="wpst-input">
+						<?php foreach ( array( 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14', 'isbn', 'mpn' ) as $gt ) : ?>
+							<option value="<?php echo esc_attr( $gt ); ?>" <?php selected( $seo_settings['wc_gtin_type'], $gt ); ?>><?php echo esc_html( strtoupper( $gt ) ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
 			</section>
 			<?php endif; ?>
 		</form>
+
+		<section class="wpst-card">
+			<div class="wpst-card-head">
+				<h2>工具</h2>
+				<p>导入 Rank Math 的重定向规则到「重定向与 404」模块（已存在的源网址会跳过），以及导出或导入本页设置。</p>
+			</div>
+			<div class="wpst-card-body">
+				<div class="wpst-head-actions">
+					<button type="button" class="wpst-btn" id="wpst-seo-import-redirects">导入 Rank Math 重定向</button>
+					<button type="button" class="wpst-btn" id="wpst-seo-export">导出设置</button>
+					<label class="wpst-btn" for="wpst-seo-import-file">导入设置</label>
+					<input type="file" id="wpst-seo-import-file" accept="application/json,.json" hidden />
+				</div>
+			</div>
+		</section>
 
 		<details class="wpst-card wpst-details" id="wpst-htaccess-card">
 			<summary><span><strong>编辑 .htaccess</strong><small>保存前自动备份（保留 10 份），保存后若首页返回 500 会自动恢复。</small></span></summary>

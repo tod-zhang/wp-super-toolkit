@@ -121,6 +121,47 @@ class WPST_SEO {
 			'wc_remove_parent_slugs'   => false,
 			'wc_noindex_hidden'        => true,
 			'wc_remove_generator'      => true,
+			'wc_brand_taxonomy'        => '',
+			'wc_brand_default'         => '',
+			'wc_gtin_type'             => 'gtin',
+			// Structured data and Local SEO (homepage Organization / Person + WebSite).
+			'schema'                   => true,
+			'schema_article_type'      => 'BlogPosting',
+			'local_type'               => 'Organization',
+			'local_business_type'      => 'Organization',
+			'local_name'               => '',
+			'local_alt_name'           => '',
+			'local_logo'               => '',
+			'local_url'                => '',
+			'local_email'              => '',
+			'local_phone'              => '',
+			'local_street'             => '',
+			'local_locality'           => '',
+			'local_region'             => '',
+			'local_postal'             => '',
+			'local_country'            => '',
+			'local_address_format'     => '{address} {locality}, {region} {postalcode}',
+			'local_hours'              => '',
+			'local_phones'             => '',
+			'local_price_range'        => '',
+			'local_geo'                => '',
+			'local_about_page'         => 0,
+			'local_contact_page'       => 0,
+			// Breadcrumbs (rank_math_the_breadcrumbs(), [rank_math_breadcrumb], [wpst_breadcrumb]).
+			'breadcrumbs'              => false,
+			'breadcrumbs_schema'       => true,
+			'breadcrumbs_separator'    => '-',
+			'breadcrumbs_home'         => true,
+			'breadcrumbs_home_label'   => 'Home',
+			'breadcrumbs_home_link'    => '',
+			'breadcrumbs_prefix'       => '',
+			'breadcrumbs_archive_format' => 'Archives for %s',
+			'breadcrumbs_search_format' => 'Results for %s',
+			'breadcrumbs_404_label'    => '404 Error: page not found',
+			'breadcrumbs_ancestors'    => false,
+			'breadcrumbs_hide_title'   => false,
+			'breadcrumbs_hide_taxonomy' => false,
+			'breadcrumbs_blog_page'    => false,
 			'imported_at'              => 0,
 			'import_version'           => 0,
 		);
@@ -437,13 +478,108 @@ class WPST_SEO {
 			$out['sitemap_exclude_terms'] = self::id_list( (string) $sitemap['exclude_terms'] );
 		}
 
+		// Local SEO / knowledge graph (rank-math-options-titles).
+		$local_text = array(
+			'knowledgegraph_name'    => 'local_name',
+			'website_alternate_name' => 'local_alt_name',
+			'knowledgegraph_logo'    => 'local_logo',
+			'url'                    => 'local_url',
+			'email'                  => 'local_email',
+			'phone'                  => 'local_phone',
+			'local_business_type'    => 'local_business_type',
+			'local_address_format'   => 'local_address_format',
+			'price_range'            => 'local_price_range',
+		);
+		foreach ( $local_text as $rm => $ours ) {
+			if ( isset( $titles[ $rm ] ) && is_scalar( $titles[ $rm ] ) ) {
+				$out[ $ours ] = (string) $titles[ $rm ];
+			}
+		}
+		if ( isset( $titles['knowledgegraph_type'] ) ) {
+			$out['local_type'] = 'person' === $titles['knowledgegraph_type'] ? 'Person' : 'Organization';
+		}
+		if ( isset( $titles['local_address'] ) && is_array( $titles['local_address'] ) ) {
+			$addr = $titles['local_address'];
+			foreach ( array( 'streetAddress' => 'local_street', 'addressLocality' => 'local_locality', 'addressRegion' => 'local_region', 'postalCode' => 'local_postal', 'addressCountry' => 'local_country' ) as $rm => $ours ) {
+				if ( isset( $addr[ $rm ] ) && is_scalar( $addr[ $rm ] ) ) {
+					$out[ $ours ] = (string) $addr[ $rm ];
+				}
+			}
+		}
+		if ( isset( $titles['opening_hours'] ) && is_array( $titles['opening_hours'] ) ) {
+			$lines = array();
+			foreach ( $titles['opening_hours'] as $row ) {
+				if ( is_array( $row ) && ! empty( $row['day'] ) && ! empty( $row['time'] ) ) {
+					$lines[] = trim( (string) $row['day'] ) . ' ' . trim( (string) $row['time'] );
+				}
+			}
+			$out['local_hours'] = implode( "\n", $lines );
+		}
+		if ( isset( $titles['phone_numbers'] ) && is_array( $titles['phone_numbers'] ) ) {
+			$lines = array();
+			foreach ( $titles['phone_numbers'] as $row ) {
+				if ( is_array( $row ) && ! empty( $row['number'] ) ) {
+					$lines[] = trim( (string) ( $row['type'] ?? 'customer support' ) ) . ' | ' . trim( (string) $row['number'] );
+				}
+			}
+			$out['local_phones'] = implode( "\n", $lines );
+		}
+		if ( isset( $titles['geo'] ) && is_scalar( $titles['geo'] ) ) {
+			$out['local_geo'] = (string) $titles['geo'];
+		}
+		foreach ( array( 'local_seo_about_page' => 'local_about_page', 'local_seo_contact_page' => 'local_contact_page' ) as $rm => $ours ) {
+			if ( isset( $titles[ $rm ] ) ) {
+				$out[ $ours ] = (int) $titles[ $rm ];
+			}
+		}
+		if ( isset( $titles['pt_post_default_article_type'] ) && in_array( $titles['pt_post_default_article_type'], array( 'Article', 'BlogPosting', 'NewsArticle' ), true ) ) {
+			$out['schema_article_type'] = (string) $titles['pt_post_default_article_type'];
+		}
+
+		// Breadcrumbs (rank-math-options-general).
+		$crumb_flags = array(
+			'breadcrumbs'                     => 'breadcrumbs',
+			'breadcrumbs_home'                => 'breadcrumbs_home',
+			'breadcrumbs_ancestor_categories' => 'breadcrumbs_ancestors',
+			'breadcrumbs_remove_post_title'   => 'breadcrumbs_hide_title',
+			'breadcrumbs_hide_taxonomy_name'  => 'breadcrumbs_hide_taxonomy',
+			'breadcrumbs_blog_page'           => 'breadcrumbs_blog_page',
+		);
+		foreach ( $crumb_flags as $rm => $ours ) {
+			if ( array_key_exists( $rm, $general ) ) {
+				$out[ $ours ] = $on( $general[ $rm ] );
+			}
+		}
+		$crumb_text = array(
+			'breadcrumbs_separator'      => 'breadcrumbs_separator',
+			'breadcrumbs_home_label'     => 'breadcrumbs_home_label',
+			'breadcrumbs_home_link'      => 'breadcrumbs_home_link',
+			'breadcrumbs_prefix'         => 'breadcrumbs_prefix',
+			'breadcrumbs_archive_format' => 'breadcrumbs_archive_format',
+			'breadcrumbs_search_format'  => 'breadcrumbs_search_format',
+			'breadcrumbs_404_label'      => 'breadcrumbs_404_label',
+		);
+		foreach ( $crumb_text as $rm => $ours ) {
+			if ( isset( $general[ $rm ] ) && is_scalar( $general[ $rm ] ) ) {
+				$out[ $ours ] = html_entity_decode( (string) $general[ $rm ], ENT_QUOTES, 'UTF-8' );
+			}
+		}
+
+		// WooCommerce brand / GTIN.
+		if ( isset( $general['product_brand'] ) && is_scalar( $general['product_brand'] ) ) {
+			$out['wc_brand_taxonomy'] = (string) $general['product_brand'];
+		}
+		if ( isset( $general['gtin'] ) && in_array( $general['gtin'], array( 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14', 'isbn', 'mpn' ), true ) ) {
+			$out['wc_gtin_type'] = (string) $general['gtin'];
+		}
+
 		return $out;
 	}
 
 	/**
 	 * Settings keys added by each import version (for upgrades that import only new keys).
 	 */
-	public const IMPORT_VERSION = 2;
+	public const IMPORT_VERSION = 3;
 
 	/**
 	 * Normalize a comma/space separated list of IDs to "1,2,3".
