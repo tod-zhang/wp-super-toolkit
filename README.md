@@ -58,6 +58,10 @@
    - 虚拟 robots.txt（可从 Rank Math 导入，自动补 Sitemap 行）、去掉分类前缀（旧网址 301）、附件页跳转、外链 nofollow / 新标签页、图片自动补 alt / title（只在输出时添加）。
    - WooCommerce：去掉产品前缀、产品分类前缀与父级（旧网址 301）、隐藏产品 noindex、移除 generator 标签。
    - .htaccess 编辑器：仅管理员可用，需勾选风险确认；保存前自动备份（保留 10 份），保存后首页返回 5xx 自动恢复；设置 `DISALLOW_FILE_EDIT` 时只读。
+   - 结构化数据：一个 JSON-LD `@graph`，首页输出 Organization / 本地商家 / 个人（地址、营业时间、电话、坐标、sameAs）和带 SearchAction 的 WebSite，文章输出 WebPage 与 Article（作者、图片、发布者）；开启后「最后修改时间」模块不再重复输出。`[rank_math_contact_info]` 短代码照常可用。
+   - 面包屑：`rank_math_the_breadcrumbs()`、`rank_math_get_breadcrumbs()`、`[rank_math_breadcrumb]`、`[wpst_breadcrumb]`，HTML 与 Rank Math 相同，可输出 BreadcrumbList。
+   - WooCommerce 产品结构化数据补品牌与 GTIN（与 Rank Math 共用 `_rank_math_gtin_code`）。
+   - 工具：导入 Rank Math 重定向到「重定向与 404」模块、设置导出 / 导入、文章列表 SEO 列与快速编辑、切换前扫描用了 Rank Math 区块的文章。
    - 检测到 Rank Math、Yoast、AIOSEO、SEOPress 或 The SEO Framework 启用时自动暂停；后台「切换前检查」可在 Rank Math 仍启用时对比现有网页与本模块的输出，并扫描本模块不支持的变量。
 
 ## 旧站平滑切换指南（零迁移）

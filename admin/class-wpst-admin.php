@@ -429,6 +429,17 @@ class WPST_Admin {
 				$out[ $key ] = implode( "\n", WPST_SEO_Site::domain_list( (string) $value ) );
 			} elseif ( 'sitemap_exclude_ids' === $key || 'sitemap_exclude_terms' === $key ) {
 				$out[ $key ] = WPST_SEO::id_list( (string) $value );
+			} elseif ( in_array( $key, array( 'local_hours', 'local_phones' ), true ) ) {
+				$lines       = preg_split( '/\r\n|\r|\n/', (string) $value ) ?: array();
+				$out[ $key ] = implode( "\n", array_filter( array_map( static fn( $l ) => sanitize_text_field( (string) $l ), $lines ) ) );
+			} elseif ( is_int( $known[ $key ] ) ) {
+				$out[ $key ] = absint( $value );
+			} elseif ( 'local_email' === $key ) {
+				$out[ $key ] = sanitize_email( (string) $value );
+			} elseif ( in_array( $key, array( 'local_type', 'local_business_type', 'schema_article_type' ), true ) ) {
+				$out[ $key ] = (string) preg_replace( '/[^A-Za-z]/', '', (string) $value );
+			} elseif ( in_array( $key, array( 'local_logo', 'local_url', 'breadcrumbs_home_link' ), true ) ) {
+				$out[ $key ] = esc_url_raw( trim( (string) $value ) );
 			} elseif ( 'og_default_image' === $key || 'facebook_url' === $key || 'facebook_author' === $key || 'attachment_redirect_url' === $key ) {
 				$out[ $key ] = esc_url_raw( trim( (string) $value ) );
 			} elseif ( 'social_profiles' === $key ) {
@@ -475,6 +486,35 @@ class WPST_Admin {
 
 		if ( 'compare' === $op ) {
 			wp_send_json_success( $this->seo_compare( $seo ) );
+		}
+
+		if ( in_array( $op, array( 'import_redirects', 'export', 'import_settings' ), true ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-tools.php';
+		}
+		if ( 'import_redirects' === $op ) {
+			if ( ! class_exists( 'WPST_Redirection_DB' ) ) {
+				require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-db.php';
+			}
+			$r = WPST_SEO_Tools::import_redirects( new WPST_Redirection_DB() );
+			if ( $r['found'] < 0 ) {
+				wp_send_json_error( array( 'message' => __( '数据库里没有 Rank Math 的重定向表。', 'wp-super-toolkit' ) ) );
+			}
+			wp_send_json_success( array( 'message' => sprintf( __( '已导入 %1$d 条重定向，跳过 %2$d 条已存在的。请到「重定向与 404」查看，并确认该模块已启用。', 'wp-super-toolkit' ), $r['imported'], $r['skipped'] ) ) );
+		}
+		if ( 'export' === $op ) {
+			wp_send_json_success( array( 'json' => WPST_SEO_Tools::export_settings(), 'filename' => 'wpst-seo-settings-' . gmdate( 'Ymd' ) . '.json' ) );
+		}
+		if ( 'import_settings' === $op ) {
+			$parsed = WPST_SEO_Tools::parse_import( (string) wp_unslash( $_POST['json'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- parsed and sanitized per key.
+			if ( is_wp_error( $parsed ) ) {
+				wp_send_json_error( array( 'message' => $parsed->get_error_message() ) );
+			}
+			$clean    = $this->sanitize_seo_settings( $parsed );
+			$existing = get_option( WPST_SEO::OPTION, array() );
+			update_option( WPST_SEO::OPTION, array_merge( is_array( $existing ) ? $existing : array(), $clean ) );
+			update_option( 'wpst_seo_flush_rewrite', 1, false );
+			$seo->flush_settings();
+			wp_send_json_success( array( 'message' => sprintf( __( '已导入 %d 项设置。', 'wp-super-toolkit' ), count( $clean ) ), 'reload' => true ) );
 		}
 
 		if ( in_array( $op, array( 'htaccess_get', 'htaccess_save', 'htaccess_restore' ), true ) ) {
@@ -556,9 +596,11 @@ class WPST_Admin {
 			}
 		}
 
+		require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-tools.php';
 		return array(
 			'rows'        => $rows,
 			'unsupported' => $unsupported,
+			'blocks'      => WPST_SEO_Tools::rank_math_blocks_report(),
 		);
 	}
 
