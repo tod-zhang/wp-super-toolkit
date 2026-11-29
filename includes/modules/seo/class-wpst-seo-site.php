@@ -135,7 +135,7 @@ class WPST_SEO_Site {
 	public function filter_sitemap_post_types( $post_types ): array {
 		$s = $this->seo->get_settings();
 		foreach ( array_keys( (array) $post_types ) as $pt ) {
-			if ( 'attachment' === $pt || ( array_key_exists( 'sitemap_pt_' . $pt, $s ) && empty( $s[ 'sitemap_pt_' . $pt ] ) ) || ! empty( $s[ 'noindex_pt_' . $pt ] ) ) {
+			if ( 'attachment' === $pt || ! ( array_key_exists( 'sitemap_pt_' . $pt, $s ) ? ! empty( $s[ 'sitemap_pt_' . $pt ] ) : WPST_SEO::sitemap_default( 'pt', (string) $pt ) ) || ! empty( $s[ 'noindex_pt_' . $pt ] ) ) {
 				unset( $post_types[ $pt ] );
 			}
 		}
@@ -143,8 +143,8 @@ class WPST_SEO_Site {
 	}
 
 	/**
-	 * Taxonomies switched off in the sitemap settings (all public taxonomies are in by default,
-	 * including product_cat and product_tag).
+	 * Taxonomies switched off in the sitemap settings (without Rank Math settings only
+	 * category and product_cat are in by default).
 	 *
 	 * @param array $taxonomies Taxonomy objects keyed by name.
 	 * @return array
@@ -152,7 +152,7 @@ class WPST_SEO_Site {
 	public function filter_sitemap_taxonomies( $taxonomies ): array {
 		$s = $this->seo->get_settings();
 		foreach ( array_keys( (array) $taxonomies ) as $tax ) {
-			if ( 'post_format' === $tax || ( array_key_exists( 'sitemap_tax_' . $tax, $s ) && empty( $s[ 'sitemap_tax_' . $tax ] ) ) || ! empty( $s[ 'noindex_tax_' . $tax ] ) ) {
+			if ( 'post_format' === $tax || ! ( array_key_exists( 'sitemap_tax_' . $tax, $s ) ? ! empty( $s[ 'sitemap_tax_' . $tax ] ) : WPST_SEO::sitemap_default( 'tax', (string) $tax ) ) || ! empty( $s[ 'noindex_tax_' . $tax ] ) ) {
 				unset( $taxonomies[ $tax ] );
 			}
 		}

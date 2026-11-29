@@ -194,8 +194,28 @@ class WPST_SEO {
 	}
 
 	/**
-	 * Thin types that are noindex (and out of the sitemap) on sites without Rank Math settings:
-	 * tags, product tags / shipping classes, brands, content blocks and sliders.
+	 * Types in the sitemap by default on sites without Rank Math settings.
+	 */
+	public const FRESH_SITEMAP_TYPES = array(
+		'pt'  => array( 'post', 'page', 'product' ),
+		'tax' => array( 'category', 'product_cat' ),
+	);
+
+	/**
+	 * Whether a post type / taxonomy with no saved sitemap switch is in the sitemap.
+	 *
+	 * @param string $kind 'pt' or 'tax'.
+	 * @param string $slug Post type or taxonomy.
+	 * @return bool
+	 */
+	public static function sitemap_default( string $kind, string $slug ): bool {
+		return self::has_rank_math_settings() || in_array( $slug, self::FRESH_SITEMAP_TYPES[ $kind ] ?? array(), true );
+	}
+
+	/**
+	 * Fresh-site defaults (no Rank Math settings): only posts, pages, products, categories and
+	 * product categories are in the sitemap; tags, product tags / shipping classes, brands,
+	 * content blocks and sliders are also noindex.
 	 *
 	 * @return array<string, bool>
 	 */
@@ -229,6 +249,12 @@ class WPST_SEO {
 		foreach ( array_unique( $taxes ) as $tax ) {
 			$out[ 'noindex_tax_' . $tax ] = true;
 			$out[ 'sitemap_tax_' . $tax ] = false;
+		}
+		foreach ( array_keys( self::public_post_types() ) as $pt ) {
+			$out[ 'sitemap_pt_' . $pt ] = self::sitemap_default( 'pt', (string) $pt ) && empty( $out[ 'noindex_pt_' . $pt ] );
+		}
+		foreach ( array_keys( self::public_taxonomies() ) as $tax ) {
+			$out[ 'sitemap_tax_' . $tax ] = self::sitemap_default( 'tax', (string) $tax ) && empty( $out[ 'noindex_tax_' . $tax ] );
 		}
 		return $out;
 	}
