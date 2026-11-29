@@ -736,11 +736,19 @@ class WPST_Page_Cache {
 			 * @param int                $post_id Post ID.
 			 */
 			$exact = (array) apply_filters( 'wpst_post_purge_urls', $exact, $post_id );
+			/**
+			 * Extra URLs to purge with a post as a prefix (the URL and anything after it). The SEO
+			 * module puts its sitemaps here: SiteGround did not drop sitemap copies on an exact flush.
+			 *
+			 * @param array<int, string> $tree    URLs purged with everything below / after them.
+			 * @param int                $post_id Post ID.
+			 */
+			$tree = (array) apply_filters( 'wpst_post_purge_tree_urls', $tree, $post_id );
 		}
 
 		return array(
 			'exact' => array_values( array_unique( array_map( 'strval', $exact ) ) ),
-			'tree'  => array_values( array_unique( $tree ) ),
+			'tree'  => array_values( array_unique( array_map( 'strval', $tree ) ) ),
 		);
 	}
 
