@@ -2304,6 +2304,7 @@ if ( ! function_exists( 'wp_parse_url' ) ) {
 	function wp_parse_url( string $url, int $component = -1 ) { return parse_url( $url, $component ); }
 }
 require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-site.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-sitemap.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-htaccess.php';
 
 $mapped2 = WPST_SEO::map_rank_math_options(
@@ -2347,8 +2348,17 @@ delete_option( 'rank-math-options-titles' );
 delete_option( 'rank-math-options-general' );
 
 // Sitemap.
-wpst_assert( WPST_SEO_Site::is_legacy_sitemap_path( 'sitemap_index.xml' ) && WPST_SEO_Site::is_legacy_sitemap_path( '/post-sitemap2.xml' ) && WPST_SEO_Site::is_legacy_sitemap_path( 'product_cat-sitemap.xml' ), 'Rank Math sitemap URLs are recognised' );
-wpst_assert( ! WPST_SEO_Site::is_legacy_sitemap_path( 'wp-sitemap.xml' ) && ! WPST_SEO_Site::is_legacy_sitemap_path( 'wp-sitemap-posts-post-1.xml' ) && ! WPST_SEO_Site::is_legacy_sitemap_path( 'my-post/' ), 'Core sitemap and normal URLs are not redirected' );
+$sp = static function ( string $p ): array { return WPST_SEO_Sitemap::parse_path( $p ); };
+wpst_assert( 'index' === $sp( 'sitemap_index.xml' )['kind'] && 'xsl' === $sp( '/main-sitemap.xsl' )['kind'], 'Rank Math index and stylesheet URLs are served' );
+wpst_assert( array( 'kind' => 'sitemap', 'name' => 'post', 'page' => 1 ) === $sp( 'post-sitemap.xml' ) && array( 'kind' => 'sitemap', 'name' => 'product_cat', 'page' => 3 ) === $sp( 'product_cat-sitemap3.xml' ) && 'author' === $sp( 'author-sitemap.xml' )['name'], 'Rank Math sitemap pages are parsed' );
+wpst_assert( 'sitemap_index.xml' === $sp( 'wp-sitemap.xml' )['target'] && 'sitemap_index.xml' === $sp( 'sitemap.xml' )['target'], 'Core and generic sitemap index URLs redirect to sitemap_index.xml' );
+wpst_assert( 'post-sitemap.xml' === $sp( 'wp-sitemap-posts-post-1.xml' )['target'] && 'product_cat-sitemap2.xml' === $sp( 'wp-sitemap-taxonomies-product_cat-2.xml' )['target'] && 'author-sitemap.xml' === $sp( 'wp-sitemap-users-1.xml' )['target'], 'Core sitemap pages redirect to the matching Rank Math URL' );
+wpst_assert( 'none' === $sp( 'my-post/' )['kind'] && 'none' === $sp( 'wp-sitemap-index.xsl' )['kind'] && 'none' === $sp( 'sitemap-guide/' )['kind'], 'Normal URLs and core stylesheets are left alone' );
+$ix = WPST_SEO_Sitemap::index_xml( array( array( 'loc' => 'https://example.com/post-sitemap.xml', 'lastmod' => '2026-01-02T00:00:00+00:00' ), array( 'loc' => 'https://example.com/category-sitemap.xml' ) ), 'https://example.com/main-sitemap.xsl' );
+wpst_assert( str_contains( $ix, '<?xml-stylesheet type="text/xsl" href="https://example.com/main-sitemap.xsl"?>' ) && 2 === substr_count( $ix, '<sitemap>' ) && 1 === substr_count( $ix, '<lastmod>' ) && str_contains( $ix, '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' ), 'Sitemap index XML lists each sitemap with lastmod' );
+$us = WPST_SEO_Sitemap::urlset_xml( array( array( 'loc' => 'https://example.com/?a=1&b=2', 'lastmod' => '2026-01-02T00:00:00+00:00' ), array( 'loc' => '' ) ), 'x.xsl' );
+wpst_assert( 1 === substr_count( $us, '<url>' ) && str_contains( $us, '<loc>https://example.com/?a=1&amp;b=2</loc>' ) && false !== simplexml_load_string( $us ), 'URL set XML is valid and escaped' );
+wpst_assert( false !== simplexml_load_string( WPST_SEO_Sitemap::xsl() ), 'Sitemap stylesheet is valid XML' );
 update_option( WPST_SEO::OPTION, array( 'sitemap_pt_page' => false, 'noindex_tax_post_tag' => true, 'sitemap_exclude_ids' => '7,8', 'sitemap_exclude_terms' => '9' ) );
 $seo  = new WPST_SEO();
 $site = new WPST_SEO_Site( $seo );
@@ -2365,10 +2375,12 @@ wpst_assert( '2026-03-04T05:06:07+00:00' === $entry['lastmod'], 'Sitemap entries
 wpst_assert( false === $site->filter_sitemap_provider( 'p', 'users' ) && 'p' === $site->filter_sitemap_provider( 'p', 'posts' ), 'Author sitemap is off by default' );
 
 // robots.txt.
-$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\r\nDisallow: /wp-admin/", 'https://example.com/wp-sitemap.xml' );
-wpst_assert( str_contains( $rt, "Disallow: /wp-admin/\n" ) && str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'robots.txt gets a Sitemap line when it has none' );
-$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/sitemap_index.xml", 'https://example.com/wp-sitemap.xml' );
-wpst_assert( 1 === substr_count( $rt, 'Sitemap:' ) && str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'Old Rank Math Sitemap line is pointed at the core sitemap' );
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\r\nDisallow: /wp-admin/", 'https://example.com/sitemap_index.xml' );
+wpst_assert( str_contains( $rt, "Disallow: /wp-admin/\n" ) && str_contains( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ), 'robots.txt gets a Sitemap line when it has none' );
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/wp-sitemap.xml", 'https://example.com/sitemap_index.xml' );
+wpst_assert( 1 === substr_count( $rt, 'Sitemap:' ) && str_contains( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ), 'A core wp-sitemap.xml line is pointed at sitemap_index.xml' );
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/wp-sitemap.xml", '' );
+wpst_assert( str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'Sitemap lines are left alone when the sitemap is off' );
 wpst_assert( 'default' === $site->filter_robots_txt( 'default', true ), 'Empty robots.txt setting keeps WordPress default' );
 
 // Links.

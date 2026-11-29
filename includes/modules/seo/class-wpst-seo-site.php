@@ -1,6 +1,6 @@
 <?php
 /**
- * Basic SEO, site-wide parts: sitemap (extends core wp-sitemap.xml), virtual robots.txt,
+ * Basic SEO, site-wide parts: sitemap (core providers, served at Rank Math's URLs), virtual robots.txt,
  * link attributes, image alt/title, category base removal, attachment redirects and
  * WooCommerce URL options. Setting names follow Rank Math so imported values behave the same.
  *
@@ -64,7 +64,7 @@ class WPST_SEO_Site {
 			add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_posts_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_taxonomies_query_args', array( $this, 'filter_sitemap_terms_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_posts_entry', array( $this, 'filter_sitemap_post_entry' ), 10, 2 );
-			add_action( 'parse_request', array( $this, 'redirect_legacy_sitemaps' ), 1 );
+			( new WPST_SEO_Sitemap() )->init();
 		}
 
 		// robots.txt.
@@ -240,33 +240,6 @@ class WPST_SEO_Site {
 		return $entry;
 	}
 
-	/**
-	 * 301 Rank Math / Yoast sitemap URLs (`/sitemap_index.xml`, `/post-sitemap.xml` …) to core's index.
-	 *
-	 * @return void
-	 */
-	public function redirect_legacy_sitemaps(): void {
-		$path = self::request_path();
-		if ( '' !== $path && self::is_legacy_sitemap_path( $path ) ) {
-			wp_safe_redirect( home_url( '/wp-sitemap.xml' ), 301 );
-			exit;
-		}
-	}
-
-	/**
-	 * Whether a request path is an old SEO-plugin sitemap URL.
-	 *
-	 * @param string $path Path relative to the site root, without leading slash.
-	 * @return bool
-	 */
-	public static function is_legacy_sitemap_path( string $path ): bool {
-		$path = trim( $path, '/' );
-		if ( 0 === strpos( $path, 'wp-sitemap' ) ) {
-			return false;
-		}
-		return (bool) preg_match( '#^(sitemap_index\.xml|[a-z0-9_-]+-sitemap[0-9]*\.xml|sitemap\.xsl|main-sitemap\.xsl)$#i', $path );
-	}
-
 	// ---------------------------------------------------------------------
 	// robots.txt
 	// ---------------------------------------------------------------------
@@ -281,10 +254,11 @@ class WPST_SEO_Site {
 	public function filter_robots_txt( $output, $public = true ): string {
 		$s      = $this->seo->get_settings();
 		$custom = trim( (string) $s['robots_txt'] );
+		$sitemap = ! empty( $s['sitemap'] ) ? home_url( '/sitemap_index.xml' ) : '';
 		if ( '' === $custom || ! $public ) {
-			return (string) $output;
+			// Core adds its own wp-sitemap.xml line; point it at the Rank Math-format index.
+			return '' !== $sitemap ? str_replace( home_url( '/wp-sitemap.xml' ), $sitemap, (string) $output ) : (string) $output;
 		}
-		$sitemap = ! empty( $s['sitemap'] ) ? home_url( '/wp-sitemap.xml' ) : '';
 		return self::build_robots_txt( $custom, $sitemap );
 	}
 
@@ -297,8 +271,10 @@ class WPST_SEO_Site {
 	 */
 	public static function build_robots_txt( string $custom, string $sitemap_url ): string {
 		$text = rtrim( str_replace( "\r\n", "\n", $custom ) ) . "\n";
-		// Rank Math's own sitemap URL no longer exists: point it at core's index.
-		$text = (string) preg_replace( '#^(Sitemap:\s*)(\S*/sitemap_index\.xml)\s*$#mi', '$1' . $sitemap_url, $text );
+		// A line for core's wp-sitemap.xml (or an old sitemap_index.xml on another host) → current index.
+		if ( '' !== $sitemap_url ) {
+			$text = (string) preg_replace( '#^(Sitemap:\s*)(\S*/(?:wp-sitemap|sitemap_index)\.xml)\s*$#mi', '${1}' . $sitemap_url, $text );
+		}
 		if ( '' !== $sitemap_url && ! preg_match( '/^Sitemap:/mi', $text ) ) {
 			$text .= "\nSitemap: " . $sitemap_url . "\n";
 		}
