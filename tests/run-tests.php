@@ -2245,6 +2245,19 @@ $seo_defaults = array_merge( WPST_SEO::defaults(), WPST_SEO::template_defaults()
 wpst_assert( true === $seo_defaults['noindex_search'] && true === $seo_defaults['noindex_date'] && false === $seo_defaults['noindex_author'], 'Search/date noindex stay on and author noindex stays off after template defaults merge' );
 wpst_assert( '%title% %sep% %sitename%' === $seo_defaults['title_pt_post'] && '%term% %sep% %sitename%' === $seo_defaults['title_tax_category'], 'Template defaults match Rank Math' );
 
+// Fresh sites (no Rank Math settings): thin types default to noindex and out of the sitemap.
+delete_option( WPST_SEO::OPTION );
+$fresh = ( new WPST_SEO() )->get_settings();
+wpst_assert( true === $fresh['noindex_tax_post_tag'] && false === $fresh['sitemap_tax_post_tag'] && true === $fresh['noindex_tax_product_tag'] && true === $fresh['noindex_tax_product_shipping_class'] && true === $fresh['noindex_tax_product_brand'] && true === $fresh['noindex_pt_content_block'] && true === $fresh['noindex_pt_slider'], 'Fresh sites noindex tags, product tags, shipping classes, brands, content blocks and sliders' );
+wpst_assert( false === $fresh['noindex_pt_post'] && false === $fresh['noindex_tax_category'], 'Fresh-site defaults leave posts and categories indexable' );
+update_option( WPST_SEO::OPTION, array( 'noindex_tax_post_tag' => false ) );
+wpst_assert( false === ( new WPST_SEO() )->get_settings()['noindex_tax_post_tag'], 'Saved values win over fresh-site defaults' );
+update_option( 'rank-math-options-titles', array( 'title_separator' => '-' ) );
+delete_option( WPST_SEO::OPTION );
+$rm = ( new WPST_SEO() )->get_settings();
+wpst_assert( false === $rm['noindex_tax_post_tag'] && ! isset( $rm['noindex_tax_product_tag'] ), 'Sites with Rank Math settings keep Rank Math defaults' );
+delete_option( 'rank-math-options-titles' );
+
 // Rank Math option import.
 $mapped = WPST_SEO::map_rank_math_options(
 	array(
@@ -2444,7 +2457,7 @@ $site = new WPST_SEO_Site( $seo );
 $pts  = $site->filter_sitemap_post_types( array( 'post' => 1, 'page' => 1, 'product' => 1, 'attachment' => 1 ) );
 wpst_assert( array( 'post', 'product' ) === array_keys( $pts ), 'Sitemap drops switched-off and attachment post types, keeps new ones' );
 $taxes = $site->filter_sitemap_taxonomies( array( 'category' => 1, 'post_tag' => 1, 'product_cat' => 1, 'product_tag' => 1, 'post_format' => 1 ) );
-wpst_assert( array( 'category', 'product_cat', 'product_tag' ) === array_keys( $taxes ), 'Sitemap keeps product_cat / product_tag and drops noindex taxonomies' );
+wpst_assert( array( 'category', 'product_cat' ) === array_keys( $taxes ), 'Sitemap keeps product_cat and drops noindex taxonomies (product_tag is noindex on fresh sites)' );
 $q = $site->filter_sitemap_posts_query( array( 'post__not_in' => array( 3 ) ), 'post' );
 wpst_assert( array( 3, 7, 8 ) === $q['post__not_in'] && false === $q['has_password'] && 'NOT LIKE' === $q['meta_query'][0][1]['compare'], 'Sitemap query excludes IDs, password posts and noindex posts' );
 $tq = $site->filter_sitemap_terms_query( array(), 'category' );

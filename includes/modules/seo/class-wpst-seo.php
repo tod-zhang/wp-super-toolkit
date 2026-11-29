@@ -178,8 +178,59 @@ class WPST_SEO {
 		}
 		$saved = get_option( self::OPTION, array() );
 		$saved = is_array( $saved ) ? $saved : array();
-		$this->settings = array_merge( self::defaults(), self::template_defaults(), $saved );
+		$fresh          = self::has_rank_math_settings() ? array() : self::fresh_site_defaults();
+		$this->settings = array_merge( self::defaults(), self::template_defaults(), $fresh, $saved );
 		return $this->settings;
+	}
+
+	/**
+	 * Whether Rank Math left global settings on this site (imported or importable).
+	 *
+	 * @return bool
+	 */
+	public static function has_rank_math_settings(): bool {
+		$titles = get_option( 'rank-math-options-titles', array() );
+		return is_array( $titles ) && ! empty( $titles );
+	}
+
+	/**
+	 * Thin types that are noindex (and out of the sitemap) on sites without Rank Math settings:
+	 * tags, product tags / shipping classes, brands, content blocks and sliders.
+	 *
+	 * @return array<string, bool>
+	 */
+	public static function fresh_site_defaults(): array {
+		$pts   = array( 'content_block', 'content-block', 'content_blocks', 'cms_block', 'blocks', 'slider', 'sliders' );
+		$taxes = array( 'post_tag', 'product_tag', 'product_shipping_class', 'product_brand', 'pwb-brand', 'yith_product_brand', 'berocket_brand', 'brand', 'brands' );
+		$match = static function ( string $slug, string $label ): bool {
+			foreach ( array( $slug, $label ) as $name ) {
+				$name = strtolower( trim( (string) preg_replace( '/[\s\-]+/', '_', $name ) ) );
+				if ( preg_match( '/^(content_blocks?|sliders?|brands?|product_brands?)$/', $name ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+		foreach ( self::public_post_types() as $slug => $label ) {
+			if ( $match( (string) $slug, (string) $label ) ) {
+				$pts[] = (string) $slug;
+			}
+		}
+		foreach ( self::public_taxonomies() as $slug => $label ) {
+			if ( $match( (string) $slug, (string) $label ) ) {
+				$taxes[] = (string) $slug;
+			}
+		}
+		$out = array();
+		foreach ( array_unique( $pts ) as $pt ) {
+			$out[ 'noindex_pt_' . $pt ] = true;
+			$out[ 'sitemap_pt_' . $pt ] = false;
+		}
+		foreach ( array_unique( $taxes ) as $tax ) {
+			$out[ 'noindex_tax_' . $tax ] = true;
+			$out[ 'sitemap_tax_' . $tax ] = false;
+		}
+		return $out;
 	}
 
 	/**
@@ -250,7 +301,7 @@ class WPST_SEO {
 				$out[ 'sitemap_' . $key ]  = 'pt_attachment' !== $key;
 			}
 		}
-		// Tags are thin archives; Rank Math leaves them indexable, so do we.
+		// Tags and other thin types: see fresh_site_defaults() (only without Rank Math settings).
 		return $out;
 	}
 
