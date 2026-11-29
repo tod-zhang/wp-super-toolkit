@@ -659,6 +659,37 @@ $rd2 = $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
 ) ) );
 $m2 = $rd_engine->match_request( '/blog/hello-world/' );
 wpst_assert( null !== $m2 && '/articles/hello-world/' === $m2['target'] && 302 === $m2['action_code'], 'Regex capture group $1 substitution works accurately' );
+// Unmatched optional groups become empty strings (preg_match leaves trailing ones out).
+$rd_cas = $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
+	'url'         => '^/((es|fr|ru)/)?product/115-96-8/?$',
+	'regex'       => true,
+	'action_type' => 'url',
+	'action_code' => 301,
+	'action_data' => array( 'url' => 'https://example.com/$1product/tcep/' ),
+	'match_type'  => 'url',
+	'group_id'    => 1,
+) ) );
+$rd_p13 = $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
+	'url'         => '^/((es|fr|ru)/)?(blogs/|blog/|product-info/)?p13/?$',
+	'regex'       => true,
+	'action_type' => 'url',
+	'action_code' => 301,
+	'action_data' => array( 'url' => 'https://example.com/$1blogs/how-to-choose-plasticizer-for-cable/' ),
+	'match_type'  => 'url',
+	'group_id'    => 1,
+) ) );
+$m = $rd_engine->match_request( '/product/115-96-8/' );
+wpst_assert( null !== $m && 'https://example.com/product/tcep/' === $m['target'], 'Unmatched trailing optional group $1 becomes empty: ' . ( $m['target'] ?? 'null' ) );
+$m = $rd_engine->match_request( '/fr/product/115-96-8/' );
+wpst_assert( null !== $m && 'https://example.com/fr/product/tcep/' === $m['target'], 'Matched language group is kept' );
+$m = $rd_engine->match_request( '/p13/' );
+wpst_assert( null !== $m && 'https://example.com/blogs/how-to-choose-plasticizer-for-cable/' === $m['target'], 'No prefix, no language: $1 is empty' );
+$m = $rd_engine->match_request( '/es/blog/p13/' );
+wpst_assert( null !== $m && 'https://example.com/es/blogs/how-to-choose-plasticizer-for-cable/' === $m['target'], 'Language and prefix both matched' );
+$caps = array( 'x', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'J' );
+wpst_assert( '/J/a0/a/a/' === WPST_Redirection_Engine::substitute_captures( '/$10/${1}0/\\1/$1/', $caps ), '$10, ${1}0 and \\1 are substituted without $1 eating $10' );
+wpst_assert( '/a//' === WPST_Redirection_Engine::substitute_captures( '/$1/$5/', array( 'x', 'a' ) ), 'Missing groups become empty strings' );
+$rd_db->bulk_items( 'delete', array( (int) $rd_cas->get_data()['item']['id'], (int) $rd_p13->get_data()['item']['id'] ) );
 
 // 410 Gone action & 404 logging.
 $rd_rest->create_redirect( new WP_REST_Request( 'POST', array(), array(
@@ -2434,6 +2465,33 @@ $bp = $seo_bp->resolve_posts_page( $wpst_mock_posts[9150], 1 );
 wpst_assert( 'Latest articles' === $bp['description'] && 'https://example.com/blog/' === $bp['canonical'], 'Posts page uses its own rank_math_description' );
 delete_option( 'permalink_structure' );
 
+// WooCommerce shop page: the page's own fields, then the imported product archive template.
+if ( ! function_exists( 'get_post_type_object' ) ) {
+	function get_post_type_object( string $pt ) {
+		return 'product' === $pt ? (object) array( 'name' => 'product', 'labels' => (object) array( 'name' => 'Products', 'singular_name' => 'Product' ) ) : null;
+	}
+}
+$pta = WPST_SEO::map_rank_math_options( array( 'pt_product_archive_title' => '%pt_plural% Archive %page% %sep% %sitename%', 'pt_product_archive_description' => '%pt_plural% Archive %sep% %sitename%' ), array(), array() );
+wpst_assert( '%pt_plural% Archive %page% %sep% %sitename%' === ( $pta['title_pt_product_archive'] ?? '' ) && '%pt_plural% Archive %sep% %sitename%' === ( $pta['desc_pt_product_archive'] ?? '' ), 'Rank Math product archive templates are imported' );
+update_option( 'permalink_structure', '/%postname%/' );
+update_option( WPST_SEO::OPTION, $pta );
+$wpst_mock_posts[9160] = (object) array(
+	'ID' => 9160, 'post_type' => 'page', 'post_title' => 'Products', 'post_name' => 'products', 'post_excerpt' => '',
+	'post_content' => '', 'post_author' => 1, 'post_password' => '', 'post_parent' => 0,
+	'post_date' => '2026-01-02 10:00:00', 'post_date_gmt' => '2026-01-02 02:00:00', 'post_modified' => '2026-02-03 10:00:00', 'post_modified_gmt' => '2026-02-03 02:00:00',
+);
+update_post_meta( 9160, 'rank_math_title', 'All Products %sep% %sitename%' );
+$seo_shop = new WPST_SEO();
+$sp1      = $seo_shop->resolve_archive_page( $wpst_mock_posts[9160], 'product', 1 );
+wpst_assert( 'All Products - My WP Site' === $sp1['title'] && 'Products Archive - My WP Site' === $sp1['description'] && $sp1['description'] === $sp1['og_desc'] && 'https://example.com/products/' === $sp1['canonical'], 'Shop page uses its own title and the product archive description: ' . $sp1['title'] . ' / ' . $sp1['description'] );
+$sp2 = $seo_shop->resolve_archive_page( $wpst_mock_posts[9160], 'product', 2 );
+wpst_assert( 1 === preg_match( '/^All Products (- )?(Page 2 of 2|第 2 页，共 2 页) - My WP Site$/', $sp2['title'] ) && 'https://example.com/products/page/2/' === $sp2['canonical'], 'Shop page 2 carries the page number: ' . $sp2['title'] );
+delete_post_meta( 9160, 'rank_math_title' );
+$sp3 = $seo_shop->resolve_archive_page( $wpst_mock_posts[9160], 'product', 1 );
+wpst_assert( 'Products Archive - My WP Site' === $sp3['title'], 'Empty shop title falls back to the product archive template: ' . $sp3['title'] );
+update_option( WPST_SEO::OPTION, array() );
+delete_option( 'permalink_structure' );
+
 // robots.txt.
 $rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\r\nDisallow: /wp-admin/", 'https://example.com/sitemap_index.xml' );
 wpst_assert( str_contains( $rt, "Disallow: /wp-admin/\n" ) && str_contains( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ), 'robots.txt gets a Sitemap line when it has none' );
@@ -2441,6 +2499,8 @@ $rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.
 wpst_assert( 1 === substr_count( $rt, 'Sitemap:' ) && str_contains( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ), 'A core wp-sitemap.xml line is pointed at sitemap_index.xml' );
 $rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/wp-sitemap.xml", '' );
 wpst_assert( str_contains( $rt, 'Sitemap: https://example.com/wp-sitemap.xml' ), 'Sitemap lines are left alone when the sitemap is off' );
+$rt = WPST_SEO_Site::build_robots_txt( "User-agent: *\nSitemap: https://example.com/sitemap_index.xml\nSitemap: https://example.com/es/sitemap_index.xml\nSitemap: https://example.com/fr/sitemap_index.xml\nSitemap: https://example.com/ru/sitemap_index.xml\nSitemap: https://example.com/sitemap_index.xml\nSitemap: https://example.com/fr/wp-sitemap.xml", 'https://example.com/sitemap_index.xml' );
+wpst_assert( 5 === substr_count( $rt, 'Sitemap:' ) && 1 === substr_count( $rt, 'Sitemap: https://example.com/sitemap_index.xml' ) && str_contains( $rt, 'Sitemap: https://example.com/es/sitemap_index.xml' ) && str_contains( $rt, 'Sitemap: https://example.com/ru/sitemap_index.xml' ) && str_contains( $rt, 'Sitemap: https://example.com/fr/wp-sitemap.xml' ), 'Language Sitemap lines are kept and duplicates removed: ' . $rt );
 wpst_assert( 'default' === $site->filter_robots_txt( 'default', true ), 'Empty robots.txt setting keeps WordPress default' );
 
 // Links.

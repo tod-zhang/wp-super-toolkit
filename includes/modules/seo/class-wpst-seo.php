@@ -1109,6 +1109,79 @@ class WPST_SEO {
 	}
 
 	/**
+	 * Add %page% to a title template that lacks it: after %title%, else before the first %sep%,
+	 * else at the end.
+	 *
+	 * @param string $tpl Template.
+	 * @return string
+	 */
+	public static function with_page_var( string $tpl ): string {
+		if ( false !== strpos( $tpl, '%page%' ) ) {
+			return $tpl;
+		}
+		if ( false !== strpos( $tpl, '%title%' ) ) {
+			return (string) preg_replace( '/%title%/', '%title% %page%', $tpl, 1 );
+		}
+		if ( false !== strpos( $tpl, ' %sep%' ) ) {
+			return (string) preg_replace( '/ %sep%/', ' %page% %sep%', $tpl, 1 );
+		}
+		return $tpl . ' %page%';
+	}
+
+	/**
+	 * A page that stands in for a post type archive (the WooCommerce shop page): the page's own
+	 * rank_math_* fields like Rank Math, empty ones filled from the imported post type archive
+	 * template (`pt_{type}_archive_title` / `_description`), archive pagination with a page number.
+	 *
+	 * @param WP_Post|object $page      The page.
+	 * @param string         $post_type Archive post type.
+	 * @param int            $paged     Archive page number.
+	 * @return array<string, mixed>
+	 */
+	public function resolve_archive_page( $page, string $post_type, int $paged = 1 ): array {
+		$s    = $this->get_settings();
+		$pid  = (int) $page->ID;
+		$data = $this->resolve_post( $page, $paged );
+		$ctx  = $this->post_context( $page );
+		$obj  = function_exists( 'get_post_type_object' ) ? get_post_type_object( $post_type ) : null;
+		if ( is_object( $obj ) && isset( $obj->labels ) ) {
+			$ctx['pt_single'] = (string) ( $obj->labels->singular_name ?? '' );
+			$ctx['pt_plural'] = (string) ( $obj->labels->name ?? '' );
+		}
+		$ctx['pagenumber'] = $paged;
+		$ctx['pagetotal']  = (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 );
+
+		$raw_title = (string) get_post_meta( $pid, 'rank_math_title', true );
+		$raw_desc  = (string) get_post_meta( $pid, 'rank_math_description', true );
+		$arch_t    = (string) ( $s[ 'title_pt_' . $post_type . '_archive' ] ?? '' );
+		$arch_d    = (string) ( $s[ 'desc_pt_' . $post_type . '_archive' ] ?? '' );
+		$title_tpl = '' !== $raw_title ? $raw_title : ( '' !== $arch_t ? $arch_t : (string) ( $s[ 'title_pt_' . (string) ( $page->post_type ?? 'page' ) ] ?? '%title% %sep% %sitename%' ) );
+		if ( $paged > 1 ) {
+			$title_tpl = self::with_page_var( $title_tpl );
+		}
+		$old_title = (string) $data['title'];
+		$old_desc  = (string) $data['description'];
+		$title     = trim( $this->replace_vars( $title_tpl, $ctx ) );
+		if ( '' !== $title ) {
+			$data['title'] = $title;
+		}
+		if ( '' === $raw_desc && '' !== $arch_d ) {
+			$data['description'] = trim( $this->replace_vars( $arch_d, $ctx ) );
+		}
+		foreach ( array( 'og_title' => $old_title, 'tw_title' => $old_title, 'og_desc' => $old_desc, 'tw_desc' => $old_desc ) as $k => $was ) {
+			if ( ! isset( $data[ $k ] ) || $was === $data[ $k ] ) {
+				$data[ $k ] = 'og_title' === $k || 'tw_title' === $k ? $data['title'] : $data['description'];
+			}
+		}
+		$data['type'] = 'website';
+		if ( '' === trim( (string) get_post_meta( $pid, 'rank_math_canonical_url', true ) ) ) {
+			$url               = (string) get_permalink( $page );
+			$data['canonical'] = $paged > 1 ? $this->paged_url( $url, $paged ) : $url;
+		}
+		return $data;
+	}
+
+	/**
 	 * The posts page (Settings → Reading → Posts page, e.g. /blog/): the page's own SEO fields like
 	 * Rank Math, archive-style pagination, and a description that falls back to the homepage
 	 * description and then the tagline when the page has none.
@@ -1125,9 +1198,7 @@ class WPST_SEO {
 			$s   = $this->get_settings();
 			$tpl = (string) get_post_meta( (int) $page->ID, 'rank_math_title', true );
 			$tpl = '' !== $tpl ? $tpl : (string) ( $s[ 'title_pt_' . (string) ( $page->post_type ?? 'page' ) ] ?? '%title% %sep% %sitename%' );
-			if ( false === strpos( $tpl, '%page%' ) ) {
-				$tpl = false !== strpos( $tpl, '%title%' ) ? (string) preg_replace( '/%title%/', '%title% %page%', $tpl, 1 ) : $tpl . ' %page%';
-			}
+			$tpl = self::with_page_var( $tpl );
 			$ctx               = $this->post_context( $page );
 			$ctx['pagenumber'] = $paged;
 			$ctx['pagetotal']  = (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 );
@@ -1182,6 +1253,8 @@ class WPST_SEO {
 			$data = $this->resolve_post( $post, $paged );
 		} elseif ( ( is_category() || is_tag() || is_tax() ) && ( $term = get_queried_object() ) && isset( $term->term_id ) ) {
 			$data = $this->resolve_term( $term, $paged );
+		} elseif ( function_exists( 'is_shop' ) && function_exists( 'wc_get_page_id' ) && is_shop() && ! is_front_page() && (int) wc_get_page_id( 'shop' ) > 0 && is_object( $shop_page = get_post( (int) wc_get_page_id( 'shop' ) ) ) ) {
+			$data = $this->resolve_archive_page( $shop_page, 'product', $paged );
 		} elseif ( is_home() && ! is_front_page() && (int) get_option( 'page_for_posts' ) > 0 && is_object( $blog_page = get_post( (int) get_option( 'page_for_posts' ) ) ) ) {
 			$data = $this->resolve_posts_page( $blog_page, $paged );
 		} else {
@@ -1214,9 +1287,19 @@ class WPST_SEO {
 				$obj          = get_queried_object();
 				$ctx['title'] = is_object( $obj ) && isset( $obj->labels->name ) ? (string) $obj->labels->name : '';
 				$url          = function_exists( 'get_post_type_archive_link' ) && is_object( $obj ) && isset( $obj->name ) ? (string) get_post_type_archive_link( (string) $obj->name ) : '';
+				if ( is_object( $obj ) && isset( $obj->name ) ) {
+					$ctx['pt_plural'] = $ctx['title'];
+					$ctx['pt_single'] = (string) ( $obj->labels->singular_name ?? '' );
+					$pta_key          = 'pt_' . (string) $obj->name . '_archive';
+				}
 			}
 			$title_tpl = '' !== $key ? (string) $s[ 'title_' . $key ] : '%title% %page% %sep% %sitename%';
 			$desc_tpl  = '' !== $key ? (string) $s[ 'desc_' . $key ] : '';
+			if ( ! empty( $pta_key ) ) {
+				// Imported Rank Math post type archive templates (pt_{type}_archive_title / _description).
+				$title_tpl = '' !== (string) ( $s[ 'title_' . $pta_key ] ?? '' ) ? (string) $s[ 'title_' . $pta_key ] : $title_tpl;
+				$desc_tpl  = '' !== (string) ( $s[ 'desc_' . $pta_key ] ?? '' ) ? (string) $s[ 'desc_' . $pta_key ] : $desc_tpl;
+			}
 			$robots    = array();
 			if ( '' !== $key && 'author' !== $key && ! empty( $s[ 'noindex_' . $key ] ) ) {
 				$robots[] = 'noindex';

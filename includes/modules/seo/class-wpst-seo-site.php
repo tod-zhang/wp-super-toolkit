@@ -313,10 +313,33 @@ class WPST_SEO_Site {
 	 */
 	public static function build_robots_txt( string $custom, string $sitemap_url ): string {
 		$text = rtrim( str_replace( "\r\n", "\n", $custom ) ) . "\n";
-		// A line for core's wp-sitemap.xml (or an old sitemap_index.xml on another host) → current index.
+		// Only a line for core's root /wp-sitemap.xml is pointed at the index. Language sitemaps
+		// (/es/sitemap_index.xml …) and anything else stay as written.
 		if ( '' !== $sitemap_url ) {
-			$text = (string) preg_replace( '#^(Sitemap:\s*)(\S*/(?:wp-sitemap|sitemap_index)\.xml)\s*$#mi', '${1}' . $sitemap_url, $text );
+			$root = (string) preg_replace( '#sitemap_index\.xml$#', '', (string) ( wp_parse_url( $sitemap_url, PHP_URL_PATH ) ?: '/' ) );
+			$text = (string) preg_replace_callback(
+				'#^(Sitemap:\s*)(\S+)[ \t]*$#mi',
+				static function ( array $m ) use ( $root, $sitemap_url ): string {
+					$path = (string) ( wp_parse_url( $m[2], PHP_URL_PATH ) ?: '' );
+					return $root . 'wp-sitemap.xml' === $path ? $m[1] . $sitemap_url : $m[0];
+				},
+				$text
+			);
 		}
+		// Drop repeated identical Sitemap lines.
+		$seen  = array();
+		$lines = array();
+		foreach ( explode( "\n", $text ) as $line ) {
+			if ( preg_match( '#^Sitemap:\s*(\S+)\s*$#i', $line, $m ) ) {
+				$key = strtolower( $m[1] );
+				if ( isset( $seen[ $key ] ) ) {
+					continue;
+				}
+				$seen[ $key ] = true;
+			}
+			$lines[] = $line;
+		}
+		$text = implode( "\n", $lines );
 		if ( '' !== $sitemap_url && ! preg_match( '/^Sitemap:/mi', $text ) ) {
 			$text .= "\nSitemap: " . $sitemap_url . "\n";
 		}
