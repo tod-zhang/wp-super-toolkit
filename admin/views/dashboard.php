@@ -313,9 +313,9 @@ $nav_sections = array(
 					<h2>自动更新邮件通知</h2>
 					<p>WordPress 自动更新后默认会给管理员发邮件，可按类型关闭；只影响自动更新通知邮件，不影响更新本身。</p>
 				</div>
-				<?php $wpst_toggle_row( 'disable_core_update_email', ! empty( $general_settings['disable_core_update_email'] ), '关闭 WordPress 核心更新邮件', '核心自动更新成功、或有新版本可手动更新时不再发信。' ); ?>
-				<?php $wpst_toggle_row( 'disable_plugin_update_email', ! empty( $general_settings['disable_plugin_update_email'] ), '关闭插件更新邮件' ); ?>
-				<?php $wpst_toggle_row( 'disable_theme_update_email', ! empty( $general_settings['disable_theme_update_email'] ), '关闭主题更新邮件' ); ?>
+				<?php $wpst_toggle_row( 'disable_core_update_email', ! empty( $general_settings['disable_core_update_email'] ?? true ), '关闭 WordPress 核心更新邮件', '核心自动更新成功、或有新版本可手动更新时不再发信。' ); ?>
+				<?php $wpst_toggle_row( 'disable_plugin_update_email', ! empty( $general_settings['disable_plugin_update_email'] ?? true ), '关闭插件更新邮件' ); ?>
+				<?php $wpst_toggle_row( 'disable_theme_update_email', ! empty( $general_settings['disable_theme_update_email'] ?? true ), '关闭主题更新邮件' ); ?>
 				<?php $wpst_toggle_row( 'update_email_on_failure', ! empty( $general_settings['update_email_on_failure'] ?? true ), '更新失败时仍然发送', '已关闭的类型若更新失败，照常发邮件提醒，方便及时处理。' ); ?>
 			</section>
 
