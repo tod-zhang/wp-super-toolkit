@@ -588,6 +588,9 @@ require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cac
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloader.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-google-fonts.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-local-analytics.php';
+
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-external-assets.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-font-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
@@ -3297,6 +3300,121 @@ $ga_excl = $ga_opt->optimize_js( $ga_page, array( 'delay_js' => true, 'delay_js_
 wpst_assert( ! str_contains( $ga_excl, 'wpstlazyloadscript' ), 'Adding "wpst-analytics" to the Delay JS exclusions loads both gtag tags right away' );
 
 wpst_assert( $ga->clear() >= 1 && ! is_file( $ga_dir . '/gtag-gnew999.min.js' ) && array( 'id' => '', 'last_ok' => 0, 'last_try' => 0, 'error' => '', 'bytes' => 0 ) === $ga->get_state(), 'Clearing deletes the local gtag.js and the stored state' );
+
+echo "\n=== 18. Delay JS Scope / Idle Mode, Font Loading, External Assets ===\n";
+$fp_opt = new WPST_HTML_Optimizer( new WPST_Page_Cache() );
+
+// Delay JS: third-party only.
+$fp_js_page = '<html><head></head><body>'
+	. '<script src="https://example.com/wp-content/themes/t/app.js" id="app-js"></script>'
+	. '<script src="https://www.example.com/wp-content/plugins/p/www.js"></script>'
+	. '<script src="https://cdn.mysite.test/wp-content/plugins/p/cdn.js"></script>'
+	. '<script src="https://www.googletagmanager.com/gtag/js?id=G-1" async></script>'
+	. '<script>!function(f,b,e,v,n,t,s){t.src="https://connect.facebook.net/en_US/fbevents.js"}(window,document);fbq("init","1");</script>'
+	. '<script>var siteLocal=1;</script>'
+	. '<script id="chat-js-extra">var chatCfg={a:1};</script>'
+	. '<script src="https://widget.chat.test/w.js" id="chat-js"></script>'
+	. '<script src="/wp-includes/js/rel.js"></script>'
+	. '</body></html>';
+$fp_tp_settings = array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => '', 'delay_js_scope' => 'third_party', 'cdn_enabled' => true, 'cdn_cname' => 'cdn.mysite.test' );
+$fp_tp = $fp_opt->optimize_js( $fp_js_page, $fp_tp_settings, 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $fp_tp, '<script src="https://example.com/wp-content/themes/t/app.js" id="app-js"></script>' ) && str_contains( $fp_tp, '<script src="https://www.example.com/wp-content/plugins/p/www.js">' ) && str_contains( $fp_tp, '<script src="https://cdn.mysite.test/wp-content/plugins/p/cdn.js">' ) && str_contains( $fp_tp, '<script src="/wp-includes/js/rel.js">' ), 'Third-party scope: site, www, CDN and relative scripts run normally' );
+wpst_assert( str_contains( $fp_tp, 'data-wpst-src="https://www.googletagmanager.com/gtag/js?id=G-1"' ) && str_contains( $fp_tp, 'data-wpst-src="https://widget.chat.test/w.js"' ), 'Third-party scope: scripts from other domains are delayed' );
+wpst_assert( (bool) preg_match( '#<script type="wpstlazyloadscript"[^>]*>!function\(f,b#', $fp_tp ) && str_contains( $fp_tp, '<script>var siteLocal=1;</script>' ), 'Third-party scope: known tracker snippets are delayed, other inline code is not' );
+wpst_assert( (bool) preg_match( '#<script type="wpstlazyloadscript" id="chat-js-extra">#', $fp_tp ), 'Third-party scope: a delayed third-party handle takes its inline companion along' );
+$fp_tp_excl = $fp_opt->optimize_js( $fp_js_page, array_merge( $fp_tp_settings, array( 'delay_js_exclude' => 'googletagmanager.com' ) ), 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $fp_tp_excl, '<script src="https://www.googletagmanager.com/gtag/js?id=G-1" async>' ), 'Third-party scope still honours the exclusion list' );
+$fp_all = $fp_opt->optimize_js( $fp_js_page, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => '' ), 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $fp_all, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ) && str_contains( $fp_all, 'setTimeout(run,10000)' ) && ! str_contains( $fp_all, 'requestIdleCallback' ), 'Default scope still delays every script, interaction mode keeps the fallback timer' );
+$fp_idle = $fp_opt->optimize_js( $fp_js_page, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => '', 'delay_js_mode' => 'idle' ), 'https://example.com', ABSPATH );
+wpst_assert( str_contains( $fp_idle, 'requestIdleCallback' ) && str_contains( $fp_idle, 'addEventListener("load",idle)' ) && ! str_contains( $fp_idle, 'setTimeout(run,10000)' ), 'Idle mode starts delayed scripts once the page is loaded and the browser is idle' );
+
+// Font display swap.
+$fp_swap = WPST_Font_Optimizer::swap_font_display( "@font-face{font-family:'Inter';src:url(a.woff2)}@font-face{font-family:B;font-display:block;src:url(b.woff2)}@font-face{font-family:C;font-display:optional;src:url(c.woff2)}@font-face{font-family:'Font Awesome 6 Free';font-display:block;src:url(fa.woff2)}@font-face{font-family:dashicons;src:url(d.woff2)}" );
+wpst_assert( 2 === substr_count( $fp_swap, 'font-display:swap' ) && str_contains( $fp_swap, 'font-display:optional' ) && str_contains( $fp_swap, "'Font Awesome 6 Free';font-display:block" ) && str_contains( $fp_swap, 'font-family:dashicons;src:url(d.woff2)}' ), 'font-display: swap is added / forced for text fonts, optional kept, icon fonts untouched' );
+wpst_assert( '/wp-content/themes/t/fonts/a.woff2' === preg_replace( '#^https://example\.com#', '', (string) WPST_Font_Optimizer::resolve_url( '../t/./fonts/a.woff2', 'https://example.com/wp-content/themes/x/style.css' ) ) && null === WPST_Font_Optimizer::resolve_url( 'data:font/woff2;base64,AA', 'https://example.com/a.css' ), 'Relative CSS URLs resolve against the stylesheet, data: URLs are left alone' );
+
+@mkdir( ABSPATH . 'wp-content/themes/t/fonts', 0755, true );
+file_put_contents( ABSPATH . 'wp-content/themes/t/style.css', "@font-face{font-family:'Inter';font-style:normal;font-weight:700;src:url(fonts/inter-700.woff2) format('woff2')}\n@font-face{font-family:'Inter';font-style:normal;font-weight:400;src:url(fonts/inter-400.woff2) format('woff2'),url(fonts/inter-400.woff) format('woff')}\n@font-face{font-family:'Inter';font-style:italic;font-weight:400;src:url(fonts/inter-400i.woff2)}\n@font-face{font-family:'Font Awesome 6 Free';src:url(fonts/fa.woff2)}\nbody{background:url(img/bg.png)}" );
+file_put_contents( ABSPATH . 'wp-content/themes/t/plain.css', 'body{color:red}' );
+$fp_font_page = '<html><head><link rel="stylesheet" id="t-css" href="https://example.com/wp-content/themes/t/style.css?ver=1" media="all"><link rel="stylesheet" href="/wp-content/themes/t/plain.css"><style>@font-face{font-family:Lora;src:url(https://example.com/wp-content/uploads/lora.woff2) format("woff2")}</style></head><body>x</body></html>';
+$fp_fonts   = new WPST_Font_Optimizer( WP_CONTENT_DIR . '/cache/wpst-min/css', 'https://example.com/wp-content/cache/wpst-min/css' );
+$fp_fd      = $fp_fonts->apply_font_display( $fp_font_page, 'https://example.com', rtrim( ABSPATH, '/' ) );
+wpst_assert( (bool) preg_match( '#<link rel="stylesheet" id="t-css" href="https://example\.com/wp-content/cache/wpst-min/css/[a-f0-9]{32}\.fd\.css" media="all">#', $fp_fd ) && str_contains( $fp_fd, 'href="/wp-content/themes/t/plain.css"' ) && str_contains( $fp_fd, 'font-family:Lora;src:url(https://example.com/wp-content/uploads/lora.woff2) format("woff2");font-display:swap}' ), 'Local stylesheet with @font-face is swapped via a cached copy; inline @font-face swapped; plain CSS untouched' );
+$fp_copy = (string) @file_get_contents( WP_CONTENT_DIR . '/cache/wpst-min/css/' . ( preg_match( '#css/([a-f0-9]{32}\.fd\.css)#', $fp_fd, $fp_cm ) ? $fp_cm[1] : 'x' ) );
+wpst_assert( str_contains( $fp_copy, 'url(/wp-content/themes/t/fonts/inter-400.woff2)' ) && str_contains( $fp_copy, 'url(/wp-content/themes/t/img/bg.png)' ) && 3 === substr_count( $fp_copy, 'font-display:swap' ), 'Swapped copy keeps working from its new folder (root-relative URLs) and skips the icon font' );
+wpst_assert( $fp_fd === $fp_fonts->apply_font_display( $fp_font_page, 'https://example.com', rtrim( ABSPATH, '/' ) ), 'Second run reuses the cached copy' );
+
+// Auto preload.
+$fp_pre = $fp_fonts->detect_preload_fonts( $fp_font_page, 'https://example.com', rtrim( ABSPATH, '/' ), 5 );
+wpst_assert( array( 'https://example.com/wp-content/uploads/lora.woff2', 'https://example.com/wp-content/themes/t/fonts/inter-400.woff2' ) === $fp_pre, 'Auto preload picks the regular woff2 face per text family (inline + local CSS), never icon fonts' );
+$fp_inj = $fp_fonts->inject_preloads( $fp_font_page, 'https://example.com', rtrim( ABSPATH, '/' ), array( 'https://example.com/wp-content/uploads/lora.woff2' ) );
+wpst_assert( str_contains( $fp_inj, '<head><link rel="preload" as="font" type="font/woff2" href="https://example.com/wp-content/themes/t/fonts/inter-400.woff2" crossorigin><link rel="stylesheet"' ) && 1 === substr_count( $fp_inj, 'rel="preload"' ), 'Preload tags go right after <head>, fonts already in the manual list are skipped' );
+
+$fp_saved_perf = get_option( 'wpst_performance_settings' );
+update_option( 'wpst_performance_settings', array( 'font_display_swap' => true, 'preload_fonts_auto' => true ) );
+$fp_pipe = $fp_opt->optimize_html( $fp_font_page, array( 'site_url' => 'https://example.com', 'abspath' => rtrim( ABSPATH, '/' ) ) );
+wpst_assert( str_contains( $fp_pipe, '.fd.css' ) && str_contains( $fp_pipe, 'rel="preload" as="font"' ), 'HTML optimizer applies font swap and auto preload when enabled' );
+update_option( 'wpst_performance_settings', array() );
+wpst_assert( ! str_contains( $fp_opt->optimize_html( $fp_font_page, array( 'site_url' => 'https://example.com', 'abspath' => rtrim( ABSPATH, '/' ) ) ), '.fd.css' ), 'Font options are off by default' );
+
+// External assets: library CDNs and Gravatar.
+$ea_dir = $tmp_env . '/wp-content/uploads/wpst-assets';
+$ea_url = 'https://example.com/wp-content/uploads/wpst-assets';
+$ea     = new WPST_External_Assets( null, $ea_dir, $ea_url );
+delete_option( WPST_External_Assets::OPTION );
+wpst_assert( 'https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.js' === WPST_External_Assets::normalize_asset_url( '//cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.js' ) && null !== WPST_External_Assets::normalize_asset_url( 'https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css' ) && null === WPST_External_Assets::normalize_asset_url( 'https://cdn.jsdelivr.net.evil.test/x.js' ) && null === WPST_External_Assets::normalize_asset_url( 'https://example.com/x.js' ), 'Only the known library CDN hosts (and subdomains) are self-hosted' );
+$ea_css_remote = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css';
+$ea_js_remote  = 'https://code.jquery.com/jquery-3.7.1.min.js';
+$ea_av_remote  = 'https://secure.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=96&d=mm&r=g';
+$ea_page = '<html><head><link rel="stylesheet" href="' . $ea_css_remote . '" integrity="sha512-abc" crossorigin="anonymous" referrerpolicy="no-referrer" />'
+	. '<script src="' . $ea_js_remote . '" integrity="sha256-xyz" crossorigin="anonymous"></script>'
+	. '<script type="module" src="https://cdn.jsdelivr.net/npm/lit@3/index.js"></script>'
+	. '<script src="https://unpkg.com/skipme@1/dist/skip.js"></script></head><body>'
+	. '<img alt="" src="https://secure.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=96&#038;d=mm&#038;r=g" srcset="https://secure.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=192&#038;d=mm&#038;r=g 2x" class="avatar" />'
+	. '</body></html>';
+$ea_first = $ea->rewrite_html( $ea_page, true, true, array( 'skipme' ) );
+$ea_state = $ea->get_state();
+wpst_assert( $ea_first === $ea_page, 'Before download the page keeps the CDN and Gravatar URLs' );
+wpst_assert( array( 'css|' . $ea_css_remote, 'js|' . $ea_js_remote, 'avatar|' . $ea_av_remote, 'avatar|https://secure.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=192&d=mm&r=g' ) === $ea_state['queue'], 'CSS, JS and both avatar sizes are queued; module scripts and excluded files are not' );
+
+$wpst_mock_http_queue = array(
+	array( 'code' => 200, 'body' => '@font-face{font-family:"Font Awesome 6 Free";src:url(../webfonts/fa-solid-900.woff2) format("woff2"),url(data:font/woff2;base64,AA)}.x{background:url("https://images.other.test/bg.png")}' ),
+	array( 'code' => 200, 'body' => 'WOFF2-FA' ),
+	array( 'code' => 200, 'body' => '/*! jQuery */ window.jQuery=1;' ),
+	array( 'code' => 200, 'body' => "\x89PNG\r\n\x1a\nAVATAR96" ),
+	array( 'code' => 200, 'body' => "\xFF\xD8\xFF\xE0AVATAR192" ),
+);
+$ea_run = $ea->run_queue();
+wpst_assert( 4 === $ea_run['ok'] && 0 === $ea_run['failed'], 'Background job downloads the stylesheet (with its font), the script and the avatars' );
+$ea_css_local = (string) @file_get_contents( $ea_dir . '/css/' . WPST_External_Assets::asset_file_name( $ea_css_remote, 'css' ) );
+wpst_assert( (bool) preg_match( '#url\(\.\./files/fa-solid-900-[a-f0-9]{12}\.woff2\)#', $ea_css_local ) && str_contains( $ea_css_local, 'url(data:font/woff2;base64,AA)' ) && str_contains( $ea_css_local, 'url("https://images.other.test/bg.png")' ) && 1 === count( glob( $ea_dir . '/files/*.woff2' ) ?: array() ), 'Local CSS uses a local copy of the CDN font; data: and other hosts are kept' );
+$ea_second = $ea->rewrite_html( $ea_page, true, true, array( 'skipme' ) );
+wpst_assert( str_contains( $ea_second, '<link rel="stylesheet" href="' . $ea_url . '/css/' . WPST_External_Assets::asset_file_name( $ea_css_remote, 'css' ) . '" crossorigin="anonymous" referrerpolicy="no-referrer" />' ), 'Stylesheet link points at the local copy and drops its now-invalid integrity hash' );
+wpst_assert( str_contains( $ea_second, '<script src="' . $ea_url . '/js/' . WPST_External_Assets::asset_file_name( $ea_js_remote, 'js' ) . '" integrity="sha256-xyz"' ) && str_contains( $ea_second, 'https://cdn.jsdelivr.net/npm/lit@3/index.js' ) && str_contains( $ea_second, 'https://unpkg.com/skipme@1/dist/skip.js' ), 'Script points at the byte-identical local copy (integrity kept); module and excluded scripts untouched' );
+wpst_assert( (bool) preg_match( '#src="' . preg_quote( $ea_url, '#' ) . '/avatars/[a-f0-9]{32}\.png" srcset="' . preg_quote( $ea_url, '#' ) . '/avatars/[a-f0-9]{32}\.jpg 2x"#', $ea_second ) && ! str_contains( $ea_second, 'gravatar.com' ), 'Gravatar src and srcset use local copies with the right image type' );
+wpst_assert( str_contains( $ea->rewrite_html( $ea_page, false, true ), $ea_css_remote ) && str_contains( $ea->rewrite_html( $ea_page, true, false ), 'secure.gravatar.com' ), 'CSS/JS and Gravatar switches work independently' );
+
+// Bad downloads.
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => '<!DOCTYPE html><html>Not found</html>' ) );
+wpst_assert( '' !== $ea->download_asset( 'https://unpkg.com/missing@1/x.js', 'js' ) && ! is_file( $ea_dir . '/js/' . WPST_External_Assets::asset_file_name( 'https://unpkg.com/missing@1/x.js', 'js' ) ), 'An HTML error page is not saved as JavaScript' );
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => 'not an image' ) );
+wpst_assert( '' !== $ea->download_avatar( 'https://secure.gravatar.com/avatar/ffffffffffffffffffffffffffffffff?s=10' ), 'A non-image Gravatar response is rejected' );
+$ea->enqueue( array( 'js|https://unpkg.com/fail@1/f.js' ) );
+$wpst_mock_http_queue = array( array( 'code' => 503, 'body' => '' ) );
+$ea->run_queue();
+wpst_assert( 0 === $ea->enqueue( array( 'js|https://unpkg.com/fail@1/f.js' ) ) && 0 === $ea->enqueue( array( 'js|https://evil.test/x.js' ) ) + $ea->enqueue( array( 'bogus' ) ) , 'Failed downloads back off; malformed jobs are ignored' );
+
+// Pipeline + clear.
+update_option( 'wpst_performance_settings', array( 'self_host_assets' => true, 'self_host_gravatars' => true, 'self_host_assets_exclude' => 'skipme' ) );
+$fp_opt->set_external_assets( $ea );
+$ea_pipe = $fp_opt->optimize_html( $ea_page, array( 'site_url' => 'https://example.com', 'abspath' => rtrim( ABSPATH, '/' ) ) );
+wpst_assert( str_contains( $ea_pipe, $ea_url . '/js/' ) && str_contains( $ea_pipe, $ea_url . '/avatars/' ) && str_contains( $ea_pipe, 'unpkg.com/skipme' ), 'HTML optimizer self-hosts CDN files and avatars when enabled, honouring exclusions' );
+update_option( 'wpst_performance_settings', array() );
+wpst_assert( str_contains( $fp_opt->optimize_html( $ea_page, array( 'site_url' => 'https://example.com', 'abspath' => rtrim( ABSPATH, '/' ) ) ), $ea_js_remote ), 'External assets stay remote with the settings off' );
+update_option( 'wpst_performance_settings', $fp_saved_perf );
+wpst_assert( $ea->clear() >= 5 && array() === $ea->get_state()['queue'] && $ea_page === $ea->rewrite_html( $ea_page, false, false ), 'Clearing deletes every local copy and the queue' );
+delete_option( WPST_External_Assets::OPTION );
 $wpst_mock_http_queue = array();
 
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";

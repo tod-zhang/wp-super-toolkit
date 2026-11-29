@@ -976,6 +976,25 @@ class WPST_Admin {
 			wp_send_json_success( array( 'message' => '' !== $res['message'] ? $res['message'] : sprintf( __( '已更新本地 gtag.js（%s）。', 'wp-super-toolkit' ), size_format( $res['bytes'] ) ), 'reload' => true ) );
 		}
 
+		if ( in_array( $act, array( 'assets_clear', 'assets_regenerate' ), true ) ) {
+			if ( ! isset( $this->loader->modules['external_assets'] ) ) {
+				wp_send_json_error( array( 'message' => __( '性能模块未启用。', 'wp-super-toolkit' ) ) );
+			}
+			$ea = $this->loader->modules['external_assets'];
+			if ( 'assets_clear' === $act ) {
+				$n = $ea->clear();
+				wp_send_json_success( array( 'message' => sprintf( __( '已删除 %d 个本地文件，页面会暂时改回原地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+			}
+			$res = $ea->regenerate();
+			if ( 0 === $res['total'] ) {
+				wp_send_json_success( array( 'message' => __( '还没有发现可本地化的外部文件。开启后访问一次网站前台，插件会自动识别并下载。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			if ( $res['failed'] > 0 ) {
+				wp_send_json_error( array( 'message' => sprintf( __( '已重新下载 %1$d 项，%2$d 项失败（页面继续使用原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
+			}
+			wp_send_json_success( array( 'message' => sprintf( __( '已重新下载 %d 项外部文件，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
+		}
+
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
 			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
 			wp_send_json_success( $res );

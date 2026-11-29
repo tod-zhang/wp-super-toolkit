@@ -59,6 +59,13 @@ class WPST_HTML_Optimizer {
 	private ?WPST_Google_Fonts $google_fonts = null;
 
 	/**
+	 * Optional external CSS / JS / Gravatar self-hosting helper.
+	 *
+	 * @var WPST_External_Assets|null
+	 */
+	private ?WPST_External_Assets $external_assets = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param WPST_Page_Cache           $page_cache      Page cache controller.
@@ -86,6 +93,16 @@ class WPST_HTML_Optimizer {
 	 */
 	public function set_google_fonts( ?WPST_Google_Fonts $google_fonts ): void {
 		$this->google_fonts = $google_fonts;
+	}
+
+	/**
+	 * Attach the external asset self-hosting helper.
+	 *
+	 * @param WPST_External_Assets|null $external_assets Helper.
+	 * @return void
+	 */
+	public function set_external_assets( ?WPST_External_Assets $external_assets ): void {
+		$this->external_assets = $external_assets;
 	}
 
 	/**
@@ -236,6 +253,27 @@ class WPST_HTML_Optimizer {
 		$self_host_fonts = null !== $this->google_fonts && class_exists( 'WPST_Google_Fonts', false ) && WPST_Google_Fonts::is_active( $settings );
 		if ( $self_host_fonts ) {
 			$html = $this->google_fonts->rewrite_html( $html );
+		}
+
+		// 0b. Self-host library CDN CSS / JS and Gravatar images.
+		$self_host_assets  = ! empty( $settings['self_host_assets'] ) && ! $light;
+		$self_host_avatars = ! empty( $settings['self_host_gravatars'] );
+		if ( null !== $this->external_assets && ( $self_host_assets || $self_host_avatars ) ) {
+			$asset_excl = array_values( array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['self_host_assets_exclude'] ?? '' ) ) ?: array() ) ) );
+			$html       = $this->external_assets->rewrite_html( $html, $self_host_assets, $self_host_avatars, $asset_excl );
+		}
+
+		// 0c. Fonts: font-display: swap everywhere ("system fonts first") and automatic preload.
+		if ( ! $light && class_exists( 'WPST_Font_Optimizer', false ) && ( ! empty( $settings['font_display_swap'] ) || ! empty( $settings['preload_fonts_auto'] ) ) ) {
+			$min_dir = '' !== $this->min_dir_override ? $this->min_dir_override : WP_CONTENT_DIR . '/cache/wpst-min';
+			$fonts   = new WPST_Font_Optimizer( rtrim( $min_dir, '/\\' ) . '/css', $site_url . '/wp-content/cache/wpst-min/css' );
+			if ( ! empty( $settings['font_display_swap'] ) ) {
+				$html = $fonts->apply_font_display( $html, $site_url, $abspath );
+			}
+			if ( ! empty( $settings['preload_fonts_auto'] ) ) {
+				$manual = array_values( array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['preload_fonts'] ?? '' ) ) ?: array() ) ) );
+				$html   = $fonts->inject_preloads( $html, $site_url, $abspath, $manual );
+			}
 		}
 
 		// 1. CDN URL Rewrite.
@@ -1020,6 +1058,10 @@ class WPST_HTML_Optimizer {
 		$defer_js      = ! empty( $settings['defer_js'] );
 		$delay_js      = ! empty( $settings['delay_js'] );
 		$delay_timeout = max( 0, (int) ( $settings['delay_js_timeout'] ?? 10 ) );
+		$delay_idle    = 'idle' === ( $settings['delay_js_mode'] ?? 'interaction' );
+		// Scope "third_party": only scripts from other domains (plus known tracker snippets) are delayed.
+		$third_only  = 'third_party' === ( $settings['delay_js_scope'] ?? 'all' );
+		$first_hosts = $third_only ? self::first_party_hosts( $site_url, $settings ) : array();
 
 		$defer_excl = array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['defer_js_exclude'] ?? '' ) ) ?: array() ) );
 		$delay_excl = array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['delay_js_exclude'] ?? '' ) ) ?: array() ) );
@@ -1035,7 +1077,7 @@ class WPST_HTML_Optimizer {
 		// those companions un-delayed too, or the excluded script runs without its config.
 		// The decision is made per handle from the main script, so a companion whose body happens
 		// to match an exclusion keyword cannot run before (or without) its delayed main script.
-		$delay_handle_map = $delay_js ? $this->find_script_handle_decisions( $html, $delay_excl ) : array();
+		$delay_handle_map = $delay_js ? $this->find_script_handle_decisions( $html, $delay_excl, $third_only ? $first_hosts : null ) : array();
 
 		// A handle's inline `-js-after` companion must run after its main script. When Defer JS
 		// adds `defer` to the main script, the companion is deferred too (as a data: URL script,
@@ -1059,6 +1101,8 @@ class WPST_HTML_Optimizer {
 				$defer_excl,
 				$delay_excl,
 				$delay_handle_map,
+				$third_only,
+				$first_hosts,
 				$js_dir,
 				$js_url,
 				$after_handles,
@@ -1120,7 +1164,8 @@ class WPST_HTML_Optimizer {
 						// Main script and its -js-extra/-before/-after companions share one decision.
 						$excluded = $delay_handle_map[ $handle ];
 					} else {
-						$excluded = self::matches_exclusion( $src . "\n" . $script_id . "\n" . $body, $delay_excl );
+						$excluded = self::matches_exclusion( $src . "\n" . $script_id . "\n" . $body, $delay_excl )
+							|| ( $third_only && ! self::is_third_party_script( $src, $body, $first_hosts ) );
 					}
 					if ( ! $excluded ) {
 						$has_delayed = true;
@@ -1171,7 +1216,7 @@ class WPST_HTML_Optimizer {
 		// Inject compact interaction-driven Delay JS bootstrapper before </body>.
 		if ( $has_delayed && stripos( $html, '</body>' ) !== false ) {
 			$ms     = $delay_timeout * 1000;
-			$loader = '<script data-wpst-no-delay="1">' . $this->delay_js_loader( $ms ) . '</script>';
+			$loader = '<script data-wpst-no-delay="1">' . $this->delay_js_loader( $ms, $delay_idle ) . '</script>';
 			$html   = self::rx( '#</body>#i', $loader . "\n</body>", $html, 1 );
 		}
 
@@ -1227,6 +1272,96 @@ class WPST_HTML_Optimizer {
 	}
 
 	/**
+	 * Hosts whose scripts count as the site's own for the "third-party only" Delay JS scope:
+	 * the site host (with and without `www.`) and the CDN host. Extend with `wpst_delay_js_first_party_hosts`.
+	 *
+	 * @param string               $site_url Site URL.
+	 * @param array<string, mixed> $settings Settings.
+	 * @return string[]
+	 */
+	public static function first_party_hosts( string $site_url, array $settings = array() ): array {
+		$hosts = array();
+		foreach ( array( $site_url, ! empty( $settings['cdn_enabled'] ) ? (string) ( $settings['cdn_cname'] ?? '' ) : '' ) as $url ) {
+			$url = trim( $url );
+			if ( '' === $url ) {
+				continue;
+			}
+			if ( ! preg_match( '#^(?:https?:)?//#i', $url ) ) {
+				$url = 'https://' . $url;
+			}
+			$host = strtolower( (string) parse_url( $url, PHP_URL_HOST ) );
+			if ( '' !== $host ) {
+				$bare    = preg_replace( '/^www\./', '', $host );
+				$hosts[] = $bare;
+				$hosts[] = 'www.' . $bare;
+			}
+		}
+		if ( function_exists( 'apply_filters' ) ) {
+			$hosts = (array) apply_filters( 'wpst_delay_js_first_party_hosts', $hosts, $site_url );
+		}
+		return array_values( array_unique( array_filter( array_map( 'strtolower', array_map( 'strval', $hosts ) ) ) ) );
+	}
+
+	/**
+	 * Inline snippets that load a third-party service (matched as keywords in the inline code).
+	 * Extend with `wpst_delay_js_third_party_inline`.
+	 *
+	 * @return string[]
+	 */
+	public static function third_party_inline_keywords(): array {
+		$keys = array(
+			'googletagmanager.com',
+			'google-analytics.com',
+			'googlesyndication.com',
+			'googleadservices.com',
+			'doubleclick.net',
+			'connect.facebook.net',
+			'fbq(',
+			'static.hotjar.com',
+			'clarity.ms',
+			'snap.licdn.com',
+			'analytics.tiktok.com',
+			'ttq.',
+			'static.ads-twitter.com',
+			's.pinimg.com',
+			'sc-static.net',
+			'mc.yandex.ru',
+			'hm.baidu.com',
+			'embed.tawk.to',
+			'widget.intercom.io',
+			'js.hs-scripts.com',
+			'client.crisp.chat',
+			'code.tidio.co',
+			'static.zdassets.com',
+			'js.driftt.com',
+		);
+		if ( function_exists( 'apply_filters' ) ) {
+			$keys = (array) apply_filters( 'wpst_delay_js_third_party_inline', $keys );
+		}
+		return array_values( array_filter( array_map( 'strval', $keys ) ) );
+	}
+
+	/**
+	 * Whether a script counts as third-party: an external `src` on another domain, or an inline
+	 * snippet that loads a known third-party service.
+	 *
+	 * @param string   $src         Script src ('' for inline).
+	 * @param string   $body        Inline code.
+	 * @param string[] $first_hosts First-party hosts.
+	 * @return bool
+	 */
+	public static function is_third_party_script( string $src, string $body, array $first_hosts ): bool {
+		$src = trim( $src );
+		if ( '' !== $src ) {
+			if ( ! preg_match( '#^(?:https?:)?//([^/?\#:]+)#i', $src, $hm ) ) {
+				return false; // Relative, data: or blob: URL.
+			}
+			return ! in_array( strtolower( $hm[1] ), $first_hosts, true );
+		}
+		return '' !== trim( $body ) && self::matches_exclusion( $body, self::third_party_inline_keywords() );
+	}
+
+	/**
 	 * Delay JS decision per handle that has a main external script (`<script id="foo-js" src=...>`).
 	 *
 	 * `true` = keep the handle (main + companions) un-delayed, `false` = delay all of them.
@@ -1234,11 +1369,12 @@ class WPST_HTML_Optimizer {
 	 * or it carries a no-delay marker. Handles without a main external script are not listed,
 	 * so their inline tags are judged one by one.
 	 *
-	 * @param string   $html       HTML document.
-	 * @param string[] $delay_excl Exclusion keywords.
+	 * @param string        $html        HTML document.
+	 * @param string[]      $delay_excl  Exclusion keywords.
+	 * @param string[]|null $first_hosts First-party hosts when only third-party scripts are delayed (null = all scripts).
 	 * @return array<string, bool>
 	 */
-	private function find_script_handle_decisions( string $html, array $delay_excl ): array {
+	private function find_script_handle_decisions( string $html, array $delay_excl, ?array $first_hosts = null ): array {
 		$handles = array();
 		if ( ! preg_match_all( '#<script\b([^>]*)>#i', $html, $tags ) ) {
 			return $handles;
@@ -1248,7 +1384,8 @@ class WPST_HTML_Optimizer {
 				continue;
 			}
 			$haystack            = html_entity_decode( $sm[1], ENT_QUOTES ) . "\n" . $im[1] . '-js';
-			$handles[ $im[1] ] = self::has_no_delay_marker( $attrs ) || self::matches_exclusion( $haystack, $delay_excl );
+			$handles[ $im[1] ] = self::has_no_delay_marker( $attrs ) || self::matches_exclusion( $haystack, $delay_excl )
+				|| ( null !== $first_hosts && ! self::is_third_party_script( html_entity_decode( $sm[1], ENT_QUOTES ), '', $first_hosts ) );
 		}
 		return $handles;
 	}
@@ -1265,10 +1402,15 @@ class WPST_HTML_Optimizer {
 	 *   registrations are captured and invoked once all delayed scripts have finished.
 	 *   Events that have not fired yet are left to fire normally (no double calls).
 	 *
-	 * @param int $ms Fallback timeout in milliseconds (0 = interaction only).
+	 * - Idle mode (`$idle`): the scripts also start once the page has loaded and the browser is
+	 *   idle (`requestIdleCallback`), without waiting for an interaction; an earlier interaction
+	 *   still starts them right away.
+	 *
+	 * @param int  $ms   Fallback timeout in milliseconds (0 = interaction only).
+	 * @param bool $idle Run when the browser is idle after load.
 	 * @return string
 	 */
-	private function delay_js_loader( int $ms ): string {
+	private function delay_js_loader( int $ms, bool $idle = false ): string {
 		$js = <<<'JS'
 (function(){var loaded=false,winLoaded=document.readyState==="complete",ev=["keydown","mousedown","mousemove","pointerdown","touchmove","touchstart","touchend","wheel","scroll"],queue=[],patched=[];
 window.addEventListener("load",function(){winLoaded=true;});
@@ -1281,7 +1423,9 @@ function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.remove
 ev.forEach(function(e){window.addEventListener(e,trigger,{passive:true});});
 JS;
 		$js = str_replace( "\n", '', $js );
-		if ( $ms > 0 ) {
+		if ( $idle ) {
+			$js .= 'function idle(){(window.requestIdleCallback||function(f){setTimeout(f,1);})(run,{timeout:3000});}if(winLoaded){idle();}else{window.addEventListener("load",idle);}';
+		} elseif ( $ms > 0 ) {
 			$js .= 'setTimeout(run,' . $ms . ');';
 		}
 		return $js . '})();';
