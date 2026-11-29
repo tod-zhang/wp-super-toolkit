@@ -49,6 +49,7 @@ $options_to_delete = array(
 	'wpst_security_login_log',
 	// SEO settings only. rank_math_* post/term meta is shared with Rank Math and is never deleted.
 	'wpst_seo_settings',
+	'wpst_google_fonts_state',
 );
 
 foreach ( $options_to_delete as $option_name ) {
@@ -63,6 +64,7 @@ if ( function_exists( 'delete_metadata' ) ) {
 if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
 	wp_clear_scheduled_hook( 'wpst_image_bulk_run' );
 	wp_clear_scheduled_hook( 'wpst_af_bulk_run' );
+	wp_clear_scheduled_hook( 'wpst_google_fonts_download' );
 }
 if ( function_exists( 'delete_site_transient' ) ) {
 	delete_site_transient( 'wpst_gh_release_cache' );
@@ -76,5 +78,22 @@ if ( defined( 'WP_CONTENT_DIR' ) ) {
 		if ( strpos( $contents, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
 			@unlink( $advanced_cache );
 		}
+	}
+}
+
+// Self-hosted Google Fonts copies live in uploads/wpst-fonts/.
+if ( function_exists( 'wp_upload_dir' ) ) {
+	$wpst_upload = wp_upload_dir( null, false );
+	$wpst_fonts  = ! empty( $wpst_upload['basedir'] ) ? rtrim( (string) $wpst_upload['basedir'], '/\\' ) . '/wpst-fonts' : '';
+	if ( '' !== $wpst_fonts && is_dir( $wpst_fonts ) ) {
+		foreach ( array( 'css', 'fonts' ) as $wpst_sub ) {
+			foreach ( glob( $wpst_fonts . '/' . $wpst_sub . '/*' ) ?: array() as $wpst_file ) {
+				@unlink( $wpst_file );
+			}
+			@rmdir( $wpst_fonts . '/' . $wpst_sub );
+		}
+		@unlink( $wpst_fonts . '/.htaccess' );
+		@unlink( $wpst_fonts . '/index.php' );
+		@rmdir( $wpst_fonts );
 	}
 }

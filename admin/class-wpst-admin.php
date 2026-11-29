@@ -911,6 +911,25 @@ class WPST_Admin {
 			wp_send_json_error( array( 'message' => __( 'Cloudflare 缓存清除失败：', 'wp-super-toolkit' ) . ( is_array( $res ) ? implode( '；', $res['errors'] ) : __( '已被禁用', 'wp-super-toolkit' ) ) ) );
 		}
 
+		if ( in_array( $act, array( 'gfonts_clear', 'gfonts_regenerate' ), true ) ) {
+			if ( ! isset( $this->loader->modules['google_fonts'] ) ) {
+				wp_send_json_error( array( 'message' => __( '性能模块未启用。', 'wp-super-toolkit' ) ) );
+			}
+			$gf = $this->loader->modules['google_fonts'];
+			if ( 'gfonts_clear' === $act ) {
+				$n = $gf->clear();
+				wp_send_json_success( array( 'message' => sprintf( __( '已删除 %d 个本地字体文件，页面会暂时改回 Google 地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+			}
+			$res = $gf->regenerate();
+			if ( 0 === $res['total'] ) {
+				wp_send_json_success( array( 'message' => __( '还没有发现 Google Fonts。开启后访问一次网站前台，插件会自动识别并下载。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			if ( $res['failed'] > 0 ) {
+				wp_send_json_error( array( 'message' => sprintf( __( '已重新生成 %1$d 项，%2$d 项下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
+			}
+			wp_send_json_success( array( 'message' => sprintf( __( '已重新下载 %d 项 Google Fonts，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
+		}
+
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
 			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
 			wp_send_json_success( $res );

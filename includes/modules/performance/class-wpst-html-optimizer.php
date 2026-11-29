@@ -52,6 +52,13 @@ class WPST_HTML_Optimizer {
 	private string $min_dir_override = '';
 
 	/**
+	 * Optional Google Fonts self-hosting helper.
+	 *
+	 * @var WPST_Google_Fonts|null
+	 */
+	private ?WPST_Google_Fonts $google_fonts = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param WPST_Page_Cache           $page_cache      Page cache controller.
@@ -69,6 +76,16 @@ class WPST_HTML_Optimizer {
 		$this->image_optimizer  = $image_optimizer;
 		$this->preloader        = $preloader;
 		$this->min_dir_override = $min_dir_override;
+	}
+
+	/**
+	 * Attach the Google Fonts self-hosting helper.
+	 *
+	 * @param WPST_Google_Fonts|null $google_fonts Helper.
+	 * @return void
+	 */
+	public function set_google_fonts( ?WPST_Google_Fonts $google_fonts ): void {
+		$this->google_fonts = $google_fonts;
 	}
 
 	/**
@@ -215,6 +232,12 @@ class WPST_HTML_Optimizer {
 			$light = true;
 		}
 
+		// 0. Self-host Google Fonts (before CDN so the local copies follow the CDN rewrite too).
+		$self_host_fonts = null !== $this->google_fonts && class_exists( 'WPST_Google_Fonts', false ) && WPST_Google_Fonts::is_active( $settings );
+		if ( $self_host_fonts ) {
+			$html = $this->google_fonts->rewrite_html( $html );
+		}
+
 		// 1. CDN URL Rewrite.
 		if ( ! empty( $settings['cdn_enabled'] ) && ! empty( $settings['cdn_cname'] ) ) {
 			$html = $this->apply_cdn_rewrite( $html, $site_url, (string) $settings['cdn_cname'], (string) ( $settings['cdn_dirs'] ?? 'wp-content,wp-includes' ) );
@@ -266,6 +289,11 @@ class WPST_HTML_Optimizer {
 			if ( '' !== $hover_js && stripos( $html, '</body>' ) !== false ) {
 				$html = self::rx( '#</body>#i', $hover_js . "\n</body>", $html, 1 );
 			}
+		}
+
+		// Our own resource hints (step 8) may preload a Google font or list the Google hosts: localize / drop them too.
+		if ( $self_host_fonts ) {
+			$html = $this->google_fonts->rewrite_html( $html );
 		}
 
 		// 9. Safe HTML Minification.
