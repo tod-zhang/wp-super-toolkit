@@ -269,6 +269,7 @@ class WPST_Installer {
 				'performance'         => true,
 				'antispam'            => true,
 				'security'            => true,
+				'seo'                 => false,
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall'        => false,

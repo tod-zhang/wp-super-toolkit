@@ -1,0 +1,1223 @@
+<?php
+/**
+ * Basic SEO: titles & meta, robots, canonical, Open Graph / Twitter cards,
+ * webmaster verification and primary category.
+ *
+ * Reads and writes Rank Math's own `rank_math_*` post/term meta and imports
+ * Rank Math's global options, so switching from Rank Math keeps every title,
+ * description and robots setting as it was. Nothing is copied or migrated.
+ *
+ * @package WP_Super_Toolkit
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPST_SEO {
+
+	public const OPTION = 'wpst_seo_settings';
+
+	/**
+	 * Post/term meta keys shared with Rank Math.
+	 */
+	public const META_KEYS = array(
+		'rank_math_title',
+		'rank_math_description',
+		'rank_math_robots',
+		'rank_math_canonical_url',
+		'rank_math_facebook_title',
+		'rank_math_facebook_description',
+		'rank_math_facebook_image',
+		'rank_math_twitter_title',
+		'rank_math_twitter_description',
+		'rank_math_twitter_image',
+		'rank_math_twitter_card_type',
+		'rank_math_twitter_use_facebook',
+	);
+
+	/**
+	 * Webmaster verification services: setting key => meta name.
+	 */
+	public const VERIFY = array(
+		'google'    => 'google-site-verification',
+		'bing'      => 'msvalidate.01',
+		'baidu'     => 'baidu-site-verification',
+		'yandex'    => 'yandex-verification',
+		'so360'     => '360-site-verification',
+		'sogou'     => 'sogou_site_verification',
+		'shenma'    => 'shenma-site-verification',
+		'naver'     => 'naver-site-verification',
+		'pinterest' => 'p:domain_verify',
+		'norton'    => 'norton-safeweb-site-verification',
+	);
+
+	/**
+	 * Cached merged settings.
+	 *
+	 * @var array<string, mixed>|null
+	 */
+	private ?array $settings = null;
+
+	/**
+	 * Resolved data for the current request.
+	 *
+	 * @var array<string, mixed>|null
+	 */
+	private ?array $current = null;
+
+	/**
+	 * Default settings. Per-type templates are filled in by get_settings().
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function defaults(): array {
+		return array(
+			'separator'                => '-',
+			'og_default_image'         => '',
+			'twitter_card_type'        => 'summary_large_image',
+			'facebook_url'             => '',
+			'facebook_author'          => '',
+			'facebook_admins'          => '',
+			'facebook_app_id'          => '',
+			'twitter_username'         => '',
+			'social_profiles'          => '',
+			// Low-risk robots rules (on).
+			'noindex_search'           => true,
+			'noindex_empty_tax'        => true,
+			'noindex_date'             => true,
+			'noindex_password'         => true,
+			'advanced_robots'          => true,
+			'canonical'                => true,
+			// May remove pages from search (off).
+			'noindex_author'           => false,
+			'noindex_paged'            => false,
+			'disable_author_archives'  => false,
+			'disable_date_archives'    => false,
+			'verify_custom'            => '',
+			'imported_at'              => 0,
+		);
+	}
+
+	/**
+	 * Settings merged with defaults and per-type template defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function get_settings(): array {
+		if ( null !== $this->settings ) {
+			return $this->settings;
+		}
+		$saved = get_option( self::OPTION, array() );
+		$saved = is_array( $saved ) ? $saved : array();
+		$this->settings = array_merge( self::defaults(), self::template_defaults(), $saved );
+		return $this->settings;
+	}
+
+	/**
+	 * Forget cached settings (after save/import).
+	 *
+	 * @return void
+	 */
+	public function flush_settings(): void {
+		$this->settings = null;
+		$this->current  = null;
+	}
+
+	/**
+	 * Template keys: home, pt_{post type}, tax_{taxonomy}, author, date, search, 404.
+	 *
+	 * @return array<string, string> key => label
+	 */
+	public static function template_groups(): array {
+		$groups = array( 'home' => '首页' );
+		foreach ( self::public_post_types() as $pt => $label ) {
+			$groups[ 'pt_' . $pt ] = $label;
+		}
+		foreach ( self::public_taxonomies() as $tax => $label ) {
+			$groups[ 'tax_' . $tax ] = $label;
+		}
+		$groups['author'] = '作者归档';
+		$groups['date']   = '日期归档';
+		$groups['search'] = '搜索结果';
+		$groups['404']    = '404 页';
+		return $groups;
+	}
+
+	/**
+	 * Default title / description per template group (Rank Math's defaults).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function template_defaults(): array {
+		$out = array();
+		foreach ( array_keys( self::template_groups() ) as $key ) {
+			if ( 'home' === $key ) {
+				$title = '%sitename% %page% %sep% %sitedesc%';
+				$desc  = '';
+			} elseif ( 0 === strpos( $key, 'pt_' ) ) {
+				$title = '%title% %sep% %sitename%';
+				$desc  = '%excerpt%';
+			} elseif ( 0 === strpos( $key, 'tax_' ) ) {
+				$title = '%term% %sep% %sitename%';
+				$desc  = '%term_description%';
+			} elseif ( 'author' === $key ) {
+				$title = '%name% %sep% %sitename% %page%';
+				$desc  = '';
+			} elseif ( 'date' === $key ) {
+				$title = '%date% %page% %sep% %sitename%';
+				$desc  = '';
+			} elseif ( 'search' === $key ) {
+				$title = '%search_query% %page% %sep% %sitename%';
+				$desc  = '';
+			} else {
+				$title = 'Page Not Found %sep% %sitename%';
+				$desc  = '';
+			}
+			$out[ 'title_' . $key ]   = $title;
+			$out[ 'desc_' . $key ]    = $desc;
+			if ( 0 === strpos( $key, 'pt_' ) || 0 === strpos( $key, 'tax_' ) ) {
+				// author / date / search share their noindex switch with the general rules.
+				$out[ 'noindex_' . $key ] = false;
+			}
+		}
+		// Tags are thin archives; Rank Math leaves them indexable, so do we.
+		return $out;
+	}
+
+	/**
+	 * Public post types (label by slug), attachments excluded.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function public_post_types(): array {
+		$out = array();
+		if ( function_exists( 'get_post_types' ) ) {
+			foreach ( (array) get_post_types( array( 'public' => true ), 'objects' ) as $slug => $obj ) {
+				if ( 'attachment' === $slug ) {
+					continue;
+				}
+				$out[ (string) $slug ] = isset( $obj->labels->name ) ? (string) $obj->labels->name : (string) $slug;
+			}
+		}
+		if ( empty( $out ) ) {
+			$out = array( 'post' => '文章', 'page' => '页面' );
+		}
+		return $out;
+	}
+
+	/**
+	 * Public taxonomies (label by slug), post_format excluded.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function public_taxonomies(): array {
+		$out = array();
+		if ( function_exists( 'get_taxonomies' ) ) {
+			foreach ( (array) get_taxonomies( array( 'public' => true ), 'objects' ) as $slug => $obj ) {
+				if ( 'post_format' === $slug ) {
+					continue;
+				}
+				$label = isset( $obj->labels->name ) ? (string) $obj->labels->name : (string) $slug;
+				if ( 'category' === $slug ) {
+					$label = '文章分类';
+				} elseif ( 'post_tag' === $slug ) {
+					$label = '文章标签';
+				}
+				$out[ (string) $slug ] = $label;
+			}
+		}
+		if ( empty( $out ) ) {
+			$out = array( 'category' => '文章分类', 'post_tag' => '文章标签' );
+		}
+		return $out;
+	}
+
+	/**
+	 * Register front-end and editor hooks.
+	 *
+	 * @return void
+	 */
+	public function init(): void {
+		add_filter( 'pre_get_document_title', array( $this, 'filter_document_title' ), 99 );
+		add_filter( 'wp_robots', array( $this, 'filter_wp_robots' ), 99 );
+		add_action( 'wp_head', array( $this, 'render_head' ), 1 );
+		add_action( 'template_redirect', array( $this, 'maybe_redirect_archives' ), 1 );
+		remove_action( 'wp_head', 'rel_canonical' );
+		remove_action( 'wp_head', 'wp_shortlink_wp_head' );
+
+		// Primary category: permalinks, WooCommerce product links.
+		add_filter( 'post_link_category', array( $this, 'filter_post_link_category' ), 10, 3 );
+		add_filter( 'wc_product_post_type_link_product_cat', array( $this, 'filter_product_link_cat' ), 10, 3 );
+	}
+
+	// ---------------------------------------------------------------------
+	// Rank Math import
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Whether Rank Math global options exist in the database.
+	 *
+	 * @return bool
+	 */
+	public static function rank_math_options_exist(): bool {
+		return is_array( get_option( 'rank-math-options-titles', false ) );
+	}
+
+	/**
+	 * Map Rank Math's global options onto our settings.
+	 *
+	 * @param array $titles  `rank-math-options-titles`.
+	 * @param array $general `rank-math-options-general`.
+	 * @return array<string, mixed> Settings to merge.
+	 */
+	public static function map_rank_math_options( array $titles, array $general ): array {
+		$on  = static fn( $v ): bool => true === $v || 'on' === $v || '1' === $v || 1 === $v;
+		$out = array();
+
+		if ( isset( $titles['title_separator'] ) ) {
+			$out['separator'] = html_entity_decode( (string) $titles['title_separator'], ENT_QUOTES, 'UTF-8' );
+		}
+		$copy = array(
+			'open_graph_image'      => 'og_default_image',
+			'twitter_card_type'     => 'twitter_card_type',
+			'social_url_facebook'   => 'facebook_url',
+			'facebook_author_urls'  => 'facebook_author',
+			'facebook_admin_id'     => 'facebook_admins',
+			'facebook_app_id'       => 'facebook_app_id',
+			'twitter_author_names'  => 'twitter_username',
+		);
+		foreach ( $copy as $rm => $ours ) {
+			if ( isset( $titles[ $rm ] ) && is_scalar( $titles[ $rm ] ) ) {
+				$out[ $ours ] = (string) $titles[ $rm ];
+			}
+		}
+		if ( isset( $titles['social_additional_profiles'] ) ) {
+			$out['social_profiles'] = (string) $titles['social_additional_profiles'];
+		}
+		$flags = array(
+			'noindex_search'             => 'noindex_search',
+			'noindex_empty_taxonomies'   => 'noindex_empty_tax',
+			'noindex_archive_subpages'   => 'noindex_paged',
+			'noindex_password_protected' => 'noindex_password',
+			'disable_author_archives'    => 'disable_author_archives',
+			'disable_date_archives'      => 'disable_date_archives',
+		);
+		foreach ( $flags as $rm => $ours ) {
+			if ( array_key_exists( $rm, $titles ) ) {
+				$out[ $ours ] = $on( $titles[ $rm ] );
+			}
+		}
+		if ( isset( $titles['advanced_robots_global'] ) ) {
+			$out['advanced_robots'] = ! empty( $titles['advanced_robots_global'] );
+		}
+
+		// Templates.
+		$tpl = array(
+			'homepage_title'           => 'title_home',
+			'homepage_description'     => 'desc_home',
+			'author_archive_title'     => 'title_author',
+			'author_archive_description' => 'desc_author',
+			'date_archive_title'       => 'title_date',
+			'date_archive_description' => 'desc_date',
+			'search_title'             => 'title_search',
+			'404_title'                => 'title_404',
+		);
+		foreach ( $tpl as $rm => $ours ) {
+			if ( isset( $titles[ $rm ] ) && is_scalar( $titles[ $rm ] ) ) {
+				$out[ $ours ] = (string) $titles[ $rm ];
+			}
+		}
+		foreach ( $titles as $key => $val ) {
+			if ( ! is_string( $key ) ) {
+				continue;
+			}
+			if ( preg_match( '/^(pt|tax)_(.+)_(title|description)$/', $key, $m ) && is_scalar( $val ) ) {
+				$out[ ( 'title' === $m[3] ? 'title_' : 'desc_' ) . $m[1] . '_' . $m[2] ] = (string) $val;
+			} elseif ( preg_match( '/^(pt|tax)_(.+)_robots$/', $key, $m ) ) {
+				$custom = $titles[ $m[1] . '_' . $m[2] . '_custom_robots' ] ?? 'on';
+				$out[ 'noindex_' . $m[1] . '_' . $m[2] ] = $on( $custom ) && is_array( $val ) && in_array( 'noindex', $val, true );
+			}
+		}
+		if ( isset( $titles['author_robots'] ) && is_array( $titles['author_robots'] ) && $on( $titles['author_custom_robots'] ?? 'off' ) ) {
+			$out['noindex_author'] = in_array( 'noindex', $titles['author_robots'], true );
+		}
+		if ( isset( $titles['date_archive_robots'] ) && is_array( $titles['date_archive_robots'] ) ) {
+			$out['noindex_date'] = in_array( 'noindex', $titles['date_archive_robots'], true );
+		}
+
+		// Webmaster verification.
+		$verify = array( 'google' => 'google_verify', 'bing' => 'bing_verify', 'baidu' => 'baidu_verify', 'yandex' => 'yandex_verify', 'pinterest' => 'pinterest_verify', 'norton' => 'norton_verify' );
+		foreach ( $verify as $ours => $rm ) {
+			if ( ! empty( $general[ $rm ] ) && is_scalar( $general[ $rm ] ) ) {
+				$out[ 'verify_' . $ours ] = self::extract_verification( (string) $general[ $rm ] );
+			}
+		}
+		if ( ! empty( $general['custom_webmaster_tags'] ) ) {
+			$out['verify_custom'] = (string) $general['custom_webmaster_tags'];
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Import Rank Math's global options into our settings.
+	 *
+	 * @return int Number of settings imported (0 when Rank Math left nothing).
+	 */
+	public function import_from_rank_math(): int {
+		$titles  = get_option( 'rank-math-options-titles', array() );
+		$general = get_option( 'rank-math-options-general', array() );
+		$mapped  = self::map_rank_math_options( is_array( $titles ) ? $titles : array(), is_array( $general ) ? $general : array() );
+		if ( empty( $mapped ) ) {
+			return 0;
+		}
+		$saved = get_option( self::OPTION, array() );
+		$saved = array_merge( is_array( $saved ) ? $saved : array(), $mapped, array( 'imported_at' => time() ) );
+		update_option( self::OPTION, $saved );
+		$this->flush_settings();
+		return count( $mapped );
+	}
+
+	/**
+	 * Accept either the bare code or the whole `<meta ... content="code">` tag.
+	 *
+	 * @param string $value Raw input.
+	 * @return string
+	 */
+	public static function extract_verification( string $value ): string {
+		$value = trim( $value );
+		if ( preg_match( '/content\s*=\s*["\']([^"\']*)["\']/i', $value, $m ) ) {
+			$value = $m[1];
+		}
+		return (string) preg_replace( '/[^A-Za-z0-9_\-=.:\/+]/', '', $value );
+	}
+
+	// ---------------------------------------------------------------------
+	// Variable replacement
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Replace Rank Math style %variables% in a template.
+	 *
+	 * Unknown variables are removed rather than printed.
+	 *
+	 * @param string $template Template.
+	 * @param array  $ctx      Values: title, excerpt, term, term_description, name, date, modified,
+	 *                         category, categories, tags, search_query, page, pagenumber, pagetotal,
+	 *                         pt_single, pt_plural, id, parent_title, focuskw, customfield (callable).
+	 * @return string
+	 */
+	public function replace_vars( string $template, array $ctx = array() ): string {
+		if ( false === strpos( $template, '%' ) ) {
+			return self::clean_text( $template );
+		}
+		$s   = $this->get_settings();
+		$now = function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : time();
+
+		$page = '';
+		if ( ! empty( $ctx['pagenumber'] ) && (int) $ctx['pagenumber'] > 1 ) {
+			$page = sprintf( '%s 第 %d 页，共 %d 页', (string) $s['separator'], (int) $ctx['pagenumber'], max( (int) $ctx['pagenumber'], (int) ( $ctx['pagetotal'] ?? 0 ) ) );
+			if ( ! self::is_chinese_site() ) {
+				$page = sprintf( '%s Page %d of %d', (string) $s['separator'], (int) $ctx['pagenumber'], max( (int) $ctx['pagenumber'], (int) ( $ctx['pagetotal'] ?? 0 ) ) );
+			}
+		}
+
+		$map = array(
+			'sep'              => (string) $s['separator'],
+			'sitename'         => self::site_name(),
+			'sitedesc'         => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'description' ) : '',
+			'title'            => (string) ( $ctx['title'] ?? '' ),
+			'parent_title'     => (string) ( $ctx['parent_title'] ?? '' ),
+			'excerpt'          => (string) ( $ctx['excerpt'] ?? '' ),
+			'excerpt_only'     => (string) ( $ctx['excerpt_only'] ?? '' ),
+			'seo_title'        => (string) ( $ctx['title'] ?? '' ),
+			'seo_description'  => (string) ( $ctx['excerpt'] ?? '' ),
+			'term'             => (string) ( $ctx['term'] ?? '' ),
+			'term_description' => (string) ( $ctx['term_description'] ?? '' ),
+			'category'         => (string) ( $ctx['category'] ?? '' ),
+			'primary_category' => (string) ( $ctx['category'] ?? '' ),
+			'categories'       => (string) ( $ctx['categories'] ?? '' ),
+			'tag'              => (string) ( $ctx['tag'] ?? '' ),
+			'tags'             => (string) ( $ctx['tags'] ?? '' ),
+			'name'             => (string) ( $ctx['name'] ?? '' ),
+			'post_author'      => (string) ( $ctx['name'] ?? '' ),
+			'date'             => (string) ( $ctx['date'] ?? '' ),
+			'modified'         => (string) ( $ctx['modified'] ?? '' ),
+			'search_query'     => (string) ( $ctx['search_query'] ?? '' ),
+			'page'             => $page,
+			'pagenumber'       => ! empty( $ctx['pagenumber'] ) ? (string) (int) $ctx['pagenumber'] : '',
+			'pagetotal'        => ! empty( $ctx['pagetotal'] ) ? (string) (int) $ctx['pagetotal'] : '',
+			'pt_single'        => (string) ( $ctx['pt_single'] ?? '' ),
+			'pt_plural'        => (string) ( $ctx['pt_plural'] ?? '' ),
+			'id'               => isset( $ctx['id'] ) ? (string) (int) $ctx['id'] : '',
+			'focuskw'          => (string) ( $ctx['focuskw'] ?? '' ),
+			'currentdate'      => self::format_date( $now ),
+			'currentday'       => gmdate( 'j', $now ),
+			'currentmonth'     => gmdate( 'n', $now ),
+			'currentyear'      => gmdate( 'Y', $now ),
+			'currenttime'      => gmdate( 'H:i', $now ),
+			'org_name'         => self::site_name(),
+			'org_url'          => function_exists( 'home_url' ) ? (string) home_url( '/' ) : '',
+			'filename'         => (string) ( $ctx['filename'] ?? '' ),
+		);
+
+		$out = (string) preg_replace_callback(
+			'/%([a-z_]+)(?:\(([^)%]*)\))?%/',
+			static function ( array $m ) use ( $map, $ctx ): string {
+				$var = $m[1];
+				if ( 'customfield' === $var || 'customterm' === $var ) {
+					$cb = $ctx[ $var ] ?? null;
+					return is_callable( $cb ) ? (string) $cb( (string) ( $m[2] ?? '' ) ) : '';
+				}
+				if ( 'count' === $var ) {
+					return isset( $ctx['count'] ) ? (string) (int) $ctx['count'] : '';
+				}
+				return $map[ $var ] ?? '';
+			},
+			$template
+		);
+
+		return self::clean_text( $out, (string) $s['separator'] );
+	}
+
+	/**
+	 * All variables replace_vars() understands, for the unsupported-variable scan.
+	 *
+	 * @return string[]
+	 */
+	public static function supported_vars(): array {
+		return array( 'sep', 'sitename', 'sitedesc', 'title', 'parent_title', 'excerpt', 'excerpt_only', 'seo_title', 'seo_description', 'term', 'term_description', 'category', 'primary_category', 'categories', 'tag', 'tags', 'name', 'post_author', 'date', 'modified', 'search_query', 'page', 'pagenumber', 'pagetotal', 'pt_single', 'pt_plural', 'id', 'focuskw', 'currentdate', 'currentday', 'currentmonth', 'currentyear', 'currenttime', 'org_name', 'org_url', 'filename', 'customfield', 'customterm', 'count' );
+	}
+
+	/**
+	 * Variables in a template that replace_vars() would drop.
+	 *
+	 * @param string $template Template.
+	 * @return string[]
+	 */
+	public static function unsupported_vars( string $template ): array {
+		if ( ! preg_match_all( '/%([a-z_]+)(?:\([^)%]*\))?%/', $template, $m ) ) {
+			return array();
+		}
+		return array_values( array_unique( array_diff( $m[1], self::supported_vars() ) ) );
+	}
+
+	/**
+	 * Collapse whitespace and dangling separators left by empty variables.
+	 *
+	 * @param string $text Text.
+	 * @param string $sep  Separator.
+	 * @return string
+	 */
+	public static function clean_text( string $text, string $sep = '' ): string {
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+		if ( '' !== $sep ) {
+			$q    = preg_quote( $sep, '/' );
+			$text = (string) preg_replace( '/^(?:' . $q . '\s*)+|(?:\s*' . $q . ')+$/u', '', $text );
+			$text = (string) preg_replace( '/(' . $q . ')(?:\s*' . $q . ')+/u', '$1', $text );
+			$text = trim( $text );
+		}
+		return $text;
+	}
+
+	/**
+	 * Site name used for %sitename%.
+	 *
+	 * @return string
+	 */
+	public static function site_name(): string {
+		return function_exists( 'get_bloginfo' ) ? html_entity_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ) : '';
+	}
+
+	/**
+	 * Whether the site language is Chinese.
+	 *
+	 * @return bool
+	 */
+	public static function is_chinese_site(): bool {
+		$locale = function_exists( 'get_locale' ) ? (string) get_locale() : 'zh_CN';
+		return 0 === strpos( $locale, 'zh' );
+	}
+
+	/**
+	 * Format a timestamp in the site's date format.
+	 *
+	 * @param int $ts Timestamp.
+	 * @return string
+	 */
+	public static function format_date( int $ts ): string {
+		$fmt = function_exists( 'get_option' ) ? (string) get_option( 'date_format', 'Y-m-d' ) : 'Y-m-d';
+		if ( '' === $fmt ) {
+			$fmt = 'Y-m-d';
+		}
+		return function_exists( 'date_i18n' ) ? (string) date_i18n( $fmt, $ts ) : gmdate( $fmt, $ts );
+	}
+
+	/**
+	 * Plain-text auto description: excerpt, else the first ~160 characters of content.
+	 *
+	 * @param string $excerpt Post excerpt.
+	 * @param string $content Post content.
+	 * @return string
+	 */
+	public static function auto_excerpt( string $excerpt, string $content ): string {
+		$text = '' !== trim( $excerpt ) ? $excerpt : $content;
+		if ( function_exists( 'strip_shortcodes' ) ) {
+			$text = strip_shortcodes( $text );
+		} else {
+			$text = (string) preg_replace( '/\[[^\]]+\]/', '', $text );
+		}
+		$text = (string) preg_replace( '/<!--.*?-->/s', '', $text );
+		$text = (string) preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', '', $text );
+		$text = html_entity_decode( strip_tags( $text ), ENT_QUOTES, 'UTF-8' );
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+		if ( '' !== trim( $excerpt ) ) {
+			return $text;
+		}
+		if ( mb_strlen( $text, 'UTF-8' ) > 160 ) {
+			$cut  = mb_substr( $text, 0, 160, 'UTF-8' );
+			$last = max( (int) mb_strrpos( $cut, '。', 0, 'UTF-8' ), (int) mb_strrpos( $cut, '. ', 0, 'UTF-8' ) );
+			$text = $last > 80 ? mb_substr( $cut, 0, $last + 1, 'UTF-8' ) : rtrim( $cut ) . '…';
+		}
+		return $text;
+	}
+
+	// ---------------------------------------------------------------------
+	// Robots helpers
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Normalize Rank Math robots meta (array, serialized, or comma string).
+	 *
+	 * @param mixed $value Raw meta.
+	 * @return string[]
+	 */
+	public static function normalize_robots( $value ): array {
+		if ( is_string( $value ) && '' !== $value ) {
+			$maybe = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $value ) : $value;
+			$value = is_array( $maybe ) ? $maybe : explode( ',', $value );
+		}
+		if ( ! is_array( $value ) ) {
+			return array();
+		}
+		$allowed = array( 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'nosnippet', 'noimageindex' );
+		$out     = array();
+		foreach ( $value as $v ) {
+			$v = strtolower( trim( (string) $v ) );
+			if ( in_array( $v, $allowed, true ) ) {
+				$out[] = $v;
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	// ---------------------------------------------------------------------
+	// Context resolution
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Resolve SEO data for a post.
+	 *
+	 * @param WP_Post|object $post Post.
+	 * @param int            $page Page number (paginated posts).
+	 * @return array<string, mixed>
+	 */
+	public function resolve_post( $post, int $page = 1 ): array {
+		$s   = $this->get_settings();
+		$pid = (int) $post->ID;
+		$pt  = (string) ( $post->post_type ?? 'post' );
+		$ctx = $this->post_context( $post );
+		$ctx['pagenumber'] = $page;
+
+		$is_front = function_exists( 'get_option' ) && 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $pid;
+		$tpl_key  = $is_front ? 'home' : 'pt_' . $pt;
+
+		$raw_title = (string) get_post_meta( $pid, 'rank_math_title', true );
+		$raw_desc  = (string) get_post_meta( $pid, 'rank_math_description', true );
+		$title     = $this->replace_vars( '' !== $raw_title ? $raw_title : (string) ( $s[ 'title_' . $tpl_key ] ?? '%title% %sep% %sitename%' ), $ctx );
+		if ( '' === $title ) {
+			$title = $ctx['title'];
+		}
+		$desc = $this->replace_vars( '' !== $raw_desc ? $raw_desc : (string) ( $s[ 'desc_' . $tpl_key ] ?? '%excerpt%' ), $ctx );
+
+		$robots = self::normalize_robots( get_post_meta( $pid, 'rank_math_robots', true ) );
+		if ( ! in_array( 'noindex', $robots, true ) && ! in_array( 'index', $robots, true ) ) {
+			if ( ! empty( $s[ 'noindex_' . $tpl_key ] ) || ( ! empty( $s['noindex_password'] ) && ! empty( $post->post_password ) ) ) {
+				$robots[] = 'noindex';
+			}
+		}
+
+		$canonical = (string) get_post_meta( $pid, 'rank_math_canonical_url', true );
+		if ( '' === $canonical ) {
+			$canonical = (string) get_permalink( $post );
+			if ( $page > 1 && function_exists( 'trailingslashit' ) ) {
+				$canonical = trailingslashit( $canonical ) . $page . '/';
+			}
+		}
+
+		$fb_title = (string) get_post_meta( $pid, 'rank_math_facebook_title', true );
+		$fb_desc  = (string) get_post_meta( $pid, 'rank_math_facebook_description', true );
+		$fb_image = (string) get_post_meta( $pid, 'rank_math_facebook_image', true );
+		$image    = '' !== $fb_image ? $fb_image : $this->post_image( $post );
+
+		$tw_same  = get_post_meta( $pid, 'rank_math_twitter_use_facebook', true );
+		$tw_same  = '' === $tw_same || 'on' === $tw_same || true === $tw_same;
+		$tw_title = $tw_same ? '' : (string) get_post_meta( $pid, 'rank_math_twitter_title', true );
+		$tw_desc  = $tw_same ? '' : (string) get_post_meta( $pid, 'rank_math_twitter_description', true );
+		$tw_image = $tw_same ? '' : (string) get_post_meta( $pid, 'rank_math_twitter_image', true );
+		$tw_card  = (string) get_post_meta( $pid, 'rank_math_twitter_card_type', true );
+
+		$og_title = '' !== $fb_title ? $this->replace_vars( $fb_title, $ctx ) : $title;
+		$og_desc  = '' !== $fb_desc ? $this->replace_vars( $fb_desc, $ctx ) : $desc;
+
+		$author_fb = '';
+		if ( function_exists( 'get_the_author_meta' ) && ! empty( $post->post_author ) ) {
+			$author_fb = (string) get_the_author_meta( 'facebook', (int) $post->post_author );
+		}
+
+		return array(
+			'type'        => $is_front ? 'website' : 'article',
+			'title'       => $title,
+			'description' => $desc,
+			'robots'      => $robots,
+			'canonical'   => $canonical,
+			'og_title'    => $og_title,
+			'og_desc'     => $og_desc,
+			'image'       => $image,
+			'tw_title'    => '' !== $tw_title ? $this->replace_vars( $tw_title, $ctx ) : $og_title,
+			'tw_desc'     => '' !== $tw_desc ? $this->replace_vars( $tw_desc, $ctx ) : $og_desc,
+			'tw_image'    => '' !== $tw_image ? $tw_image : $image,
+			'tw_card'     => '' !== $tw_card ? $tw_card : (string) $s['twitter_card_type'],
+			'published'   => ! empty( $post->post_date_gmt ) && '0000-00-00 00:00:00' !== $post->post_date_gmt ? gmdate( 'c', (int) strtotime( $post->post_date_gmt . ' UTC' ) ) : '',
+			'modified'    => ! empty( $post->post_modified_gmt ) && '0000-00-00 00:00:00' !== $post->post_modified_gmt ? gmdate( 'c', (int) strtotime( $post->post_modified_gmt . ' UTC' ) ) : '',
+			'section'     => (string) $ctx['category'],
+			'author_fb'   => '' !== $author_fb ? $author_fb : (string) $s['facebook_author'],
+		);
+	}
+
+	/**
+	 * Variable values for a post.
+	 *
+	 * @param WP_Post|object $post Post.
+	 * @return array<string, mixed>
+	 */
+	public function post_context( $post ): array {
+		$pid      = (int) $post->ID;
+		$pt       = (string) ( $post->post_type ?? 'post' );
+		$primary  = $this->get_primary_term( $post );
+		$cats     = array();
+		$tags     = array();
+		if ( function_exists( 'get_the_terms' ) ) {
+			$tax_cat = 'product' === $pt ? 'product_cat' : 'category';
+			$tax_tag = 'product' === $pt ? 'product_tag' : 'post_tag';
+			foreach ( (array) get_the_terms( $pid, $tax_cat ) as $t ) {
+				if ( is_object( $t ) ) {
+					$cats[] = (string) $t->name;
+				}
+			}
+			foreach ( (array) get_the_terms( $pid, $tax_tag ) as $t ) {
+				if ( is_object( $t ) ) {
+					$tags[] = (string) $t->name;
+				}
+			}
+		}
+		$pt_obj = function_exists( 'get_post_type_object' ) ? get_post_type_object( $pt ) : null;
+		$parent = ! empty( $post->post_parent ) ? get_post( (int) $post->post_parent ) : null;
+		$focus  = (string) get_post_meta( $pid, 'rank_math_focus_keyword', true );
+
+		return array(
+			'id'               => $pid,
+			'title'            => html_entity_decode( (string) $post->post_title, ENT_QUOTES, 'UTF-8' ),
+			'parent_title'     => is_object( $parent ) ? (string) $parent->post_title : '',
+			'excerpt'          => self::auto_excerpt( (string) ( $post->post_excerpt ?? '' ), (string) ( $post->post_content ?? '' ) ),
+			'excerpt_only'     => trim( wpst_strip_all_tags( (string) ( $post->post_excerpt ?? '' ) ) ),
+			'category'         => null !== $primary ? (string) $primary->name : ( $cats[0] ?? '' ),
+			'categories'       => implode( ', ', $cats ),
+			'tag'              => $tags[0] ?? '',
+			'tags'             => implode( ', ', $tags ),
+			'name'             => function_exists( 'get_the_author_meta' ) && ! empty( $post->post_author ) ? (string) get_the_author_meta( 'display_name', (int) $post->post_author ) : '',
+			'date'             => ! empty( $post->post_date ) ? self::format_date( (int) strtotime( (string) $post->post_date ) ) : '',
+			'modified'         => ! empty( $post->post_modified ) ? self::format_date( (int) strtotime( (string) $post->post_modified ) ) : '',
+			'pt_single'        => is_object( $pt_obj ) && isset( $pt_obj->labels->singular_name ) ? (string) $pt_obj->labels->singular_name : '',
+			'pt_plural'        => is_object( $pt_obj ) && isset( $pt_obj->labels->name ) ? (string) $pt_obj->labels->name : '',
+			'focuskw'          => trim( explode( ',', $focus )[0] ),
+			'customfield'      => static fn( string $key ): string => is_scalar( $v = get_post_meta( $pid, $key, true ) ) ? (string) $v : '',
+		);
+	}
+
+	/**
+	 * Share image: featured image, else the default share image.
+	 *
+	 * @param WP_Post|object $post Post.
+	 * @return string
+	 */
+	private function post_image( $post ): string {
+		$thumb = (int) get_post_meta( (int) $post->ID, '_thumbnail_id', true );
+		if ( $thumb > 0 && function_exists( 'wp_get_attachment_image_url' ) ) {
+			$url = wp_get_attachment_image_url( $thumb, 'full' );
+			if ( $url ) {
+				return (string) $url;
+			}
+		} elseif ( $thumb > 0 && function_exists( 'wp_get_attachment_url' ) ) {
+			$url = wp_get_attachment_url( $thumb );
+			if ( $url ) {
+				return (string) $url;
+			}
+		}
+		return (string) $this->get_settings()['og_default_image'];
+	}
+
+	/**
+	 * Resolve SEO data for a term archive.
+	 *
+	 * @param WP_Term|object $term Term.
+	 * @param int            $page Page number.
+	 * @return array<string, mixed>
+	 */
+	public function resolve_term( $term, int $page = 1 ): array {
+		$s    = $this->get_settings();
+		$tid  = (int) $term->term_id;
+		$tax  = (string) $term->taxonomy;
+		$key  = 'tax_' . $tax;
+		$ctx  = array(
+			'id'               => $tid,
+			'term'             => html_entity_decode( (string) $term->name, ENT_QUOTES, 'UTF-8' ),
+			'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( (string) ( $term->description ?? '' ) ) ) ),
+			'pagenumber'       => $page,
+			'pagetotal'        => (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 ),
+			'customterm'       => static fn( string $k ): string => function_exists( 'get_term_meta' ) && is_scalar( $v = get_term_meta( $tid, $k, true ) ) ? (string) $v : '',
+		);
+		$meta = static fn( string $k ) => function_exists( 'get_term_meta' ) ? get_term_meta( $tid, $k, true ) : '';
+
+		$raw_title = (string) $meta( 'rank_math_title' );
+		$raw_desc  = (string) $meta( 'rank_math_description' );
+		$title     = $this->replace_vars( '' !== $raw_title ? $raw_title : (string) ( $s[ 'title_' . $key ] ?? '%term% %sep% %sitename%' ), $ctx );
+		$desc      = $this->replace_vars( '' !== $raw_desc ? $raw_desc : (string) ( $s[ 'desc_' . $key ] ?? '%term_description%' ), $ctx );
+		$robots    = self::normalize_robots( $meta( 'rank_math_robots' ) );
+		if ( ! in_array( 'noindex', $robots, true ) && ! in_array( 'index', $robots, true ) ) {
+			if ( ! empty( $s[ 'noindex_' . $key ] ) || ( ! empty( $s['noindex_empty_tax'] ) && 0 === (int) ( $term->count ?? 1 ) ) ) {
+				$robots[] = 'noindex';
+			}
+		}
+		$canonical = (string) $meta( 'rank_math_canonical_url' );
+		if ( '' === $canonical && function_exists( 'get_term_link' ) ) {
+			$link      = get_term_link( $term );
+			$canonical = is_string( $link ) ? $link : '';
+			if ( $page > 1 && '' !== $canonical ) {
+				$canonical = $this->paged_url( $canonical, $page );
+			}
+		}
+		return array(
+			'type'        => 'website',
+			'title'       => $title,
+			'description' => $desc,
+			'robots'      => $robots,
+			'canonical'   => $canonical,
+			'og_title'    => $title,
+			'og_desc'     => $desc,
+			'image'       => (string) $s['og_default_image'],
+		);
+	}
+
+	/**
+	 * Resolve SEO data for the current request.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function resolve_current(): array {
+		if ( null !== $this->current ) {
+			return $this->current;
+		}
+		$s     = $this->get_settings();
+		$paged = max( 1, (int) ( function_exists( 'get_query_var' ) ? get_query_var( 'paged' ) : 1 ), (int) ( function_exists( 'get_query_var' ) ? get_query_var( 'page' ) : 1 ) );
+		$total = (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 );
+		$data  = array();
+		$url   = '';
+
+		if ( is_singular() && ( $post = get_queried_object() ) && isset( $post->ID ) ) {
+			$data = $this->resolve_post( $post, $paged );
+		} elseif ( ( is_category() || is_tag() || is_tax() ) && ( $term = get_queried_object() ) && isset( $term->term_id ) ) {
+			$data = $this->resolve_term( $term, $paged );
+		} else {
+			$key = '';
+			$ctx = array( 'pagenumber' => $paged, 'pagetotal' => $total );
+			if ( is_front_page() || is_home() ) {
+				$key = 'home';
+				$url = home_url( '/' );
+				if ( is_home() && ! is_front_page() ) {
+					$page_for_posts = (int) get_option( 'page_for_posts' );
+					$url            = $page_for_posts ? (string) get_permalink( $page_for_posts ) : $url;
+					$key            = '';
+					$ctx['title']   = $page_for_posts ? (string) get_the_title( $page_for_posts ) : '';
+				}
+			} elseif ( is_author() ) {
+				$key        = 'author';
+				$author     = get_queried_object();
+				$ctx['name'] = is_object( $author ) ? (string) $author->display_name : '';
+				$url        = is_object( $author ) ? (string) get_author_posts_url( (int) $author->ID ) : '';
+			} elseif ( is_date() ) {
+				$key         = 'date';
+				$ctx['date'] = wpst_date_archive_label();
+			} elseif ( is_search() ) {
+				$key                 = 'search';
+				$ctx['search_query'] = (string) get_search_query( false );
+			} elseif ( is_404() ) {
+				$key = '404';
+			} elseif ( is_post_type_archive() ) {
+				$obj          = get_queried_object();
+				$ctx['title'] = is_object( $obj ) && isset( $obj->labels->name ) ? (string) $obj->labels->name : '';
+				$url          = function_exists( 'get_post_type_archive_link' ) && is_object( $obj ) && isset( $obj->name ) ? (string) get_post_type_archive_link( (string) $obj->name ) : '';
+			}
+			$title_tpl = '' !== $key ? (string) $s[ 'title_' . $key ] : '%title% %page% %sep% %sitename%';
+			$desc_tpl  = '' !== $key ? (string) $s[ 'desc_' . $key ] : '';
+			$robots    = array();
+			if ( '' !== $key && ! empty( $s[ 'noindex_' . $key ] ) ) {
+				$robots[] = 'noindex';
+			}
+			if ( ( 'search' === $key && ! empty( $s['noindex_search'] ) ) || '404' === $key || ( 'author' === $key && ! empty( $s['noindex_author'] ) ) || ( 'date' === $key && ! empty( $s['noindex_date'] ) ) ) {
+				$robots[] = 'noindex';
+			}
+			$title = $this->replace_vars( $title_tpl, $ctx );
+			$desc  = $this->replace_vars( $desc_tpl, $ctx );
+			$data  = array(
+				'type'        => 'website',
+				'title'       => $title,
+				'description' => $desc,
+				'robots'      => array_values( array_unique( $robots ) ),
+				'canonical'   => in_array( $key, array( 'search', '404' ), true ) || '' === $url ? '' : ( $paged > 1 ? $this->paged_url( $url, $paged ) : $url ),
+				'og_title'    => $title,
+				'og_desc'     => $desc,
+				'image'       => (string) $s['og_default_image'],
+			);
+		}
+
+		if ( $paged > 1 && ! empty( $s['noindex_paged'] ) && ! is_singular() && ! in_array( 'noindex', $data['robots'], true ) ) {
+			$data['robots'][] = 'noindex';
+		}
+
+		$this->current = function_exists( 'apply_filters' ) ? (array) apply_filters( 'wpst_seo_data', $data ) : $data;
+		return $this->current;
+	}
+
+	/**
+	 * Append /page/N/ to an archive URL.
+	 *
+	 * @param string $url  URL.
+	 * @param int    $page Page.
+	 * @return string
+	 */
+	private function paged_url( string $url, int $page ): string {
+		if ( function_exists( 'get_option' ) && '' === (string) get_option( 'permalink_structure' ) ) {
+			return wpst_add_query_arg( $url, 'paged', $page );
+		}
+		return rtrim( $url, '/' ) . '/page/' . $page . '/';
+	}
+
+	// ---------------------------------------------------------------------
+	// Output
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Document title.
+	 *
+	 * @param string $title Title from earlier filters.
+	 * @return string
+	 */
+	public function filter_document_title( $title ): string {
+		if ( is_feed() ) {
+			return (string) $title;
+		}
+		$data = $this->resolve_current();
+		return '' !== (string) ( $data['title'] ?? '' ) ? esc_html( (string) $data['title'] ) : (string) $title;
+	}
+
+	/**
+	 * Robots directives via core's wp_robots (avoids a duplicate robots tag).
+	 *
+	 * @param array $robots Core robots.
+	 * @return array
+	 */
+	public function filter_wp_robots( $robots ): array {
+		$robots = is_array( $robots ) ? $robots : array();
+		// Leave the "discourage search engines" setting and core's own noindex pages alone.
+		if ( function_exists( 'get_option' ) && '0' === (string) get_option( 'blog_public' ) ) {
+			return $robots;
+		}
+		$data = $this->resolve_current();
+		return self::merge_robots( $robots, (array) ( $data['robots'] ?? array() ), ! empty( $this->get_settings()['advanced_robots'] ) );
+	}
+
+	/**
+	 * Merge our directives into core's robots array.
+	 *
+	 * @param array    $robots   Core robots (directive => true|string).
+	 * @param string[] $ours     Our directives.
+	 * @param bool     $advanced Add max-snippet etc. for indexable pages.
+	 * @return array
+	 */
+	public static function merge_robots( array $robots, array $ours, bool $advanced ): array {
+		$noindex = in_array( 'noindex', $ours, true ) || ! empty( $robots['noindex'] );
+		unset( $robots['index'], $robots['noindex'], $robots['follow'], $robots['nofollow'] );
+		$robots[ $noindex ? 'noindex' : 'index' ]                                   = true;
+		$robots[ in_array( 'nofollow', $ours, true ) ? 'nofollow' : 'follow' ]       = true;
+		foreach ( array( 'noarchive', 'nosnippet', 'noimageindex' ) as $d ) {
+			if ( in_array( $d, $ours, true ) ) {
+				$robots[ $d ] = true;
+			}
+		}
+		if ( $advanced && ! $noindex ) {
+			$robots['max-snippet']       = '-1';
+			$robots['max-video-preview'] = '-1';
+			$robots['max-image-preview'] = 'large';
+		} else {
+			unset( $robots['max-snippet'], $robots['max-video-preview'] );
+			if ( $noindex ) {
+				unset( $robots['max-image-preview'] );
+			}
+		}
+		return $robots;
+	}
+
+	/**
+	 * Print description, canonical, verification, Open Graph and Twitter tags.
+	 *
+	 * @return void
+	 */
+	public function render_head(): void {
+		echo $this->build_head( $this->resolve_current(), true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in build_head().
+	}
+
+	/**
+	 * Build the meta tag block for resolved data.
+	 *
+	 * @param array $data     Resolved data.
+	 * @param bool  $is_front Whether to include site-wide tags (verification).
+	 * @return string
+	 */
+	public function build_head( array $data, bool $is_front = false ): string {
+		$s     = $this->get_settings();
+		$lines = array( '<!-- WP Super Toolkit SEO -->' );
+		$meta  = static function ( string $attr, string $key, string $val ) use ( &$lines ): void {
+			if ( '' !== trim( $val ) ) {
+				$lines[] = '<meta ' . $attr . '="' . esc_attr( $key ) . '" content="' . esc_attr( trim( $val ) ) . '" />';
+			}
+		};
+
+		$meta( 'name', 'description', (string) ( $data['description'] ?? '' ) );
+		$noindex = in_array( 'noindex', (array) ( $data['robots'] ?? array() ), true );
+		if ( ! empty( $s['canonical'] ) && ! $noindex && '' !== (string) ( $data['canonical'] ?? '' ) ) {
+			$lines[] = '<link rel="canonical" href="' . esc_url( (string) $data['canonical'] ) . '" />';
+		}
+
+		if ( $is_front ) {
+			foreach ( self::VERIFY as $key => $name ) {
+				$meta( 'name', $name, (string) ( $s[ 'verify_' . $key ] ?? '' ) );
+			}
+			foreach ( self::custom_verification_tags( (string) $s['verify_custom'] ) as $tag ) {
+				$lines[] = $tag;
+			}
+		}
+
+		$locale = function_exists( 'get_locale' ) ? (string) get_locale() : 'zh_CN';
+		$meta( 'property', 'og:locale', $locale );
+		$meta( 'property', 'og:type', (string) ( $data['type'] ?? 'website' ) );
+		$meta( 'property', 'og:title', (string) ( $data['og_title'] ?? $data['title'] ?? '' ) );
+		$meta( 'property', 'og:description', (string) ( $data['og_desc'] ?? $data['description'] ?? '' ) );
+		if ( '' !== (string) ( $data['canonical'] ?? '' ) ) {
+			$lines[] = '<meta property="og:url" content="' . esc_url( (string) $data['canonical'] ) . '" />';
+		}
+		$meta( 'property', 'og:site_name', self::site_name() );
+		if ( 'article' === ( $data['type'] ?? '' ) ) {
+			$meta( 'property', 'article:publisher', (string) $s['facebook_url'] );
+			$meta( 'property', 'article:author', (string) ( $data['author_fb'] ?? '' ) );
+			$meta( 'property', 'article:section', (string) ( $data['section'] ?? '' ) );
+		}
+		$meta( 'property', 'fb:app_id', (string) $s['facebook_app_id'] );
+		foreach ( array_filter( array_map( 'trim', explode( ',', (string) $s['facebook_admins'] ) ) ) as $admin ) {
+			$meta( 'property', 'fb:admins', $admin );
+		}
+		if ( '' !== (string) ( $data['image'] ?? '' ) ) {
+			$lines[] = '<meta property="og:image" content="' . esc_url( (string) $data['image'] ) . '" />';
+			if ( 0 === strpos( (string) $data['image'], 'https://' ) ) {
+				$lines[] = '<meta property="og:image:secure_url" content="' . esc_url( (string) $data['image'] ) . '" />';
+			}
+		}
+		if ( 'article' === ( $data['type'] ?? '' ) ) {
+			$meta( 'property', 'article:published_time', (string) ( $data['published'] ?? '' ) );
+			$meta( 'property', 'article:modified_time', (string) ( $data['modified'] ?? '' ) );
+			$meta( 'property', 'og:updated_time', (string) ( $data['modified'] ?? '' ) );
+		}
+
+		$meta( 'name', 'twitter:card', (string) ( $data['tw_card'] ?? $s['twitter_card_type'] ) );
+		$tw_user = trim( (string) $s['twitter_username'] );
+		if ( '' !== $tw_user ) {
+			$tw_user = '@' . ltrim( (string) preg_replace( '#^https?://(www\.)?(twitter|x)\.com/#i', '', $tw_user ), '@' );
+			$meta( 'name', 'twitter:site', $tw_user );
+			$meta( 'name', 'twitter:creator', $tw_user );
+		}
+		$meta( 'name', 'twitter:title', (string) ( $data['tw_title'] ?? $data['og_title'] ?? $data['title'] ?? '' ) );
+		$meta( 'name', 'twitter:description', (string) ( $data['tw_desc'] ?? $data['og_desc'] ?? $data['description'] ?? '' ) );
+		$tw_img = (string) ( $data['tw_image'] ?? $data['image'] ?? '' );
+		if ( '' !== $tw_img ) {
+			$lines[] = '<meta name="twitter:image" content="' . esc_url( $tw_img ) . '" />';
+		}
+		$lines[] = '<!-- /WP Super Toolkit SEO -->';
+		return "\n" . implode( "\n", $lines ) . "\n";
+	}
+
+	/**
+	 * Only well-formed <meta name|property=... content=...> tags from the custom box.
+	 *
+	 * @param string $raw Raw textarea.
+	 * @return string[]
+	 */
+	public static function custom_verification_tags( string $raw ): array {
+		$out = array();
+		if ( preg_match_all( '/<meta\b[^>]*>/i', $raw, $m ) ) {
+			foreach ( $m[0] as $tag ) {
+				if ( preg_match( '/\b(name|property)\s*=\s*["\']([^"\']+)["\']/i', $tag, $n ) && preg_match( '/\bcontent\s*=\s*["\']([^"\']*)["\']/i', $tag, $c ) ) {
+					$out[] = '<meta ' . strtolower( $n[1] ) . '="' . esc_attr( $n[2] ) . '" content="' . esc_attr( $c[1] ) . '" />';
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 301 disabled author/date archives to the homepage (as Rank Math does).
+	 *
+	 * @return void
+	 */
+	public function maybe_redirect_archives(): void {
+		$s = $this->get_settings();
+		if ( ( ! empty( $s['disable_author_archives'] ) && is_author() ) || ( ! empty( $s['disable_date_archives'] ) && is_date() ) ) {
+			wp_safe_redirect( home_url( '/' ), 301 );
+			exit;
+		}
+	}
+
+	// ---------------------------------------------------------------------
+	// Primary category
+	// ---------------------------------------------------------------------
+
+	/**
+	 * Primary category taxonomy for a post type.
+	 *
+	 * @param string $post_type Post type.
+	 * @return string
+	 */
+	public static function primary_taxonomy( string $post_type ): string {
+		if ( 'product' === $post_type ) {
+			return 'product_cat';
+		}
+		if ( function_exists( 'is_object_in_taxonomy' ) && ! is_object_in_taxonomy( $post_type, 'category' ) ) {
+			return '';
+		}
+		return 'category';
+	}
+
+	/**
+	 * The post's primary term (Rank Math `rank_math_primary_{taxonomy}`), if set and still assigned.
+	 *
+	 * @param WP_Post|object $post Post.
+	 * @return WP_Term|object|null
+	 */
+	public function get_primary_term( $post ) {
+		$tax = self::primary_taxonomy( (string) ( $post->post_type ?? 'post' ) );
+		if ( '' === $tax ) {
+			return null;
+		}
+		$tid = (int) get_post_meta( (int) $post->ID, 'rank_math_primary_' . $tax, true );
+		if ( $tid <= 0 || ! function_exists( 'get_term' ) ) {
+			return null;
+		}
+		$term = get_term( $tid, $tax );
+		if ( ! is_object( $term ) || is_wp_error( $term ) ) {
+			return null;
+		}
+		if ( function_exists( 'has_term' ) && ! has_term( $tid, $tax, $post ) ) {
+			return null;
+		}
+		return $term;
+	}
+
+	/**
+	 * Use the primary category for %category% in permalinks.
+	 *
+	 * @param WP_Term $cat  Category WordPress picked.
+	 * @param array   $cats All categories.
+	 * @param WP_Post $post Post.
+	 * @return WP_Term
+	 */
+	public function filter_post_link_category( $cat, $cats = array(), $post = null ) {
+		if ( ! is_object( $post ) ) {
+			return $cat;
+		}
+		$primary = $this->get_primary_term( $post );
+		if ( null === $primary ) {
+			return $cat;
+		}
+		foreach ( (array) $cats as $c ) {
+			if ( is_object( $c ) && (int) $c->term_id === (int) $primary->term_id ) {
+				return $c;
+			}
+		}
+		return $cat;
+	}
+
+	/**
+	 * Use the primary product category in WooCommerce product permalinks.
+	 *
+	 * @param WP_Term $term  Term WooCommerce picked.
+	 * @param array   $terms All terms.
+	 * @param WP_Post $post  Product.
+	 * @return WP_Term
+	 */
+	public function filter_product_link_cat( $term, $terms = array(), $post = null ) {
+		return $this->filter_post_link_category( $term, $terms, $post );
+	}
+}
+
+if ( ! function_exists( 'wpst_strip_all_tags' ) ) {
+	/**
+	 * strip_tags that also drops script/style bodies.
+	 *
+	 * @param string $text Text.
+	 * @return string
+	 */
+	function wpst_strip_all_tags( string $text ): string {
+		return function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $text ) : strip_tags( (string) preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', '', $text ) );
+	}
+}
+
+if ( ! function_exists( 'wpst_add_query_arg' ) ) {
+	/**
+	 * add_query_arg() fallback.
+	 *
+	 * @param string $url   URL.
+	 * @param string $key   Key.
+	 * @param mixed  $value Value.
+	 * @return string
+	 */
+	function wpst_add_query_arg( string $url, string $key, $value ): string {
+		return function_exists( 'add_query_arg' ) ? (string) add_query_arg( $key, $value, $url ) : $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . rawurlencode( $key ) . '=' . rawurlencode( (string) $value );
+	}
+}
+
+if ( ! function_exists( 'wpst_date_archive_label' ) ) {
+	/**
+	 * Human date for the current date archive.
+	 *
+	 * @return string
+	 */
+	function wpst_date_archive_label(): string {
+		if ( function_exists( 'is_year' ) && is_year() ) {
+			return (string) get_the_date( 'Y' );
+		}
+		if ( function_exists( 'is_month' ) && is_month() ) {
+			return (string) get_the_date( 'F Y' );
+		}
+		return function_exists( 'get_the_date' ) ? (string) get_the_date() : '';
+	}
+}

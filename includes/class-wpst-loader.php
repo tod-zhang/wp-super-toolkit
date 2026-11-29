@@ -192,6 +192,28 @@ class WPST_Loader {
 			$this->modules['security'] = $security;
 		}
 
+		// 9. Basic SEO (shares Rank Math's rank_math_* data; paused while another SEO plugin is active).
+		if ( ! empty( $enabled['seo'] ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+			$seo = new WPST_SEO();
+			$this->modules['seo'] = $seo;
+			if ( empty( $this->conflicts['seo'] ) ) {
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-meta.php';
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-rest.php';
+				$settings = $seo->get_settings();
+				if ( empty( $settings['imported_at'] ) && WPST_SEO::rank_math_options_exist() ) {
+					$seo->import_from_rank_math();
+				}
+				$seo->init();
+				$seo_meta = new WPST_SEO_Meta( $seo );
+				$seo_meta->init();
+				$seo_rest = new WPST_SEO_REST( $seo );
+				$seo_rest->init();
+				$this->modules['seo_meta'] = $seo_meta;
+				$this->modules['seo_rest'] = $seo_rest;
+			}
+		}
+
 		// Native GitHub Releases One-Click Auto-Updater.
 		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
 			$updater = new WPST_GitHub_Updater();
@@ -226,9 +248,39 @@ class WPST_Loader {
 			$this->conflicts['redirection'] = __( '检测到原版 Redirection 插件仍在启用中，本插件已自动暂停重定向拦截与 REST API 接管；停用原版插件后将自动零迁移无缝接管所有规则、日志与接口。', 'wp-super-toolkit' );
 		}
 
+		$seo_plugin = self::active_seo_plugin();
+		if ( '' !== $seo_plugin ) {
+			/* translators: %s: plugin name */
+			$this->conflicts['seo'] = sprintf( __( '检测到 %s 仍在启用中，本插件已自动暂停基础 SEO 模块（标题、Meta、REST 接口）以避免重复输出；停用该插件后即可自动接管，Rank Math 的 rank_math_* 数据会原样使用。注意请只「停用」不要「删除」Rank Math，删除可能会清掉它的数据。', 'wp-super-toolkit' ), $seo_plugin );
+		}
+
 		if ( defined( 'WPLMI_VERSION' ) ) {
 			$this->conflicts['last_modified'] = __( '检测到原版 WP Last Modified Info 插件仍在启用中，本插件已自动暂停最后修改时间模块以避免重复输出；停用原版插件后即可自动接管。', 'wp-super-toolkit' );
 		}
+	}
+
+	/**
+	 * Name of another active SEO plugin, or '' when none.
+	 *
+	 * @return string
+	 */
+	public static function active_seo_plugin(): string {
+		if ( defined( 'RANK_MATH_VERSION' ) || class_exists( 'RankMath', false ) ) {
+			return 'Rank Math SEO';
+		}
+		if ( defined( 'WPSEO_VERSION' ) ) {
+			return 'Yoast SEO';
+		}
+		if ( defined( 'AIOSEO_VERSION' ) ) {
+			return 'All in One SEO';
+		}
+		if ( defined( 'SEOPRESS_VERSION' ) ) {
+			return 'SEOPress';
+		}
+		if ( defined( 'THE_SEO_FRAMEWORK_VERSION' ) ) {
+			return 'The SEO Framework';
+		}
+		return '';
 	}
 
 	/**
@@ -241,7 +293,11 @@ class WPST_Loader {
 			return;
 		}
 
-		foreach ( $this->conflicts as $message ) {
+		$switches = $this->get_module_switches();
+		foreach ( $this->conflicts as $key => $message ) {
+			if ( 'seo' === $key && empty( $switches['seo'] ) ) {
+				continue;
+			}
 			echo '<div class="notice notice-warning is-dismissible"><p><strong>WP Super Toolkit：</strong>' . esc_html( $message ) . '</p></div>';
 		}
 	}
@@ -261,6 +317,7 @@ class WPST_Loader {
 			'performance'         => true,
 			'antispam'            => true,
 			'security'            => true,
+			'seo'                 => false,
 		);
 		$saved = get_option( 'wpst_modules_settings', array() );
 		if ( ! is_array( $saved ) ) {

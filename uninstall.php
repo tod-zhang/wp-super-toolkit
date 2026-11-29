@@ -46,6 +46,8 @@ $options_to_delete = array(
 	'wpst_antispam_stats',
 	'wpst_security_settings',
 	'wpst_security_login_log',
+	// SEO settings only. rank_math_* post/term meta is shared with Rank Math and is never deleted.
+	'wpst_seo_settings',
 );
 
 foreach ( $options_to_delete as $option_name ) {

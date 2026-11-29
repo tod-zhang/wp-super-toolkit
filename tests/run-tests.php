@@ -2128,6 +2128,176 @@ wpst_assert( ! $cf->is_connected() && false === get_option( WPST_Cloudflare_Cach
 $pc->purge_all( true );
 wpst_assert( 1 === count( $cf_calls() ), 'No Cloudflare calls after disconnect' );
 
+echo "\n=== 12. Basic SEO (Rank Math data compatible) ===\n";
+$GLOBALS['wpst_mock_terms']    = array();
+$GLOBALS['wpst_mock_termmeta'] = array();
+$GLOBALS['wpst_mock_post_terms'] = array();
+if ( ! function_exists( 'get_term' ) ) {
+	function get_term( $term, string $tax = '' ) { return $GLOBALS['wpst_mock_terms'][ (int) $term ] ?? null; }
+}
+if ( ! function_exists( 'get_the_terms' ) ) {
+	function get_the_terms( $post, string $tax ) {
+		$ids = $GLOBALS['wpst_mock_post_terms'][ (int) ( is_object( $post ) ? $post->ID : $post ) ][ $tax ] ?? array();
+		return $ids ? array_map( static fn( $i ) => $GLOBALS['wpst_mock_terms'][ $i ], $ids ) : false;
+	}
+}
+if ( ! function_exists( 'has_term' ) ) {
+	function has_term( $term, string $tax, $post ): bool {
+		return in_array( (int) $term, $GLOBALS['wpst_mock_post_terms'][ (int) ( is_object( $post ) ? $post->ID : $post ) ][ $tax ] ?? array(), true );
+	}
+}
+if ( ! function_exists( 'get_term_meta' ) ) {
+	function get_term_meta( int $id, string $key, bool $single = false ) { return $GLOBALS['wpst_mock_termmeta'][ $id ][ $key ] ?? ''; }
+}
+if ( ! function_exists( 'update_term_meta' ) ) {
+	function update_term_meta( int $id, string $key, $value ): bool { $GLOBALS['wpst_mock_termmeta'][ $id ][ $key ] = $value; return true; }
+}
+if ( ! function_exists( 'delete_term_meta' ) ) {
+	function delete_term_meta( int $id, string $key ): bool { unset( $GLOBALS['wpst_mock_termmeta'][ $id ][ $key ] ); return true; }
+}
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-meta.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-rest.php';
+
+wpst_assert( empty( ( new WPST_Loader() )->get_module_switches()['seo'] ), 'SEO module switch defaults to off' );
+
+// Defaults: template groups must not override the general noindex rules.
+$seo_defaults = array_merge( WPST_SEO::defaults(), WPST_SEO::template_defaults() );
+wpst_assert( true === $seo_defaults['noindex_search'] && true === $seo_defaults['noindex_date'] && false === $seo_defaults['noindex_author'], 'Search/date noindex stay on and author noindex stays off after template defaults merge' );
+wpst_assert( '%title% %sep% %sitename%' === $seo_defaults['title_pt_post'] && '%term% %sep% %sitename%' === $seo_defaults['title_tax_category'], 'Template defaults match Rank Math' );
+
+// Rank Math option import.
+$mapped = WPST_SEO::map_rank_math_options(
+	array(
+		'title_separator'            => '&#124;',
+		'pt_post_title'              => '%title% %sep% %sitename% %currentyear%',
+		'pt_post_description'        => '%excerpt%',
+		'pt_page_robots'             => array( 'noindex' ),
+		'pt_page_custom_robots'      => 'on',
+		'tax_post_tag_robots'        => array( 'noindex' ),
+		'tax_post_tag_custom_robots' => 'off',
+		'social_url_facebook'        => 'https://www.facebook.com/cowseal',
+		'facebook_app_id'            => '12345',
+		'twitter_author_names'       => 'cowseal',
+		'noindex_search'             => 'off',
+		'disable_author_archives'    => 'on',
+	),
+	array(
+		'google_verify' => '<meta name="google-site-verification" content="abcXYZ" />',
+		'baidu_verify'  => 'codeBaidu',
+	)
+);
+wpst_assert( '|' === $mapped['separator'], 'Import decodes the Rank Math separator entity' );
+wpst_assert( '%title% %sep% %sitename% %currentyear%' === $mapped['title_pt_post'] && '%excerpt%' === $mapped['desc_pt_post'], 'Import copies per post type title/description templates' );
+wpst_assert( true === $mapped['noindex_pt_page'] && false === $mapped['noindex_tax_post_tag'], 'Import honours custom_robots on/off for noindex' );
+wpst_assert( 'https://www.facebook.com/cowseal' === $mapped['facebook_url'] && '12345' === $mapped['facebook_app_id'] && 'cowseal' === $mapped['twitter_username'], 'Import copies social meta settings' );
+wpst_assert( false === $mapped['noindex_search'] && true === $mapped['disable_author_archives'], 'Import maps on/off flags' );
+wpst_assert( 'abcXYZ' === $mapped['verify_google'] && 'codeBaidu' === $mapped['verify_baidu'], 'Import extracts verification codes from meta tags or bare codes' );
+wpst_assert( 'msv1' === WPST_SEO::extract_verification( "<meta name='msvalidate.01' content='msv1'>" ) && 'raw-code' === WPST_SEO::extract_verification( ' raw-code ' ), 'extract_verification handles both forms' );
+
+update_option( 'rank-math-options-titles', array( 'title_separator' => '–', 'pt_post_title' => '%title% %sep% %sitename%' ) );
+update_option( 'rank-math-options-general', array( 'bing_verify' => 'bing1' ) );
+delete_option( WPST_SEO::OPTION );
+$seo = new WPST_SEO();
+wpst_assert( WPST_SEO::rank_math_options_exist() && $seo->import_from_rank_math() > 0, 'import_from_rank_math reads the Rank Math options' );
+$seo_saved = get_option( WPST_SEO::OPTION );
+wpst_assert( '–' === $seo_saved['separator'] && 'bing1' === $seo_saved['verify_bing'] && ! empty( $seo_saved['imported_at'] ), 'Imported settings are saved with imported_at' );
+wpst_assert( is_array( get_option( 'rank-math-options-titles' ) ), 'Import leaves the Rank Math options untouched' );
+
+// Variables.
+update_option( WPST_SEO::OPTION, array( 'separator' => '-' ) );
+$seo = new WPST_SEO();
+wpst_assert( 'Hello - My WP Site' === $seo->replace_vars( '%title% %sep% %sitename%', array( 'title' => 'Hello' ) ), 'replace_vars fills title, separator and site name' );
+wpst_assert( 'Hello - My WP Site' === $seo->replace_vars( '%title% %sep% %category% %sep% %sitename%', array( 'title' => 'Hello' ) ), 'Empty variables do not leave doubled separators' );
+wpst_assert( 'Hello' === $seo->replace_vars( '%title% %unknown_var% %sep%', array( 'title' => 'Hello' ) ), 'Unknown variables are removed along with dangling separators' );
+wpst_assert( 'X 2026' === $seo->replace_vars( '%title% %customfield(year)%', array( 'title' => 'X', 'customfield' => static fn( $k ) => 'year' === $k ? '2026' : '' ) ), '%customfield(name)% reads the custom field' );
+wpst_assert( str_contains( $seo->replace_vars( '%title% %page%', array( 'title' => 'T', 'pagenumber' => 2, 'pagetotal' => 5 ) ), '第 2 页，共 5 页' ), '%page% renders the page number on page 2' );
+wpst_assert( array( 'wc_price' ) === WPST_SEO::unsupported_vars( '%title% %wc_price% %customfield(a)% %sep%' ), 'unsupported_vars lists only unknown variables' );
+wpst_assert( 'First sentence.' === WPST_SEO::auto_excerpt( '', '<p>First sentence.</p><!-- wp:x --> [gallery]' ), 'auto_excerpt strips tags, comments and shortcodes' );
+
+// Robots.
+wpst_assert( array( 'noindex', 'nofollow' ) === WPST_SEO::normalize_robots( serialize( array( 'noindex', 'nofollow', 'bogus' ) ) ), 'normalize_robots accepts serialized arrays and drops unknown values' );
+$mr = WPST_SEO::merge_robots( array( 'max-image-preview' => 'large' ), array(), true );
+wpst_assert( ! empty( $mr['index'] ) && ! empty( $mr['follow'] ) && '-1' === $mr['max-snippet'] && 'large' === $mr['max-image-preview'], 'Indexable pages get index, follow and advanced robots' );
+$mr = WPST_SEO::merge_robots( array( 'max-image-preview' => 'large' ), array( 'noindex', 'nofollow' ), true );
+wpst_assert( ! empty( $mr['noindex'] ) && ! empty( $mr['nofollow'] ) && ! isset( $mr['index'] ) && ! isset( $mr['max-snippet'] ) && ! isset( $mr['max-image-preview'] ), 'noindex pages drop index and advanced robots' );
+
+// Post resolution from rank_math_* meta.
+$GLOBALS['wpst_mock_terms'][51] = (object) array( 'term_id' => 51, 'name' => 'Mechanical Seals', 'taxonomy' => 'category' );
+$GLOBALS['wpst_mock_terms'][52] = (object) array( 'term_id' => 52, 'name' => 'News', 'taxonomy' => 'category' );
+$GLOBALS['wpst_mock_post_terms'][9101]['category'] = array( 52, 51 );
+$wpst_mock_posts[9101] = (object) array(
+	'ID' => 9101, 'post_type' => 'post', 'post_title' => 'Seal Guide', 'post_name' => 'seal-guide', 'post_excerpt' => '',
+	'post_content' => '<p>How to pick a seal.</p>', 'post_author' => 1, 'post_password' => '', 'post_parent' => 0,
+	'post_date' => '2026-01-02 10:00:00', 'post_date_gmt' => '2026-01-02 02:00:00', 'post_modified' => '2026-02-03 10:00:00', 'post_modified_gmt' => '2026-02-03 02:00:00',
+);
+$d = $seo->resolve_post( $wpst_mock_posts[9101] );
+wpst_assert( 'Seal Guide - My WP Site' === $d['title'] && 'How to pick a seal.' === $d['description'], 'Posts without rank_math_* meta use the templates and the content excerpt' );
+wpst_assert( 'News' === $d['section'], 'Without a primary category the first category is used' );
+update_post_meta( 9101, 'rank_math_primary_category', 51 );
+update_post_meta( 9101, 'rank_math_title', '%primary_category% %sep% %title%' );
+update_post_meta( 9101, 'rank_math_description', 'Custom description' );
+update_post_meta( 9101, 'rank_math_robots', array( 'noindex', 'follow' ) );
+update_post_meta( 9101, 'rank_math_canonical_url', 'https://example.com/canonical/' );
+update_post_meta( 9101, 'rank_math_facebook_title', 'FB title' );
+$d = $seo->resolve_post( $wpst_mock_posts[9101] );
+wpst_assert( 'Mechanical Seals - Seal Guide' === $d['title'] && 'Custom description' === $d['description'], 'rank_math_title / rank_math_description and the primary category are honoured' );
+wpst_assert( in_array( 'noindex', $d['robots'], true ) && 'https://example.com/canonical/' === $d['canonical'], 'rank_math_robots and rank_math_canonical_url are honoured' );
+wpst_assert( 'FB title' === $d['og_title'] && 'FB title' === $d['tw_title'], 'Facebook title is used for Twitter when use_facebook is on' );
+$primary = $seo->filter_post_link_category( $GLOBALS['wpst_mock_terms'][52], array( $GLOBALS['wpst_mock_terms'][52], $GLOBALS['wpst_mock_terms'][51] ), $wpst_mock_posts[9101] );
+wpst_assert( 51 === (int) $primary->term_id, 'Permalink %category% uses the primary category' );
+
+$head = $seo->build_head( $d, false );
+wpst_assert( str_contains( $head, '<meta name="description" content="Custom description" />' ) && ! str_contains( $head, 'rel="canonical"' ), 'Head has the description and no canonical on noindex pages' );
+wpst_assert( str_contains( $head, 'property="og:type" content="article"' ) && str_contains( $head, 'article:published_time' ) && str_contains( $head, 'article:section" content="Mechanical Seals"' ), 'Posts output article Open Graph tags' );
+delete_post_meta( 9101, 'rank_math_robots' );
+update_option( WPST_SEO::OPTION, array( 'verify_google' => 'g123', 'verify_baidu' => 'b456', 'twitter_username' => 'https://x.com/cowseal', 'facebook_admins' => '1, 2', 'verify_custom' => "<meta name=\"yandex-verification\" content=\"y1\">\n<script>alert(1)</script>" ) );
+$seo  = new WPST_SEO();
+$head = $seo->build_head( $seo->resolve_post( $wpst_mock_posts[9101] ), true );
+wpst_assert( str_contains( $head, '<link rel="canonical" href="https://example.com/canonical/" />' ), 'Indexable pages output the canonical' );
+wpst_assert( str_contains( $head, 'name="google-site-verification" content="g123"' ) && str_contains( $head, 'name="baidu-site-verification" content="b456"' ) && str_contains( $head, 'name="yandex-verification" content="y1"' ), 'Front page outputs verification tags, including custom ones' );
+wpst_assert( ! str_contains( $head, '<script' ), 'Custom verification box drops anything that is not a meta tag' );
+wpst_assert( str_contains( $head, 'name="twitter:site" content="@cowseal"' ) && 2 === substr_count( $head, 'fb:admins' ), 'Twitter username and fb:admins are normalised' );
+$head_inner = $seo->build_head( $seo->resolve_post( $wpst_mock_posts[9101] ), false );
+wpst_assert( ! str_contains( $head_inner, 'google-site-verification' ), 'Verification tags are only on the front page' );
+
+// Password-protected post noindex.
+$wpst_mock_posts[9102] = (object) array_merge( (array) $wpst_mock_posts[9101], array( 'ID' => 9102, 'post_password' => 'secret' ) );
+wpst_assert( in_array( 'noindex', $seo->resolve_post( $wpst_mock_posts[9102] )['robots'], true ), 'Password-protected posts are noindex by default' );
+
+// REST: publish.py compatible updateMeta.
+$seo_rest = new WPST_SEO_REST( $seo );
+$GLOBALS['wpst_mock_rest_routes'] = array();
+$res = $seo_rest->update_meta( new WP_REST_Request( 'POST', array(), array(
+	'objectID'   => 9101,
+	'objectType' => 'post',
+	'meta'       => array( 'rank_math_title' => '', 'rank_math_description' => 'From publish.py', 'evil_key' => 'x' ),
+) ) );
+$rd = $res->get_data();
+wpst_assert( 200 === $res->status && true === $rd['success'] && array( 'rank_math_title', 'rank_math_description' ) === $rd['updated'] && array( 'evil_key' ) === $rd['ignored'], 'updateMeta writes whitelisted keys and reports ignored ones' );
+wpst_assert( '' === get_post_meta( 9101, 'rank_math_title', true ) && 'From publish.py' === get_post_meta( 9101, 'rank_math_description', true ), 'Empty rank_math_title is deleted (falls back to the template); description is saved' );
+wpst_assert( '' === get_post_meta( 9101, 'evil_key', true ), 'Non-whitelisted keys are not written' );
+$bad = $seo_rest->update_meta( new WP_REST_Request( 'POST', array(), array( 'objectID' => 999999, 'meta' => array() ) ) );
+wpst_assert( $bad instanceof WP_Error, 'updateMeta rejects unknown posts' );
+$bad = $seo_rest->update_meta( new WP_REST_Request( 'POST', array(), array( 'objectID' => 9101, 'meta' => 'nope' ) ) );
+wpst_assert( $bad instanceof WP_Error, 'updateMeta rejects a non-object meta' );
+$seo_rest->update_meta( new WP_REST_Request( 'POST', array(), array( 'objectID' => 52, 'objectType' => 'term', 'meta' => array( 'rank_math_title' => 'Term title' ) ) ) );
+wpst_assert( 'Term title' === get_term_meta( 52, 'rank_math_title', true ), 'updateMeta writes term meta for objectType term' );
+wpst_assert( false === $seo_rest->can_edit( new WP_REST_Request( 'POST', array(), array( 'objectID' => 0 ) ) ), 'updateMeta permission fails without an object ID' );
+wpst_assert( array( 'noindex' ) === WPST_SEO_Meta::sanitize_value( 'rank_math_robots', array( 'noindex', '<x>' ) ) && 'off' === WPST_SEO_Meta::sanitize_value( 'rank_math_twitter_use_facebook', 'off' ), 'Meta values are sanitised per key' );
+$field = $seo_rest->get_field( array( 'id' => 9101 ) );
+wpst_assert( 'From publish.py' === $field['description'] && 'Seal Guide - My WP Site' === $field['title'], 'wpst_seo REST field returns the final title and description' );
+
+// Compare helper.
+if ( ! class_exists( 'WPST_Admin' ) ) {
+	require_once WPST_PLUGIN_DIR . 'admin/class-wpst-admin.php';
+}
+$ph = WPST_Admin::parse_head( '<html><head><title>A &amp; B</title><meta name="description" content="Desc &quot;x&quot;"></head></html>' );
+wpst_assert( 'A & B' === $ph['title'] && 'Desc "x"' === $ph['description'], 'parse_head extracts the live title and description' );
+delete_option( 'rank-math-options-titles' );
+delete_option( 'rank-math-options-general' );
+delete_option( WPST_SEO::OPTION );
+
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );
