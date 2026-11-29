@@ -205,6 +205,7 @@ $nav_sections = array(
 			<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
 			<div class="wpst-head-actions">
 				<button type="button" class="wpst-btn wpst-cache-btn" data-act="preload"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>预加载缓存</button>
+				<?php if ( isset( $loader->modules['preloader'] ) ) : ?><button type="button" class="wpst-btn wpst-cache-btn" data-act="purge_preload"><?php echo $wpst_icon( 'zap' ); // phpcs:ignore ?>清除并预加载</button><?php endif; ?>
 				<button type="button" class="wpst-btn is-primary wpst-cache-btn" data-act="purge_all"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清除全部缓存</button>
 			</div>
 			<?php endif; ?>
@@ -946,6 +947,7 @@ $nav_sections = array(
 			<div class="wpst-head-actions">
 				<button type="button" class="wpst-btn wpst-cache-btn" data-act="deploy_dropin">部署 advanced-cache.php</button>
 				<button type="button" class="wpst-btn wpst-cache-btn" data-act="preload"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>预加载</button>
+				<?php if ( isset( $loader->modules['preloader'] ) ) : ?><button type="button" class="wpst-btn wpst-cache-btn" data-act="purge_preload"><?php echo $wpst_icon( 'zap' ); // phpcs:ignore ?>清除并预加载</button><?php endif; ?>
 				<button type="button" class="wpst-btn is-primary wpst-cache-btn" data-act="purge_all"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?>清除全部缓存</button>
 			</div>
 		</header>

@@ -1659,6 +1659,12 @@ $q_len = $preloader->queue_urls( array( 'https://example.com/', 'https://example
 $q_len = $preloader->queue_urls( array( 'https://example.com/' ) );
 wpst_assert( 2 === $q_len, 'Preloader de-duplicates re-warm queue for purged URLs' );
 
+// 6h. Purge + preload works on a site that has never preloaded (no started_at yet).
+update_option( 'wpst_preloader_status', array() );
+$pp_res    = $preloader->purge_and_preload();
+$pp_status = get_option( 'wpst_preloader_status', array() );
+wpst_assert( is_int( $pp_res['deleted'] ) && $pp_res['queued'] >= 1 && ! empty( $pp_status['started_at'] ) && in_array( 'https://example.com/', (array) $pp_status['queue'], true ), 'Purge + preload clears the cache and queues the sitemap even before any preload has run' );
+
 // DB Cleaner test.
 $wpdb->insert( $wpdb->posts, array( 'post_title' => 'Rev', 'post_content' => '', 'post_type' => 'revision', 'post_status' => 'inherit' ) );
 $rev_id = (int) $wpdb->insert_id;
