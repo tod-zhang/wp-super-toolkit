@@ -182,6 +182,15 @@ class WPST_Admin {
 
 		$wp_admin_bar->add_node(
 			array(
+				'id'     => 'wpst-purge-preload-cache',
+				'parent' => 'wpst-toolbar',
+				'title'  => __( '清除并预加载缓存', 'wp-super-toolkit' ),
+				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_preload' ),
+			)
+		);
+
+		$wp_admin_bar->add_node(
+			array(
 				'id'     => 'wpst-safe-mode',
 				'parent' => 'wpst-toolbar',
 				'title'  => __( '代码片段安全模式入口', 'wp-super-toolkit' ),
@@ -245,6 +254,9 @@ class WPST_Admin {
 		if ( 'purge_all' === $quick && isset( $this->loader->modules['page_cache'] ) ) {
 			$this->loader->modules['page_cache']->purge_all( true );
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已清除所有静态页面缓存与压缩静态资源。', 'wp-super-toolkit' ) . '</p></div>';
+		} elseif ( 'purge_preload' === $quick && isset( $this->loader->modules['preloader'] ) ) {
+			$this->loader->modules['preloader']->purge_and_preload();
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已清除所有页面缓存，并启动站点地图缓存预加载队列。', 'wp-super-toolkit' ) . '</p></div>';
 		} elseif ( 'preload' === $quick && isset( $this->loader->modules['preloader'] ) ) {
 			$this->loader->modules['preloader']->start_sitemap_preload();
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已启动站点地图缓存预加载队列。', 'wp-super-toolkit' ) . '</p></div>';
@@ -933,6 +945,17 @@ class WPST_Admin {
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
 			$res = $this->loader->modules['page_cache']->deploy_advanced_cache();
 			wp_send_json_success( $res );
+		}
+
+		if ( 'purge_preload' === $act && isset( $this->loader->modules['preloader'], $this->loader->modules['page_cache'] ) ) {
+			$res = $this->loader->modules['preloader']->purge_and_preload();
+			wp_send_json_success(
+				array(
+					'message' => sprintf( __( '已清除 %1$d 个缓存文件，并加入 %2$d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['deleted'], (int) $res['queued'] ),
+					'stats'   => $this->loader->modules['page_cache']->get_cache_stats(),
+					'data'    => $res,
+				)
+			);
 		}
 
 		if ( 'preload' === $act && isset( $this->loader->modules['preloader'] ) ) {

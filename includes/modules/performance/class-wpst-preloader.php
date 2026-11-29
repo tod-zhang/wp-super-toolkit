@@ -82,6 +82,27 @@ class WPST_Preloader {
 	}
 
 	/**
+	 * Purge every cached page, then start the sitemap preload right away.
+	 *
+	 * Works on a site that has never preloaded before. The delayed re-warm that a full purge
+	 * normally schedules is cancelled so the sitemap is not queued twice.
+	 *
+	 * @return array{deleted: int, queued: int, sitemap: string}
+	 */
+	public function purge_and_preload(): array {
+		$deleted = $this->page_cache->purge_all( true );
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( 'wpst_cache_rewarm_sitemap' );
+		}
+		$res = $this->start_sitemap_preload();
+		return array(
+			'deleted' => $deleted,
+			'queued'  => (int) $res['queued'],
+			'sitemap' => (string) $res['sitemap'],
+		);
+	}
+
+	/**
 	 * Schedule the next preload batch unless one is already pending.
 	 *
 	 * @param int $delay Seconds from now.
