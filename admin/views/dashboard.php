@@ -126,7 +126,7 @@ $page_url = static function ( string $tab ) use ( $tabs ): string {
 $perf_page_cache_on = ! empty( $perf_settings['page_cache'] );
 $wp_cache_on        = ! empty( $cache_stats['wp_cache_defined'] );
 $dropin_on          = ! empty( $cache_stats['advanced_cache_active'] );
-$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'remove_dashicons', 'load_used_block_css', 'disable_jquery_migrate', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts' );
+$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'remove_dashicons', 'load_used_block_css', 'disable_jquery_migrate', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts', 'local_analytics' );
 $perf_on_count      = 0;
 foreach ( $perf_flags as $flag ) {
 	if ( ! empty( $perf_settings[ $flag ] ) ) {
@@ -966,6 +966,7 @@ $nav_sections = array(
 			<button type="button" class="wpst-tab" data-pane="files">文件优化</button>
 			<button type="button" class="wpst-tab" data-pane="media">媒体与 CWV</button>
 			<button type="button" class="wpst-tab" data-pane="preload">预加载与 CDN</button>
+			<button type="button" class="wpst-tab" data-pane="analytics">Google Analytics</button>
 			<button type="button" class="wpst-tab" data-pane="database">数据库</button>
 			<?php if ( isset( $loader->modules['page_cache'] ) ) : ?>
 			<button type="button" class="wpst-tab" data-pane="server">服务器规则</button>
@@ -1250,6 +1251,78 @@ $nav_sections = array(
 							<option value="reduce" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'reduce' ); ?>>降频（120 秒）</option>
 							<option value="disable" <?php selected( $perf_settings['heartbeat_frontend'] ?? '', 'disable' ); ?>>禁用</option>
 						</select>
+					</div>
+				</section>
+			</div>
+
+			<?php
+			$wpst_ga       = $loader->modules['local_analytics'] ?? null;
+			$wpst_ga_stats = null !== $wpst_ga ? $wpst_ga->get_stats() : null;
+			$wpst_ga_type  = (string) ( $perf_settings['ga_script_type'] ?? 'gtag' );
+			$wpst_ga_id    = (string) ( $perf_settings['ga_tracking_id'] ?? '' );
+			?>
+			<div class="wpst-pane" data-pane-group="perf" data-pane="analytics" hidden>
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>本地托管 Google Analytics</h2>
+						<p>由本插件输出 GA4 统计代码，脚本从本站加载：少一次连接 Google 的 DNS 查询，缓存时间由你的服务器 / CDN 决定，不再出现“未充分利用浏览器缓存”的提示。</p>
+					</div>
+					<?php $wpst_toggle_row( 'local_analytics', ! empty( $perf_settings['local_analytics'] ), '启用本地 Google Analytics', '如果主题或其他插件（如 Site Kit）已经添加了 GA 代码，请先移除，否则会重复统计。', '', '' ); ?>
+					<div data-wpst-depends="local_analytics" class="wpst-sub">
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-ga-id">跟踪 ID</label><span>GA4 媒体资源的衡量 ID，格式为 <code>G-XXXXXXXXXX</code>。</span>
+								<?php if ( '' !== $wpst_ga_id && ! preg_match( '/^G-[A-Z0-9]{4,20}$/', $wpst_ga_id ) ) : ?>
+									<span class="wpst-risk"><span aria-hidden="true">⚠</span> 跟踪 ID 格式无效，统计代码不会输出。</span>
+								<?php endif; ?>
+							</div>
+							<input type="text" id="wpst-ga-id" name="ga_tracking_id" class="wpst-input" placeholder="G-XXXXXXXXXX" spellcheck="false" autocomplete="off" value="<?php echo esc_attr( $wpst_ga_id ); ?>" />
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-ga-pos">代码位置</label><span>放在页脚可让统计脚本更晚加载。</span></div>
+							<select id="wpst-ga-pos" name="ga_position" class="wpst-input">
+								<option value="header" <?php selected( $perf_settings['ga_position'] ?? 'header', 'header' ); ?>>页头（默认）</option>
+								<option value="footer" <?php selected( $perf_settings['ga_position'] ?? 'header', 'footer' ); ?>>页脚</option>
+							</select>
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-ga-type">脚本类型</label>
+								<span data-wpst-show-when="ga_script_type=gtag">完整的 gtag.js（约 150 KB），支持 GA4 的全部功能（增强型衡量、事件、转化、Google Ads 关联等）。插件每天从 Google 下载一次最新版本到 <code>uploads/wpst-analytics/</code>；还没下载成功或下载失败时自动使用 Google 原地址。开启“延迟执行 JS”时它会等访客首次交互（或兜底超时）后才运行，需要立即统计可把 <code>wpst-analytics</code> 加入排除列表。</span>
+								<span data-wpst-show-when="ga_script_type=minimal">插件自带的约 2 KB 轻量脚本，只统计页面浏览、访客、会话和互动时长，不支持增强型衡量、自定义事件和转化。体积很小，不参与“延迟执行 JS”，没有交互就离开的访客也能统计到。</span>
+							</div>
+							<select id="wpst-ga-type" name="ga_script_type" class="wpst-input">
+								<option value="gtag" <?php selected( $wpst_ga_type, 'gtag' ); ?>>Google Analytics 4（gtag.js，默认）</option>
+								<option value="minimal" <?php selected( $wpst_ga_type, 'minimal' ); ?>>GA4 轻量版（约 2 KB）</option>
+							</select>
+						</div>
+						<?php $wpst_toggle_row( 'ga_track_admins', ! empty( $perf_settings['ga_track_admins'] ), '统计已登录的管理员', '默认关闭：管理员浏览前台时不输出统计代码，避免自己的访问混入数据。' ); ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><strong>IP 匿名化</strong><span>GA4 默认不记录也不存储访客 IP 地址，无需额外设置。</span></div>
+						</div>
+						<?php if ( is_array( $wpst_ga_stats ) && 'gtag' === $wpst_ga_type && ! empty( $perf_settings['local_analytics'] ) ) : ?>
+							<div class="wpst-row">
+								<div class="wpst-row-label">
+									<strong>本地 gtag.js</strong>
+									<span>
+										<?php
+										if ( $wpst_ga_stats['local'] ) {
+											echo esc_html( sprintf( '已下载（%s），更新于 %s，每天自动更新', size_format( $wpst_ga_stats['bytes'] ) ?: '0 B', wp_date( 'Y-m-d H:i', $wpst_ga_stats['mtime'] ) ) );
+										} else {
+											echo esc_html( '尚未下载，页面暂时使用 Google 原地址；保存设置后会在后台自动下载。' );
+										}
+										?>
+									</span>
+									<?php if ( '' !== $wpst_ga_stats['error'] ) : ?>
+										<span class="wpst-risk"><span aria-hidden="true">⚠</span> <?php echo esc_html( sprintf( '最近一次下载失败（%s）：%s', wp_date( 'Y-m-d H:i', $wpst_ga_stats['last_try'] ), $wpst_ga_stats['error'] ) ); ?></span>
+									<?php endif; ?>
+								</div>
+								<div>
+									<button type="button" class="wpst-btn wpst-cache-btn" data-act="ga_refresh"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>立即更新</button>
+									<?php if ( $wpst_ga_stats['local'] ) : ?>
+										<button type="button" class="wpst-btn wpst-cache-btn" data-act="ga_clear" data-confirm="删除本地 gtag.js？页面会暂时改回 Google 原地址，之后自动重新下载。">删除本地副本</button>
+									<?php endif; ?>
+								</div>
+							</div>
+						<?php endif; ?>
 					</div>
 				</section>
 			</div>

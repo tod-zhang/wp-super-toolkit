@@ -587,6 +587,7 @@ require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-imag
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloader.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-google-fonts.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-local-analytics.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
@@ -3238,6 +3239,65 @@ wpst_assert( -1 === $bl->filter_revisions_to_keep( -1 ), 'No revision cap config
 update_option( 'wpst_performance_settings', $bl_saved_perf );
 $bl_rules = array( '(.?.+?)/embed/?$' => 'index.php?pagename=$matches[1]&embed=true', '(.?.+?)/?$' => 'index.php?pagename=$matches[1]' );
 wpst_assert( array( '(.?.+?)/?$' => 'index.php?pagename=$matches[1]' ) === $bl->remove_embed_rewrites( $bl_rules ), 'oEmbed: /embed/ rewrite rules are removed, other rules kept' );
+
+echo "\n=== 17. Host Google Analytics Locally ===\n";
+$ga_dir = $tmp_env . '/wp-content/uploads/wpst-analytics';
+$ga_url = 'https://example.com/wp-content/uploads/wpst-analytics';
+$ga     = new WPST_Local_Analytics( null, $ga_dir, $ga_url );
+delete_option( WPST_Local_Analytics::OPTION );
+
+wpst_assert( 'G-AB12CD34EF' === WPST_Local_Analytics::normalize_id( ' g-ab12cd34ef ' ) && null === WPST_Local_Analytics::normalize_id( 'UA-12345-1' ) && null === WPST_Local_Analytics::normalize_id( 'G-"><script>' ), 'Tracking ID: GA4 G- IDs are upper-cased, anything else is rejected' );
+$ga_clean = WPST_Local_Analytics::sanitize( array( 'ga_tracking_id' => 'g-abc123', 'ga_position' => 'sidebar', 'ga_script_type' => 'evil', 'local_analytics' => 1, 'minify_html' => true ) );
+wpst_assert( 'G-ABC123' === $ga_clean['ga_tracking_id'] && 'header' === $ga_clean['ga_position'] && 'gtag' === $ga_clean['ga_script_type'] && true === $ga_clean['local_analytics'] && true === $ga_clean['minify_html'], 'Settings sanitizer whitelists position / script type and leaves other performance keys alone' );
+
+$ga->set_settings( array( 'local_analytics' => false, 'ga_tracking_id' => 'G-ABC123' ) );
+wpst_assert( '' === $ga->tracking_code(), 'Feature off: no tracking code' );
+$ga->set_settings( array( 'local_analytics' => true, 'ga_tracking_id' => 'nope' ) );
+wpst_assert( '' === $ga->tracking_code(), 'Invalid tracking ID: no tracking code' );
+
+$ga->set_settings( array( 'local_analytics' => true, 'ga_tracking_id' => 'G-ABC123', 'ga_track_admins' => true ) );
+$ga_code = $ga->tracking_code();
+wpst_assert( str_contains( $ga_code, 'src="https://www.googletagmanager.com/gtag/js?id=G-ABC123"' ) && str_contains( $ga_code, 'gtag("config","G-ABC123")' ), 'Before the first download the page falls back to Google\'s gtag.js URL' );
+
+$ga_body = '(function(){var data={};window.dataLayer=window.dataLayer||[];' . str_repeat( '/*gtag*/', 300 ) . '})();';
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => $ga_body ) );
+$ga_res = $ga->refresh();
+$ga_file = $ga_dir . '/gtag-gabc123.min.js';
+wpst_assert( $ga_res['ok'] && is_file( $ga_file ) && $ga_body === file_get_contents( $ga_file ), 'Refresh downloads gtag.js to uploads/wpst-analytics/*.min.js' );
+$ga_code = $ga->tracking_code();
+wpst_assert( str_contains( $ga_code, 'src="' . $ga_url . '/gtag-gabc123.min.js?id=G-ABC123&amp;ver=' ) && ! str_contains( $ga_code, 'googletagmanager.com' ) && str_contains( $ga_code, 'id="wpst-analytics-config"' ), 'With a local copy the tracking code loads gtag.js from this site' );
+
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => '<!DOCTYPE html><html>' . str_repeat( 'x', 2000 ) . '</html>' ) );
+$ga_res = $ga->refresh();
+wpst_assert( ! $ga_res['ok'] && $ga_body === file_get_contents( $ga_file ) && '' !== $ga->get_state()['error'], 'A bad response (HTML error page) is rejected and the previous local copy is kept' );
+$wpst_mock_http_queue = array( new WP_Error( 'http_request_failed', 'timeout' ) );
+wpst_assert( ! $ga->refresh()['ok'] && is_file( $ga_file ), 'A network failure keeps the previous local copy' );
+
+$ga->set_settings( array( 'local_analytics' => true, 'ga_tracking_id' => 'G-NEW999', 'ga_track_admins' => true ) );
+wpst_assert( str_contains( $ga->tracking_code(), 'googletagmanager.com/gtag/js?id=G-NEW999' ), 'Changing the ID falls back to Google until the new ID is downloaded' );
+$wpst_mock_http_queue = array( array( 'code' => 200, 'body' => $ga_body ) );
+$ga->refresh();
+wpst_assert( is_file( $ga_dir . '/gtag-gnew999.min.js' ) && ! is_file( $ga_file ), 'Downloading a new ID removes the copy of the old ID' );
+
+$ga->set_settings( array( 'local_analytics' => true, 'ga_tracking_id' => 'G-NEW999', 'ga_script_type' => 'minimal', 'ga_position' => 'footer', 'ga_track_admins' => true ) );
+$ga_min = $ga->tracking_code();
+wpst_assert( str_contains( $ga_min, 'includes/modules/performance/assets/wpst-ga4-minimal.min.js' ) && str_contains( $ga_min, 'data-ga-id="G-NEW999"' ) && str_contains( $ga_min, 'data-wpst-no-delay' ) && ! str_contains( $ga_min, 'gtag(' ), 'Minimal type: bundled ~2 KB script with the ID as a data attribute, kept out of Delay JS' );
+$ga_min_file = WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-ga4-minimal.min.js';
+wpst_assert( is_file( $ga_min_file ) && filesize( $ga_min_file ) < 4096 && str_contains( (string) file_get_contents( $ga_min_file ), 'google-analytics.com/g/collect' ), 'Minimal GA4 script ships with the plugin and stays under 4 KB' );
+wpst_assert( 'footer' === $ga->config()['position'], 'Footer position is honoured' );
+
+// Delay JS: both gtag tags are delayed together (or excluded together via the "wpst-analytics" keyword);
+// the minimal script is never delayed.
+$ga->set_settings( array( 'local_analytics' => true, 'ga_tracking_id' => 'G-NEW999', 'ga_track_admins' => true ) );
+$ga_page  = '<html><head>' . $ga->tracking_code() . '</head><body>x' . $ga_min . '</body></html>';
+$ga_opt   = new WPST_HTML_Optimizer( new WPST_Page_Cache(), null, null );
+$ga_delay = $ga_opt->optimize_js( $ga_page, array( 'delay_js' => true, 'delay_js_exclude' => 'jquery.min.js' ), 'https://example.com', ABSPATH );
+wpst_assert( 2 === substr_count( $ga_delay, '<script type="wpstlazyloadscript" id="wpst-analytics' ) && str_contains( $ga_delay, 'data-wpst-src="' . $ga_url . '/gtag-gnew999.min.js' ) && str_contains( $ga_delay, 'data-ga-id="G-NEW999"></script>' ) && ! str_contains( $ga_delay, 'type="wpstlazyloadscript" id="wpst-analytics" data-wpst-no-delay' ), 'Delay JS delays gtag.js and its config together, never the minimal script' );
+$ga_excl = $ga_opt->optimize_js( $ga_page, array( 'delay_js' => true, 'delay_js_exclude' => 'wpst-analytics' ), 'https://example.com', ABSPATH );
+wpst_assert( ! str_contains( $ga_excl, 'wpstlazyloadscript' ), 'Adding "wpst-analytics" to the Delay JS exclusions loads both gtag tags right away' );
+
+wpst_assert( $ga->clear() >= 1 && ! is_file( $ga_dir . '/gtag-gnew999.min.js' ) && array( 'id' => '', 'last_ok' => 0, 'last_try' => 0, 'error' => '', 'bytes' => 0 ) === $ga->get_state(), 'Clearing deletes the local gtag.js and the stored state' );
+$wpst_mock_http_queue = array();
 
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';

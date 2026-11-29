@@ -432,6 +432,16 @@ class WPST_Admin {
 			wp_send_json_error( array( 'message' => '插件文件不完整，请重新安装或更新本插件。' ), 500 );
 		}
 
+		if ( 'performance' === $group ) {
+			$ga_file = WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-local-analytics.php';
+			if ( ! class_exists( 'WPST_Local_Analytics', false ) && is_readable( $ga_file ) ) {
+				require_once $ga_file;
+			}
+			if ( class_exists( 'WPST_Local_Analytics', false ) ) {
+				$data = WPST_Local_Analytics::sanitize( $data );
+			}
+		}
+
 		if ( 'security' === $group ) {
 			$data = $this->sanitize_security_settings( $data );
 		} elseif ( 'seo' === $group ) {
@@ -494,6 +504,9 @@ class WPST_Admin {
 			$this->loader->modules['page_cache']->purge_all( true );
 			if ( isset( $this->loader->modules['db_cleaner'] ) ) {
 				$this->loader->modules['db_cleaner']->sync_cron_schedule();
+			}
+			if ( isset( $this->loader->modules['local_analytics'] ) ) {
+				$this->loader->modules['local_analytics']->sync_schedule();
 			}
 		}
 
@@ -945,6 +958,22 @@ class WPST_Admin {
 				wp_send_json_error( array( 'message' => sprintf( __( '已重新生成 %1$d 项，%2$d 项下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
 			}
 			wp_send_json_success( array( 'message' => sprintf( __( '已重新下载 %d 项 Google Fonts，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
+		}
+
+		if ( in_array( $act, array( 'ga_refresh', 'ga_clear' ), true ) ) {
+			if ( ! isset( $this->loader->modules['local_analytics'] ) ) {
+				wp_send_json_error( array( 'message' => __( '性能模块未启用。', 'wp-super-toolkit' ) ) );
+			}
+			$ga = $this->loader->modules['local_analytics'];
+			if ( 'ga_clear' === $act ) {
+				$ga->clear();
+				wp_send_json_success( array( 'message' => __( '已删除本地 gtag.js，页面暂时改用 Google 原地址，稍后自动重新下载。', 'wp-super-toolkit' ), 'reload' => true ) );
+			}
+			$res = $ga->refresh();
+			if ( ! $res['ok'] ) {
+				wp_send_json_error( array( 'message' => __( '下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ) . $res['message'] ) );
+			}
+			wp_send_json_success( array( 'message' => '' !== $res['message'] ? $res['message'] : sprintf( __( '已更新本地 gtag.js（%s）。', 'wp-super-toolkit' ), size_format( $res['bytes'] ) ), 'reload' => true ) );
 		}
 
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
