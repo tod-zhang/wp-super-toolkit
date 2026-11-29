@@ -2,7 +2,7 @@
 
 一款轻量、模块化、零云端依赖的 WordPress 多合一插件，专为替代多款常用重型插件而设计，并且对 **Code Snippets** 与 **Redirection** 实现了**原数据表直连 + REST API 路由与 JSON 格式完全兼容**，停用原插件即可实现零数据迁移无缝接管。
 
-## 八大核心模块
+## 九大核心模块
 
 1. **Code Snippets 代码片段引擎（100% 接口与数据表兼容）**
    - 直接读写原版 `wp_snippets`（及多站点 `ms_snippets`）数据表。
@@ -47,6 +47,14 @@
    - 默认开启（不影响访客）：隐藏 WordPress 版本号、模糊登录错误提示、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`。
    - 默认关闭（按需开启，后台带风险提示）：限制登录尝试次数（默认同一 IP 30 分钟内失败 10 次封锁 30 分钟，支持 IP/网段白名单、Cloudflare/反向代理 IP 来源与一键解锁）、防止用户名枚举（`?author=N`、REST `/wp/v2/users`、用户站点地图、oEmbed 作者）、停用 XML-RPC、`X-Frame-Options: SAMEORIGIN`、HSTS、管理员新 IP 登录邮件通知。
    - 安全响应头同样作用于静态缓存命中的页面。
+
+9. **基础 SEO（读写 Rank Math 原有数据，默认关闭）**
+   - 直接读写 `rank_math_title`、`rank_math_description`、`rank_math_robots`、`rank_math_canonical_url`、`rank_math_facebook_*`、`rank_math_twitter_*`、`rank_math_primary_category` 等文章与分类 meta，停用 Rank Math 后标题、描述与排名不受影响；卸载本插件也不会删除这些数据。
+   - 首次启用时自动导入 Rank Math 的设置（分隔符、各文章类型与分类的标题/描述模板、noindex 规则、社交 Meta、站长验证），导入只读不写。
+   - 输出 `<title>`、meta description、robots（走 `wp_robots`，不重复）、Canonical、Open Graph、Twitter Card、10 个搜索引擎的站长验证（Google、Bing、百度、Yandex、360、搜狗、神马、Naver、Pinterest、Norton）与自定义 meta 标签。
+   - 文章编辑页「SEO」框（SERP 预览、主分类、robots、Canonical、社交分享），分类与标签编辑页同样可填写；主分类用于固定链接中的 `%category%`。
+   - 兼容 `POST /wp-json/rankmath/v1/updateMeta`（`objectID`、`objectType`、`meta`），发布脚本无需修改；只接受 rank_math_* 白名单字段，空值表示删除并回到模板。另提供只读 REST 字段 `wpst_seo`。
+   - 检测到 Rank Math、Yoast、AIOSEO、SEOPress 或 The SEO Framework 启用时自动暂停；后台「切换前检查」可在 Rank Math 仍启用时对比现有网页与本模块的输出，并扫描本模块不支持的变量。
 
 ## 旧站平滑切换指南（零迁移）
 

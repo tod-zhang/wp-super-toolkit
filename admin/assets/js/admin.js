@@ -1103,4 +1103,57 @@
 			});
 		});
 	}
+	const seoImport = document.getElementById('wpst-seo-import');
+	if (seoImport) {
+		seoImport.addEventListener('click', async function () {
+			await withBusy(seoImport, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'import' });
+					toast(res.message || '已导入');
+					if (res.reload) setTimeout(function () { window.location.reload(); }, 800);
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
+
+	const seoCompare = document.getElementById('wpst-seo-compare');
+	const seoResult = document.getElementById('wpst-seo-compare-result');
+	if (seoCompare && seoResult) {
+		seoCompare.addEventListener('click', async function () {
+			await withBusy(seoCompare, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'compare' });
+					const rows = res.rows || [];
+					let html = '';
+					if (!rows.length) {
+						html += '<p class="wpst-log">没有找到已发布的文章。</p>';
+					} else {
+						const same = rows.filter(function (r) { return r.same; }).length;
+						html += '<p class="wpst-log">' + same + ' / ' + rows.length + ' 篇完全一致。</p>';
+						html += '<div class="wpst-table-wrap"><table class="wpst-table"><thead><tr><th>文章</th><th>现在网页上</th><th>本模块输出</th><th>结果</th></tr></thead><tbody>';
+						rows.forEach(function (r) {
+							const state = !r.fetched ? '无法抓取' : (r.same ? '一致' : '不同');
+							html += '<tr><td><a class="wpst-link" target="_blank" rel="noopener" href="' + escapeHtml(r.url) + '">' + escapeHtml(r.post) + '</a></td>'
+								+ '<td><strong>' + escapeHtml(r.live_title) + '</strong><br><small>' + escapeHtml(r.live_desc) + '</small></td>'
+								+ '<td><strong>' + escapeHtml(r.our_title) + '</strong><br><small>' + escapeHtml(r.our_desc) + '</small></td>'
+								+ '<td>' + escapeHtml(state) + '</td></tr>';
+						});
+						html += '</tbody></table></div>';
+					}
+					const vars = Object.keys(res.unsupported || {});
+					if (vars.length) {
+						html += '<div class="wpst-alert is-warning" role="status"><span>以下变量本模块不支持，输出时会被去掉：'
+							+ vars.map(function (v) { return escapeHtml(v) + '（' + res.unsupported[v] + ' 处）'; }).join('，') + '</span></div>';
+					} else {
+						html += '<p class="wpst-log">没有发现不支持的变量。</p>';
+					}
+					seoResult.innerHTML = html;
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
 })();

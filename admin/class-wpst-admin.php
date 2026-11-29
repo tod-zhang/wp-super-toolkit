@@ -48,6 +48,7 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
 		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
 		add_action( 'wp_ajax_wpst_security_action', array( $this, 'ajax_security_action' ) );
+		add_action( 'wp_ajax_wpst_seo_action', array( $this, 'ajax_seo_action' ) );
 	}
 
 	/**
@@ -75,6 +76,7 @@ class WPST_Admin {
 			'wp-super-toolkit-performance' => __( '性能与缓存', 'wp-super-toolkit' ),
 			'wp-super-toolkit-antispam'    => __( '反垃圾评论', 'wp-super-toolkit' ),
 			'wp-super-toolkit-security'    => __( '安全防护', 'wp-super-toolkit' ),
+			'wp-super-toolkit-seo'         => __( '基础 SEO', 'wp-super-toolkit' ),
 			'wp-super-toolkit-settings'    => __( '设置与更新', 'wp-super-toolkit' ),
 		);
 
@@ -204,6 +206,7 @@ class WPST_Admin {
 			'wp-super-toolkit-performance' => 'performance',
 			'wp-super-toolkit-antispam'    => 'antispam',
 			'wp-super-toolkit-security'    => 'security',
+			'wp-super-toolkit-seo'         => 'seo',
 			'wp-super-toolkit-settings'    => 'settings',
 		);
 		return $map[ $page ] ?? 'overview';
@@ -246,6 +249,13 @@ class WPST_Admin {
 		$sec_settings  = null !== $sec_module ? $sec_module->get_settings() : array_merge( WPST_Security::defaults(), (array) get_option( WPST_Security::OPTION, array() ) );
 		$sec_lockouts  = null !== $sec_module ? $sec_module->get_lockouts() : array();
 		$sec_client_ip = null !== $sec_module ? $sec_module->get_client_ip() : (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
+
+		if ( ! class_exists( 'WPST_SEO' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+		}
+		$seo_module   = $loader->modules['seo'] ?? new WPST_SEO();
+		$seo_settings = $seo_module->get_settings();
+		$seo_conflict = (string) ( $loader->conflicts['seo'] ?? '' );
 
 		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
 		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
@@ -293,6 +303,7 @@ class WPST_Admin {
 			'performance'   => 'wpst_performance_settings',
 			'antispam'      => 'wpst_antispam_settings',
 			'security'      => 'wpst_security_settings',
+			'seo'           => 'wpst_seo_settings',
 		);
 
 		if ( ! isset( $option_map[ $group ] ) ) {
@@ -301,6 +312,8 @@ class WPST_Admin {
 
 		if ( 'security' === $group ) {
 			$data = $this->sanitize_security_settings( $data );
+		} elseif ( 'seo' === $group ) {
+			$data = $this->sanitize_seo_settings( $data );
 		}
 
 		$opt_name = $option_map[ $group ];
@@ -375,6 +388,168 @@ class WPST_Admin {
 			$data['login_limit_whitelist'] = implode( "\n", array_unique( $lines ) );
 		}
 		return $data;
+	}
+
+	/**
+	 * Whitelist and clean SEO settings before saving.
+	 *
+	 * @param array $data Raw settings from the form.
+	 * @return array
+	 */
+	private function sanitize_seo_settings( array $data ): array {
+		if ( ! class_exists( 'WPST_SEO' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+		}
+		$known = array_merge( WPST_SEO::defaults(), WPST_SEO::template_defaults() );
+		foreach ( array_keys( WPST_SEO::VERIFY ) as $v ) {
+			$known[ 'verify_' . $v ] = '';
+		}
+		$out = array();
+		foreach ( $data as $key => $value ) {
+			$key = (string) $key;
+			if ( ! array_key_exists( $key, $known ) || 'imported_at' === $key ) {
+				continue;
+			}
+			if ( is_bool( $known[ $key ] ) ) {
+				$out[ $key ] = (bool) $value;
+			} elseif ( 'og_default_image' === $key || 'facebook_url' === $key || 'facebook_author' === $key ) {
+				$out[ $key ] = esc_url_raw( trim( (string) $value ) );
+			} elseif ( 'social_profiles' === $key ) {
+				$lines       = preg_split( '/\r\n|\r|\n/', (string) $value ) ?: array();
+				$out[ $key ] = implode( "\n", array_filter( array_map( static fn( $l ) => esc_url_raw( trim( (string) $l ) ), $lines ) ) );
+			} elseif ( 'verify_custom' === $key ) {
+				$out[ $key ] = implode( "\n", WPST_SEO::custom_verification_tags( (string) $value ) );
+			} elseif ( 0 === strpos( $key, 'verify_' ) ) {
+				$out[ $key ] = WPST_SEO::extract_verification( (string) $value );
+			} elseif ( 'twitter_card_type' === $key ) {
+				$out[ $key ] = 'summary' === $value ? 'summary' : 'summary_large_image';
+			} elseif ( 'separator' === $key ) {
+				$out[ $key ] = mb_substr( sanitize_text_field( (string) $value ), 0, 5 );
+			} else {
+				$out[ $key ] = sanitize_text_field( (string) $value );
+			}
+		}
+		if ( isset( $this->loader->modules['seo'] ) ) {
+			$this->loader->modules['seo']->flush_settings();
+		}
+		return $out;
+	}
+
+	/**
+	 * AJAX: SEO actions (import from Rank Math, title comparison).
+	 *
+	 * @return void
+	 */
+	public function ajax_seo_action(): void {
+		$this->verify_ajax();
+		if ( ! class_exists( 'WPST_SEO' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+		}
+		$seo = $this->loader->modules['seo'] ?? new WPST_SEO();
+		$op  = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
+
+		if ( 'import' === $op ) {
+			if ( ! WPST_SEO::rank_math_options_exist() ) {
+				wp_send_json_error( array( 'message' => __( '数据库里没有找到 Rank Math 的设置。', 'wp-super-toolkit' ) ) );
+			}
+			$n = $seo->import_from_rank_math();
+			wp_send_json_success( array( 'message' => sprintf( __( '已从 Rank Math 导入 %d 项设置。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+		}
+
+		if ( 'compare' === $op ) {
+			wp_send_json_success( $this->seo_compare( $seo ) );
+		}
+
+		wp_send_json_error( array( 'message' => __( '未知的操作。', 'wp-super-toolkit' ) ) );
+	}
+
+	/**
+	 * Compare the live <title>/description of recent posts with what this module would output,
+	 * and list stored titles that use variables this module does not support.
+	 *
+	 * @param WPST_SEO $seo Engine.
+	 * @return array<string, mixed>
+	 */
+	private function seo_compare( WPST_SEO $seo ): array {
+		$posts = get_posts(
+			array(
+				'post_type'      => array_keys( WPST_SEO::public_post_types() ),
+				'post_status'    => 'publish',
+				'posts_per_page' => 8,
+				'orderby'        => 'rand',
+				'has_password'   => false,
+			)
+		);
+		$rows = array();
+		foreach ( $posts as $post ) {
+			$ours = $seo->resolve_post( $post );
+			$url  = (string) get_permalink( $post );
+			$live = array( 'title' => '', 'description' => '' );
+			$res  = wp_remote_get( add_query_arg( 'wpst_nocache', (string) time(), $url ), array( 'timeout' => 10, 'redirection' => 3, 'sslverify' => false ) );
+			if ( ! is_wp_error( $res ) ) {
+				$live = self::parse_head( (string) wp_remote_retrieve_body( $res ) );
+			}
+			$rows[] = array(
+				'post'       => (string) $post->post_title,
+				'url'        => $url,
+				'live_title' => $live['title'],
+				'our_title'  => (string) $ours['title'],
+				'live_desc'  => $live['description'],
+				'our_desc'   => (string) $ours['description'],
+				'same'       => '' !== $live['title'] && self::norm( $live['title'] ) === self::norm( (string) $ours['title'] ) && self::norm( $live['description'] ) === self::norm( (string) $ours['description'] ),
+				'fetched'    => '' !== $live['title'],
+			);
+		}
+
+		global $wpdb;
+		$unsupported = array();
+		$found       = $wpdb->get_results( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ('rank_math_title','rank_math_description') AND meta_value LIKE '%\\%%' LIMIT 2000", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		foreach ( (array) $found as $row ) {
+			foreach ( WPST_SEO::unsupported_vars( (string) $row['meta_value'] ) as $var ) {
+				$unsupported[ $var ] = ( $unsupported[ $var ] ?? 0 ) + 1;
+			}
+		}
+		$settings = $seo->get_settings();
+		foreach ( $settings as $k => $v ) {
+			if ( is_string( $v ) && ( 0 === strpos( (string) $k, 'title_' ) || 0 === strpos( (string) $k, 'desc_' ) ) ) {
+				foreach ( WPST_SEO::unsupported_vars( $v ) as $var ) {
+					$unsupported[ $var ] = ( $unsupported[ $var ] ?? 0 ) + 1;
+				}
+			}
+		}
+
+		return array(
+			'rows'        => $rows,
+			'unsupported' => $unsupported,
+		);
+	}
+
+	/**
+	 * Extract <title> and meta description from an HTML document.
+	 *
+	 * @param string $html HTML.
+	 * @return array{title: string, description: string}
+	 */
+	public static function parse_head( string $html ): array {
+		$title = '';
+		$desc  = '';
+		if ( preg_match( '#<title[^>]*>(.*?)</title>#is', $html, $m ) ) {
+			$title = trim( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		if ( preg_match( '#<meta\s+[^>]*name=["\']description["\'][^>]*>#i', $html, $m ) && preg_match( '#content=["\']([^"\']*)["\']#i', $m[0], $c ) ) {
+			$desc = trim( html_entity_decode( $c[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		return array( 'title' => $title, 'description' => $desc );
+	}
+
+	/**
+	 * Normalize text for comparison.
+	 *
+	 * @param string $s Text.
+	 * @return string
+	 */
+	private static function norm( string $s ): string {
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $s, ENT_QUOTES, 'UTF-8' ) ) );
 	}
 
 	/**
