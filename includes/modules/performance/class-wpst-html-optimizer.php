@@ -157,6 +157,24 @@ class WPST_HTML_Optimizer {
 			return $html;
 		}
 
+		// This runs while PHP shuts the request down: an uncaught error here would turn a fully
+		// rendered page into an HTTP 500, so any failure serves the untouched HTML instead.
+		try {
+			return $this->process_buffer_unsafe( $html );
+		} catch ( \Throwable $e ) {
+			error_log( '[WP Super Toolkit] page buffer: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+			return $html;
+		}
+	}
+
+	/**
+	 * Optimize and cache the buffered page.
+	 *
+	 * @param string $html Raw HTML output.
+	 * @return string
+	 */
+	private function process_buffer_unsafe( string $html ): string {
+
 		// Logged-in users never get cached pages, so skip the CPU-heavy CSS/JS/minify stages for them
 		// (also avoids breaking the admin bar and front-end editors with deferred/delayed scripts).
 		$light     = function_exists( 'is_user_logged_in' ) && is_user_logged_in();

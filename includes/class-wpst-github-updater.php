@@ -38,6 +38,35 @@ class WPST_GitHub_Updater {
 	public const CACHE_TTL = 3600;
 
 	/**
+	 * Option holding the last automatic update attempt, its result and the failure back-off.
+	 */
+	public const STATE_OPTION = 'wpst_update_state';
+
+	/**
+	 * A release must be this old before it is installed automatically, so a burst of quick
+	 * follow-up releases is installed once (the last one) instead of one update per release.
+	 */
+	public const SETTLE_SECONDS = 3600;
+
+	/**
+	 * Minimum gap between two automatic update attempts of this plugin.
+	 */
+	public const MIN_ATTEMPT_GAP = 3 * 3600;
+
+	/**
+	 * An attempt still marked "in progress" after this long was cut off (PHP killed, timeout).
+	 */
+	public const STALE_ATTEMPT = 1800;
+
+	/**
+	 * Wait after the 1st, 2nd and 3rd+ consecutive failed automatic update.
+	 *
+	 * @var array<int, int>
+	 */
+	public const FAILURE_BACKOFF = array( 6 * 3600, 24 * 3600, 72 * 3600 );
+
+
+	/**
 	 * Plugin directory slug.
 	 *
 	 * @var string
@@ -65,7 +94,13 @@ class WPST_GitHub_Updater {
 		add_filter( 'plugin_action_links_' . WPST_PLUGIN_BASENAME, array( $this, 'add_plugin_action_links' ) );
 		add_action( 'admin_init', array( $this, 'handle_manual_check_query' ) );
 		add_action( self::CRON_HOOK, array( $this, 'run_hourly_check' ) );
+		add_filter( 'auto_update_plugin', array( $this, 'filter_auto_update' ), 20, 2 );
+		add_filter( 'upgrader_pre_install', array( $this, 'mark_attempt_started' ), 10, 2 );
+		add_filter( 'upgrader_install_package_result', array( $this, 'record_install_result' ), 10, 2 );
+		add_action( 'automatic_updates_complete', array( $this, 'record_automatic_results' ) );
+		add_action( 'admin_notices', array( $this, 'render_failure_notice' ) );
 
+		$this->reconcile_state();
 		$this->maybe_enable_auto_update_by_default();
 		$this->schedule_hourly_check();
 	}
@@ -146,6 +181,9 @@ class WPST_GitHub_Updater {
 		if ( null === $release || empty( $release['version'] ) || ! version_compare( (string) $release['version'], WPST_VERSION, '>' ) ) {
 			return false;
 		}
+		if ( '' !== $this->auto_update_block_reason( (string) $release['version'], $release ) ) {
+			return false;
+		}
 
 		if ( function_exists( 'delete_site_transient' ) ) {
 			delete_site_transient( 'update_plugins' );
@@ -159,6 +197,282 @@ class WPST_GitHub_Updater {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Read the stored update state with defaults.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function get_state(): array {
+		$state = get_option( self::STATE_OPTION, array() );
+		return array_merge(
+			array(
+				'in_progress'     => false,
+				'attempt_at'      => 0,
+				'attempt_version' => '',
+				'failures'        => 0,
+				'failed_at'       => 0,
+				'failed_version'  => '',
+				'last_error'      => '',
+				'success_at'      => 0,
+			),
+			is_array( $state ) ? $state : array()
+		);
+	}
+
+	/**
+	 * Save the update state.
+	 *
+	 * @param array<string, mixed> $state State.
+	 * @return void
+	 */
+	private function save_state( array $state ): void {
+		update_option( self::STATE_OPTION, $state );
+	}
+
+	/**
+	 * Per request: notice that an update finished (this code is the new version) or was cut off.
+	 *
+	 * @return void
+	 */
+	public function reconcile_state(): void {
+		$state = $this->get_state();
+		if ( ! empty( $state['in_progress'] ) && '' !== $state['attempt_version'] && version_compare( WPST_VERSION, (string) $state['attempt_version'], '>=' ) ) {
+			$this->save_state( array_merge( $state, array( 'in_progress' => false, 'failures' => 0, 'last_error' => '', 'success_at' => time() ) ) );
+			return;
+		}
+		if ( ! empty( $state['in_progress'] ) && time() - (int) $state['attempt_at'] > self::STALE_ATTEMPT ) {
+			$this->record_failure( (string) $state['attempt_version'], __( '更新过程中途中断（PHP 进程被终止或超时），WordPress 可能已还原旧版本。', 'wp-super-toolkit' ) );
+			return;
+		}
+		if ( (int) $state['failures'] > 0 && '' !== $state['failed_version'] && version_compare( WPST_VERSION, (string) $state['failed_version'], '>=' ) ) {
+			// Updated some other way (manually, by the host): the failure no longer applies.
+			$this->save_state( array_merge( $state, array( 'failures' => 0, 'last_error' => '' ) ) );
+		}
+	}
+
+	/**
+	 * Why an automatic update to $version may not run right now ('' when it may).
+	 *
+	 * @param string                    $version Target version.
+	 * @param array<string, mixed>|null $release Release data (for its publish time), fetched from cache when null.
+	 * @return string
+	 */
+	public function auto_update_block_reason( string $version, ?array $release = null ): string {
+		$now   = time();
+		$state = $this->get_state();
+
+		if ( ! empty( $state['in_progress'] ) && $now - (int) $state['attempt_at'] <= self::STALE_ATTEMPT ) {
+			return 'in_progress';
+		}
+		if ( (int) $state['failures'] > 0 && $now < $this->next_retry_at( $state ) ) {
+			return 'backoff';
+		}
+		if ( (int) $state['attempt_at'] > 0 && $now - (int) $state['attempt_at'] < self::MIN_ATTEMPT_GAP ) {
+			return 'too_soon';
+		}
+
+		$release = $release ?? $this->fetch_latest_release( false );
+		if ( is_array( $release ) && (string) ( $release['version'] ?? '' ) === $version && ! empty( $release['published_at'] ) ) {
+			$published = strtotime( (string) $release['published_at'] );
+			if ( false !== $published && $now - $published < self::SETTLE_SECONDS ) {
+				return 'settling';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * When the next automatic attempt is allowed after the recorded failures.
+	 *
+	 * @param array<string, mixed> $state Update state.
+	 * @return int Unix time.
+	 */
+	public function next_retry_at( array $state ): int {
+		$n = (int) $state['failures'];
+		if ( $n <= 0 ) {
+			return 0;
+		}
+		$steps = self::FAILURE_BACKOFF;
+		return (int) $state['failed_at'] + $steps[ min( $n, count( $steps ) ) - 1 ];
+	}
+
+	/**
+	 * Core `auto_update_plugin` filter: hold back this plugin's automatic update during back-off,
+	 * right after another attempt, or while the newest release is only minutes old.
+	 * Manual updates from the Plugins screen are never blocked.
+	 *
+	 * @param mixed  $update Whether to update.
+	 * @param object $item   Update offer.
+	 * @return mixed
+	 */
+	public function filter_auto_update( $update, $item ) {
+		if ( true !== $update || ! is_object( $item ) || ( $item->plugin ?? '' ) !== WPST_PLUGIN_BASENAME ) {
+			return $update;
+		}
+		return '' === $this->auto_update_block_reason( (string) ( $item->new_version ?? '' ) ) ? $update : false;
+	}
+
+	/**
+	 * Remember that an install of this plugin is starting (cleared on the result or on the next load).
+	 *
+	 * @param mixed                $return     Pass-through.
+	 * @param array<string, mixed> $hook_extra Upgrade context.
+	 * @return mixed
+	 */
+	public function mark_attempt_started( $return, $hook_extra = array() ) {
+		if ( ! is_array( $hook_extra ) || ( $hook_extra['plugin'] ?? '' ) !== WPST_PLUGIN_BASENAME ) {
+			return $return;
+		}
+		$target = '';
+		$plugins = function_exists( 'get_site_transient' ) ? get_site_transient( 'update_plugins' ) : null;
+		if ( is_object( $plugins ) && isset( $plugins->response[ WPST_PLUGIN_BASENAME ]->new_version ) ) {
+			$target = (string) $plugins->response[ WPST_PLUGIN_BASENAME ]->new_version;
+		}
+		$this->save_state( array_merge( $this->get_state(), array( 'in_progress' => true, 'attempt_at' => time(), 'attempt_version' => $target ) ) );
+		return $return;
+	}
+
+	/**
+	 * Record a failed install of this plugin (manual or automatic).
+	 *
+	 * @param mixed                $result     Install result (array or WP_Error).
+	 * @param array<string, mixed> $hook_extra Upgrade context.
+	 * @return mixed
+	 */
+	public function record_install_result( $result, $hook_extra = array() ) {
+		if ( ! is_array( $hook_extra ) || ( $hook_extra['plugin'] ?? '' ) !== WPST_PLUGIN_BASENAME ) {
+			return $result;
+		}
+		$state = $this->get_state();
+		if ( is_wp_error( $result ) ) {
+			$this->record_failure( (string) $state['attempt_version'], self::error_text( $result ) );
+		} elseif ( ! empty( $state['in_progress'] ) ) {
+			// Files are in place. Core may still roll back after its fatal-error check; that is
+			// reported through `automatic_updates_complete`, and the next load reconciles the version.
+			$this->save_state( array_merge( $state, array( 'in_progress' => false ) ) );
+		}
+		return $result;
+	}
+
+	/**
+	 * After core's automatic update run: record this plugin's outcome, including core's
+	 * fatal-error rollback, which happens after the files were installed.
+	 *
+	 * @param array<string, mixed> $results Results by type.
+	 * @return void
+	 */
+	public function record_automatic_results( $results ): void {
+		foreach ( (array) ( $results['plugin'] ?? array() ) as $row ) {
+			$item = is_object( $row ) ? ( $row->item ?? null ) : null;
+			if ( ! is_object( $item ) || ( $item->plugin ?? '' ) !== WPST_PLUGIN_BASENAME ) {
+				continue;
+			}
+			$version = (string) ( $item->new_version ?? '' );
+			if ( true === $row->result || ( is_array( $row->result ) && ! empty( $row->result ) ) ) {
+				$state = $this->get_state();
+				$this->save_state( array_merge( $state, array( 'in_progress' => false, 'failures' => 0, 'last_error' => '', 'success_at' => time() ) ) );
+				continue;
+			}
+			$message = is_wp_error( $row->result ) ? self::error_text( $row->result ) : '';
+			if ( '' === $message && ! empty( $row->messages ) ) {
+				$message = implode( ' ', array_slice( array_map( 'strval', (array) $row->messages ), -3 ) );
+			}
+			$this->record_failure( $version, '' !== $message ? $message : __( '未知错误', 'wp-super-toolkit' ) );
+		}
+	}
+
+	/**
+	 * Store a failure, start the back-off and write it to the PHP error log.
+	 *
+	 * @param string $version Target version.
+	 * @param string $message Error text.
+	 * @return void
+	 */
+	public function record_failure( string $version, string $message ): void {
+		$state = $this->get_state();
+		// Core can report one attempt twice (install result, then the auto-update summary): count it once.
+		$again = (int) $state['attempt_at'] > 0 && (int) ( $state['counted_attempt'] ?? 0 ) === (int) $state['attempt_at'];
+		if ( (int) $state['attempt_at'] <= 0 ) {
+			$state['attempt_at'] = time();
+		}
+		$state['counted_attempt'] = (int) $state['attempt_at'];
+
+		$state['in_progress']    = false;
+		$state['failed_at']      = time();
+		$state['failed_version'] = '' !== $version ? $version : (string) $state['failed_version'];
+		$state['last_error']     = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $message ) : strip_tags( $message );
+		if ( ! $again ) {
+			$state['failures'] = (int) $state['failures'] + 1;
+		}
+		$this->save_state( $state );
+
+		if ( ! $again ) {
+			error_log( sprintf( '[WP Super Toolkit] Update %s -> %s failed (%d in a row): %s', WPST_VERSION, '' !== $version ? $version : '?', (int) $state['failures'], $state['last_error'] ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+		}
+	}
+
+	/**
+	 * Flatten a WP_Error into one line.
+	 *
+	 * @param WP_Error $error Error.
+	 * @return string
+	 */
+	private static function error_text( $error ): string {
+		$parts = array();
+		if ( method_exists( $error, 'get_error_codes' ) ) {
+			foreach ( $error->get_error_codes() as $code ) {
+				foreach ( $error->get_error_messages( $code ) as $msg ) {
+					$parts[] = $msg . ' [' . $code . ']';
+				}
+			}
+		}
+		if ( empty( $parts ) ) {
+			$parts[] = $error->get_error_message() . ' [' . $error->get_error_code() . ']';
+		}
+		return implode( '; ', $parts );
+	}
+
+	/**
+	 * Admin notice on the Plugins, Updates and plugin pages while an update failure is on record.
+	 *
+	 * @return void
+	 */
+	public function render_failure_notice(): void {
+		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'update_plugins' ) ) {
+			return;
+		}
+		$pagenow = (string) ( $GLOBALS['pagenow'] ?? '' );
+		$page    = sanitize_key( (string) ( $_GET['page'] ?? '' ) );
+		if ( ! in_array( $pagenow, array( 'plugins.php', 'update-core.php' ), true ) && ! str_starts_with( $page, 'wp-super-toolkit' ) ) {
+			return;
+		}
+		echo $this->get_failure_notice_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside.
+	}
+
+	/**
+	 * Notice markup for the last failed update ('' when none is on record).
+	 *
+	 * @return string
+	 */
+	public function get_failure_notice_html(): string {
+		$state = $this->get_state();
+		if ( (int) $state['failures'] <= 0 ) {
+			return '';
+		}
+		$fmt  = static fn( int $t ): string => function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', $t ) : gmdate( 'Y-m-d H:i', $t ) . ' UTC';
+		$text = sprintf(
+			/* translators: 1: version, 2: time, 3: count, 4: error, 5: next try */
+			__( '自动更新到 %1$s 失败（%2$s，连续 %3$d 次）：%4$s。当前仍在运行 %6$s；下次自动尝试不早于 %5$s，也可以在「插件」页手动更新。', 'wp-super-toolkit' ),
+			'' !== $state['failed_version'] ? (string) $state['failed_version'] : '?',
+			$fmt( (int) $state['failed_at'] ),
+			(int) $state['failures'],
+			'' !== $state['last_error'] ? (string) $state['last_error'] : __( '未知错误', 'wp-super-toolkit' ),
+			$fmt( $this->next_retry_at( $state ) ),
+			WPST_VERSION
+		);
+		return '<div class="notice notice-warning"><p><strong>WP Super Toolkit：</strong>' . esc_html( $text ) . '</p></div>';
 	}
 
 	/**

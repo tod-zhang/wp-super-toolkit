@@ -260,14 +260,82 @@ class WPST_Admin {
 		$seo_settings = $seo_module->get_settings();
 		$seo_conflict = (string) ( $loader->conflicts['seo'] ?? '' );
 
-		$img_caps      = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->engine->get_capabilities() : ( new WPST_Image_Engine() )->get_capabilities();
-		$img_stats     = isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array();
-		$img_bulk_running = isset( $loader->modules['image_optimizer'] ) && $loader->modules['image_optimizer']->is_bulk_running();
-		$missing_thumb = isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->count_missing_thumbnails() : 0;
-		$cache_stats   = isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_cache_stats() : array();
-		$db_counts     = isset( $loader->modules['db_cleaner'] ) ? $loader->modules['db_cleaner']->get_counts() : array();
+		// Each status figure is computed on its own: a disabled module or one failing query must not take
+		// down every plugin page (which would also lock the site out of the module switches).
+		$wpst_block_errors = array();
+		$img_caps          = $this->safe_block(
+			$wpst_block_errors,
+			'图片引擎检测',
+			static function () use ( $loader ): array {
+				if ( isset( $loader->modules['image_optimizer'] ) ) {
+					return $loader->modules['image_optimizer']->engine->get_capabilities();
+				}
+				// The image optimizer files are only loaded while that module is on.
+				if ( ! class_exists( 'WPST_Image_Analyzer' ) ) {
+					require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-analyzer.php';
+				}
+				if ( ! class_exists( 'WPST_Image_Engine' ) ) {
+					require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-engine.php';
+				}
+				return ( new WPST_Image_Engine() )->get_capabilities();
+			},
+			array()
+		);
+		$img_stats        = $this->safe_block( $wpst_block_errors, '图片统计', static fn() => isset( $loader->modules['image_optimizer'] ) ? $loader->modules['image_optimizer']->get_library_stats() : array(), array() );
+		$img_bulk_running = (bool) $this->safe_block( $wpst_block_errors, '批量优化状态', static fn() => isset( $loader->modules['image_optimizer'] ) && $loader->modules['image_optimizer']->is_bulk_running(), false );
+		$missing_thumb    = (int) $this->safe_block( $wpst_block_errors, '缺少特色图统计', static fn() => isset( $loader->modules['auto_featured_image'] ) ? $loader->modules['auto_featured_image']->count_missing_thumbnails() : 0, 0 );
+		$cache_stats      = $this->safe_block( $wpst_block_errors, '页面缓存统计', static fn() => isset( $loader->modules['page_cache'] ) ? $loader->modules['page_cache']->get_cache_stats() : array(), array() );
+		$db_counts        = $this->safe_block( $wpst_block_errors, '数据库清理统计', static fn() => isset( $loader->modules['db_cleaner'] ) ? $loader->modules['db_cleaner']->get_counts() : array(), array() );
 
-		require WPST_PLUGIN_DIR . 'admin/views/dashboard.php';
+		// The Performance page links to the Cloudflare token template even while the module is off.
+		if ( ! class_exists( 'WPST_Cloudflare_Cache' ) ) {
+			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-cloudflare.php';
+		}
+
+		foreach ( $wpst_block_errors as $label => $message ) {
+			echo '<div class="notice notice-error"><p><strong>WP Super Toolkit：</strong>' . esc_html( sprintf( '「%s」读取失败，该部分数据暂不显示：%s', $label, $message ) ) . '</p></div>';
+		}
+
+		// Render into a buffer so an error inside the page shows a message instead of a blank critical-error screen.
+		ob_start();
+		try {
+			require WPST_PLUGIN_DIR . 'admin/views/dashboard.php';
+			echo ob_get_clean(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- view escapes its own output.
+		} catch ( \Throwable $e ) {
+			ob_end_clean();
+			$this->log_throwable( 'render_page', $e );
+			echo '<div class="wrap"><div class="notice notice-error"><p><strong>WP Super Toolkit：</strong>' . esc_html( sprintf( '此页面渲染出错（%s，%s:%d）。其他页面与前台不受影响；请把这条信息发给开发者。', $e->getMessage(), basename( $e->getFile() ), $e->getLine() ) ) . '</p></div></div>';
+		}
+	}
+
+	/**
+	 * Run one dashboard status computation; on any error record it and return the fallback.
+	 *
+	 * @param array<string, string> $errors   Collected errors, keyed by block label.
+	 * @param string                $label    Human-readable block name.
+	 * @param callable              $fn       Computation.
+	 * @param mixed                 $fallback Value used when the computation fails.
+	 * @return mixed
+	 */
+	private function safe_block( array &$errors, string $label, callable $fn, $fallback ) {
+		try {
+			return $fn();
+		} catch ( \Throwable $e ) {
+			$this->log_throwable( $label, $e );
+			$errors[ $label ] = $e->getMessage();
+			return $fallback;
+		}
+	}
+
+	/**
+	 * Write a caught error to the PHP error log.
+	 *
+	 * @param string     $context Where it happened.
+	 * @param \Throwable $e       The error.
+	 * @return void
+	 */
+	private function log_throwable( string $context, \Throwable $e ): void {
+		error_log( sprintf( '[WP Super Toolkit] %s: %s in %s:%d', $context, $e->getMessage(), $e->getFile(), $e->getLine() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
 	}
 
 	/**

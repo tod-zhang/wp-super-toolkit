@@ -498,6 +498,75 @@ function parse_blocks( string $content ): array {
 	return $blocks;
 }
 
+/**
+ * Render every plugin admin page with all modules switched off; returns page => problem ('' when fine).
+ *
+ * @return array<string, string>
+ */
+function wpst_admin_render_check(): array {
+	if ( ! class_exists( 'WPST_Admin' ) ) {
+		require_once WPST_PLUGIN_DIR . 'admin/class-wpst-admin.php';
+	}
+	// Stubs for the admin-only helpers the dashboard view uses.
+	foreach ( array(
+		'admin_url'          => static fn( $path = '' ) => 'https://example.com/wp-admin/' . ltrim( (string) $path, '/' ),
+		'selected'           => static fn( $a, $b = true, $echo = true ) => ( (string) $a === (string) $b ? ( $echo ? print( ' selected="selected"' ) : ' selected="selected"' ) : '' ),
+		'checked'            => static fn( $a, $b = true, $echo = true ) => ( (string) $a === (string) $b ? ( $echo ? print( ' checked="checked"' ) : ' checked="checked"' ) : '' ),
+		'disabled'           => static fn( $a, $b = true, $echo = true ) => '',
+		'size_format'        => static fn( $bytes, $decimals = 0 ) => (int) $bytes . ' B',
+		'wp_kses'            => static fn( $s, $allowed = array() ) => (string) $s,
+		'wp_kses_post'       => static fn( $s ) => (string) $s,
+		'wp_nonce_field'     => static fn( ...$a ) => '',
+		'wp_nonce_url'       => static fn( $u, ...$a ) => (string) $u,
+		'submit_button'      => static fn( ...$a ) => '',
+		'number_format_i18n' => static fn( $n, $d = 0 ) => number_format( (float) $n, (int) $d ),
+		'get_admin_page_title' => static fn() => 'WP Super Toolkit',
+		'wp_parse_url' => static fn( $u, $c = -1 ) => parse_url( (string) $u, (int) $c ),
+		'rest_url' => static fn( ...$a ) => ( $a[0] ?? '' ),
+		'wp_strip_all_tags' => static fn( $s, $r = false ) => trim( strip_tags( (string) $s ) ),
+	) as $wpst_fn => $wpst_impl ) {
+		if ( ! function_exists( $wpst_fn ) ) {
+			$GLOBALS['wpst_admin_stub_impls'][ $wpst_fn ] = $wpst_impl;
+			eval( 'function ' . $wpst_fn . '( ...$a ) { return $GLOBALS["wpst_admin_stub_impls"]["' . $wpst_fn . '"]( ...$a ); }' );
+		}
+	}
+	$saved = get_option( 'wpst_modules_settings' );
+	update_option( 'wpst_modules_settings', array_fill_keys( array( 'code_snippets', 'redirection', 'last_modified', 'auto_featured_image', 'image_optimizer', 'performance', 'antispam', 'security', 'seo' ), false ) );
+	$admin   = new WPST_Admin( ( new ReflectionClass( 'WPST_Loader' ) )->newInstanceWithoutConstructor() );
+	$results = array();
+	foreach ( array( 'wp-super-toolkit', 'wp-super-toolkit-content', 'wp-super-toolkit-images', 'wp-super-toolkit-performance', 'wp-super-toolkit-security', 'wp-super-toolkit-seo', 'wp-super-toolkit-redirection', 'wp-super-toolkit-settings' ) as $page ) {
+		$_GET['page'] = $page;
+		ob_start();
+		$error = '';
+		try {
+			$admin->render_page();
+		} catch ( Throwable $e ) {
+			$error = $e->getMessage();
+		}
+		$html = (string) ob_get_clean();
+		if ( '' === $error && ( str_contains( $html, '渲染出错' ) || str_contains( $html, '读取失败' ) ) ) {
+			$error = trim( preg_replace( '/\s+/', ' ', strip_tags( substr( $html, 0, 400 ) ) ) );
+		} elseif ( '' === $error && strlen( $html ) < 500 ) {
+			$error = 'page output too short';
+		}
+		$results[ $page ] = $error;
+	}
+	unset( $_GET['page'] );
+	update_option( 'wpst_modules_settings', $saved );
+	return $results;
+}
+
+// Child mode: only the always-loaded plugin files are present, exactly like a site with every module off.
+if ( getenv( 'WPST_ADMIN_RENDER_ONLY' ) ) {
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-update-emails.php';
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-loader.php';
+	WPST_Installer::activate();
+	echo json_encode( wpst_admin_render_check(), JSON_UNESCAPED_UNICODE ), "\n";
+	exit( 0 );
+}
+
 // Load plugin classes.
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
@@ -1609,7 +1678,7 @@ $mock_release_payload = json_encode( array(
 	'tag_name'     => 'v1.2.0',
 	'name'         => 'WP Super Toolkit v1.2.0',
 	'body'         => "- Added automated cache warmup\n- Bugfixes",
-	'published_at' => '2026-12-01T10:00:00Z',
+	'published_at' => '2026-01-01T10:00:00Z',
 	'html_url'     => 'https://github.com/tod-zhang/wp-super-toolkit/releases/tag/v1.2.0',
 	'zipball_url'  => 'https://api.github.com/repos/tod-zhang/wp-super-toolkit/zipball/v1.2.0',
 	'assets'       => array(
@@ -1687,6 +1756,54 @@ wpst_assert( false === $gh_auto->run_hourly_check() && 0 === $GLOBALS['wpst_mock
 $wpst_mock_http_queue[] = array( 'code' => 200, 'body' => $mock_release_payload );
 wpst_assert( true === $gh_auto->run_hourly_check() && 1 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check runs the core auto-updater when a newer release exists' );
 $gh_auto->clear_cache();
+
+// 8h. Safer automatic updates: settle time, attempt gap, failure back-off, interrupted attempts.
+delete_option( WPST_GitHub_Updater::STATE_OPTION );
+$wpst_offer = (object) array( 'plugin' => WPST_PLUGIN_BASENAME, 'new_version' => '1.2.0' );
+wpst_assert( 'settling' === $gh_auto->auto_update_block_reason( '1.2.0', array( 'version' => '1.2.0', 'published_at' => gmdate( 'Y-m-d\TH:i:s\Z', time() - 600 ) ) ), 'A release published 10 minutes ago is not auto-installed yet (waits for follow-up releases)' );
+wpst_assert( '' === $gh_auto->auto_update_block_reason( '1.2.0', array( 'version' => '1.2.0', 'published_at' => gmdate( 'Y-m-d\TH:i:s\Z', time() - 7200 ) ) ), 'A release published 2 hours ago may be auto-installed' );
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => str_replace( '2026-01-01T10:00:00Z', gmdate( 'Y-m-d\TH:i:s\Z', time() - 300 ), $mock_release_payload ) );
+$GLOBALS['wpst_mock_auto_update_runs'] = 0;
+wpst_assert( false === $gh_auto->run_hourly_check() && 0 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check skips a release that is only minutes old' );
+$gh_auto->clear_cache();
+wpst_assert( 'x' === $gh_auto->filter_auto_update( 'x', $wpst_offer ) && null === $gh_auto->filter_auto_update( null, $wpst_offer ), 'auto_update_plugin filter leaves non-true values (Plugins screen "forced" check) alone' );
+wpst_assert( true === $gh_auto->filter_auto_update( true, (object) array( 'plugin' => 'other/other.php' ) ), 'auto_update_plugin filter ignores other plugins' );
+
+$gh_auto->mark_attempt_started( true, array( 'plugin' => WPST_PLUGIN_BASENAME ) );
+$wpst_state = $gh_auto->get_state();
+wpst_assert( ! empty( $wpst_state['in_progress'] ) && 'in_progress' === $gh_auto->auto_update_block_reason( '1.2.0', array() ), 'An install in progress is recorded and blocks another automatic attempt' );
+$gh_auto->record_install_result( new WP_Error( 'copy_failed_pclzip', 'Could not copy file.' ), array( 'plugin' => WPST_PLUGIN_BASENAME ) );
+$wpst_state = $gh_auto->get_state();
+wpst_assert( empty( $wpst_state['in_progress'] ) && 1 === (int) $wpst_state['failures'] && str_contains( (string) $wpst_state['last_error'], 'copy_failed_pclzip' ), 'A failed install is recorded with its error code' );
+$gh_auto->record_automatic_results( array( 'plugin' => array( (object) array( 'item' => $wpst_offer, 'result' => new WP_Error( 'copy_failed_pclzip', 'Could not copy file.' ), 'messages' => array() ) ) ) );
+wpst_assert( 1 === (int) $gh_auto->get_state()['failures'], 'The same failure reported again by the auto-updater is not counted twice' );
+wpst_assert( 'backoff' === $gh_auto->auto_update_block_reason( '1.2.0', array() ) && false === $gh_auto->filter_auto_update( true, $wpst_offer ), 'After a failure, automatic updates back off' );
+$wpst_state = $gh_auto->get_state();
+wpst_assert( $gh_auto->next_retry_at( $wpst_state ) - (int) $wpst_state['failed_at'] === WPST_GitHub_Updater::FAILURE_BACKOFF[0], 'First failure backs off 6 hours' );
+$wpst_state['failures'] = 5;
+wpst_assert( $gh_auto->next_retry_at( $wpst_state ) - (int) $wpst_state['failed_at'] === WPST_GitHub_Updater::FAILURE_BACKOFF[2], 'Repeated failures back off at most 72 hours' );
+$wpst_notice = $gh_auto->get_failure_notice_html();
+wpst_assert( str_contains( $wpst_notice, '自动更新到 1.2.0 失败' ) && str_contains( $wpst_notice, 'copy_failed_pclzip' ), 'Admin notice shows the failed version and error' );
+update_option( WPST_GitHub_Updater::STATE_OPTION, array_merge( $gh_auto->get_state(), array( 'failed_at' => time() - 7 * 3600, 'attempt_at' => time() - 7 * 3600 ) ) );
+wpst_assert( '' === $gh_auto->auto_update_block_reason( '1.2.0', array() ), 'Automatic updates resume once the back-off has passed' );
+update_option( WPST_GitHub_Updater::STATE_OPTION, array_merge( $gh_auto->get_state(), array( 'attempt_at' => time() - 600 ) ) );
+wpst_assert( 'too_soon' === $gh_auto->auto_update_block_reason( '1.2.0', array() ), 'Two automatic attempts are at least 3 hours apart' );
+
+delete_option( WPST_GitHub_Updater::STATE_OPTION );
+update_option( WPST_GitHub_Updater::STATE_OPTION, array( 'in_progress' => true, 'attempt_at' => time() - 3600, 'attempt_version' => '1.2.0' ) );
+$gh_auto2 = new WPST_GitHub_Updater();
+$gh_auto2->reconcile_state();
+$wpst_state = $gh_auto2->get_state();
+wpst_assert( empty( $wpst_state['in_progress'] ) && 1 === (int) $wpst_state['failures'] && str_contains( (string) $wpst_state['last_error'], '中断' ), 'An attempt that never reported back is recorded as interrupted' );
+update_option( WPST_GitHub_Updater::STATE_OPTION, array( 'failures' => 2, 'failed_at' => time(), 'failed_version' => '1.0.9', 'last_error' => 'x' ) );
+$gh_auto2->reconcile_state();
+wpst_assert( 0 === (int) $gh_auto2->get_state()['failures'] && '' === $gh_auto2->get_failure_notice_html(), 'Failures clear once the running version reaches the failed one' );
+update_option( WPST_GitHub_Updater::STATE_OPTION, array( 'in_progress' => true, 'attempt_at' => time() - 60, 'attempt_version' => '1.1.0' ) );
+$gh_auto2->reconcile_state();
+wpst_assert( empty( $gh_auto2->get_state()['in_progress'] ) && (int) $gh_auto2->get_state()['success_at'] > 0, 'Loading the target version marks the attempt as successful' );
+$gh_auto2->record_automatic_results( array( 'plugin' => array( (object) array( 'item' => $wpst_offer, 'result' => new WP_Error( 'plugin_update_fatal_error_rollback_successful', 'The update contained a fatal error. The previously installed version has been restored.' ), 'messages' => array() ) ) ) );
+wpst_assert( 1 === (int) $gh_auto2->get_state()['failures'] && str_contains( (string) $gh_auto2->get_state()['last_error'], 'rollback' ), 'A core fatal-error rollback after install is recorded as a failure' );
+delete_option( WPST_GitHub_Updater::STATE_OPTION );
 
 echo "\n=== 9. Auto-Update Email Notification Switches ===\n";
 require_once $plugin_root . '/includes/class-wpst-update-emails.php';
@@ -2787,6 +2904,43 @@ WPST_SEO_Schema::$active = true;
 wpst_assert( '' === ( new WPST_Last_Modified() )->output_schema_json_ld( $wpst_mock_posts[9101] ), 'Last Modified schema is skipped while the SEO graph is active' );
 WPST_SEO_Schema::$active = false;
 delete_option( WPST_SEO::OPTION );
+
+echo "\n=== 14. Output Buffers And Partial Plugin Folders Never Fatal ===\n";
+$wpst_pic_html = '<!doctype html><html><body><p>x</p></body></html>';
+ob_start();
+ob_start( array( $img_opt, 'picture_buffer_callback' ) );
+echo $wpst_pic_html;
+$wpst_pic_out = '';
+try {
+	ob_end_flush();
+	$wpst_pic_ok = true;
+} catch ( Throwable $e ) {
+	$wpst_pic_ok = false;
+	$wpst_pic_out = $e->getMessage();
+}
+ob_end_clean();
+wpst_assert( $wpst_pic_ok, 'Standalone <picture> output buffer accepts PHP\'s (buffer, phase) callback arguments' . ( '' !== $wpst_pic_out ? ' -> ' . $wpst_pic_out : '' ) );
+$wpst_bad_cache = new class() extends WPST_Page_Cache {
+	public function is_cacheable_request( ?string $request_uri = null ): bool { throw new RuntimeException( 'boom' ); }
+};
+$wpst_bad_opt = new WPST_HTML_Optimizer( $wpst_bad_cache, null, null );
+wpst_assert( $wpst_pic_html === $wpst_bad_opt->process_buffer( $wpst_pic_html ), 'Page buffer serves the untouched HTML when optimisation or caching throws' );
+$wpst_partial_loader = ( new ReflectionClass( 'WPST_Loader' ) )->newInstanceWithoutConstructor();
+wpst_assert( false === $wpst_partial_loader->require_files( 'demo', array( 'includes/modules/does-not-exist.php' ) ) && isset( $wpst_partial_loader->missing_files['demo'] ), 'Loader skips a module whose files are missing instead of fataling' );
+wpst_assert( true === $wpst_partial_loader->require_files( 'demo2', array( 'includes/class-wpst-installer.php' ) ), 'Loader loads a module whose files are all present' );
+
+echo "\n=== 13. Admin Pages Render With Modules Switched Off ===\n";
+// Run in a fresh PHP process so module class files that this suite already loaded are really absent.
+$wpst_child_out = array();
+exec( 'WPST_ADMIN_RENDER_ONLY=1 ' . escapeshellarg( PHP_BINARY ) . ' -d error_reporting=E_ALL -d display_errors=1 ' . escapeshellarg( __FILE__ ) . ' 2>&1', $wpst_child_out );
+$wpst_child_res = json_decode( (string) end( $wpst_child_out ), true );
+wpst_assert( is_array( $wpst_child_res ) && count( $wpst_child_res ) >= 8, 'Admin render check ran in a clean process' . ( is_array( $wpst_child_res ) ? '' : ' -> ' . implode( ' | ', array_slice( $wpst_child_out, -5 ) ) ) );
+foreach ( (array) $wpst_child_res as $wpst_page => $wpst_problem ) {
+	wpst_assert( '' === $wpst_problem, "Admin page {$wpst_page} renders with every module off (module classes not loaded)" . ( '' !== $wpst_problem ? ' -> ' . $wpst_problem : '' ) );
+}
+foreach ( wpst_admin_render_check() as $wpst_page => $wpst_problem ) {
+	wpst_assert( '' === $wpst_problem, "Admin page {$wpst_page} renders with every module off (module classes loaded)" . ( '' !== $wpst_problem ? ' -> ' . $wpst_problem : '' ) );
+}
 
 echo "\n=== 7. Packaging Installable WordPress Plugin ZIP ===\n";
 $dist_dir = $plugin_root . '/dist';

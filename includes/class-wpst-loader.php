@@ -33,6 +33,13 @@ class WPST_Loader {
 	public array $conflicts = array();
 
 	/**
+	 * Plugin files that were missing when a module tried to load them (module => files).
+	 *
+	 * @var array<string, array<int, string>>
+	 */
+	public array $missing_files = array();
+
+	/**
 	 * Get singleton instance.
 	 *
 	 * @return WPST_Loader
@@ -69,10 +76,14 @@ class WPST_Loader {
 		$enabled = $this->get_module_switches();
 
 		// 1. Code Snippets module (always load DB class for admin inspection; pause execution & REST if old plugin active).
-		if ( ! empty( $enabled['code_snippets'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-db.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-executor.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-rest.php';
+		if ( ! empty( $enabled['code_snippets'] ) && $this->require_files(
+				'code_snippets',
+				array(
+					'includes/modules/code-snippets/class-wpst-snippets-db.php',
+					'includes/modules/code-snippets/class-wpst-snippets-executor.php',
+					'includes/modules/code-snippets/class-wpst-snippets-rest.php',
+				)
+			) ) {
 
 			WPST_Installer::seed_default_snippets();
 
@@ -91,10 +102,14 @@ class WPST_Loader {
 		}
 
 		// 2. Redirection module.
-		if ( ! empty( $enabled['redirection'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-db.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-engine.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/class-wpst-redirection-rest.php';
+		if ( ! empty( $enabled['redirection'] ) && $this->require_files(
+				'redirection',
+				array(
+					'includes/modules/redirection/class-wpst-redirection-db.php',
+					'includes/modules/redirection/class-wpst-redirection-engine.php',
+					'includes/modules/redirection/class-wpst-redirection-rest.php',
+				)
+			) ) {
 
 			$redir_db = new WPST_Redirection_DB();
 			$this->modules['redirection_db'] = $redir_db;
@@ -111,8 +126,12 @@ class WPST_Loader {
 		}
 
 		// 3. WP Last Modified Info module.
-		if ( ! empty( $enabled['last_modified'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/class-wpst-last-modified.php';
+		if ( ! empty( $enabled['last_modified'] ) && $this->require_files(
+				'last_modified',
+				array(
+					'includes/modules/last-modified/class-wpst-last-modified.php',
+				)
+			) ) {
 			if ( empty( $this->conflicts['last_modified'] ) ) {
 				require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/compat-functions.php';
 				$last_mod = new WPST_Last_Modified();
@@ -122,30 +141,45 @@ class WPST_Loader {
 		}
 
 		// 4. Auto Featured Image module.
-		if ( ! empty( $enabled['auto_featured_image'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/auto-featured-image/class-wpst-auto-featured-image.php';
+		if ( ! empty( $enabled['auto_featured_image'] ) && $this->require_files(
+				'auto_featured_image',
+				array(
+					'includes/modules/auto-featured-image/class-wpst-auto-featured-image.php',
+				)
+			) ) {
 			$auto_thumb = new WPST_Auto_Featured_Image();
 			$auto_thumb->init();
 			$this->modules['auto_featured_image'] = $auto_thumb;
 		}
 
 		// 5. Smart Image Optimizer module.
-		if ( ! empty( $enabled['image_optimizer'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-analyzer.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-engine.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/image-optimizer/class-wpst-image-optimizer.php';
+		if ( ! empty( $enabled['image_optimizer'] ) && $this->require_files(
+				'image_optimizer',
+				array(
+					'includes/modules/image-optimizer/class-wpst-image-analyzer.php',
+					'includes/modules/image-optimizer/class-wpst-image-engine.php',
+					'includes/modules/image-optimizer/class-wpst-image-optimizer.php',
+				)
+			) ) {
 			$img_opt = new WPST_Image_Optimizer();
 			$img_opt->init();
 			$this->modules['image_optimizer'] = $img_opt;
 		}
 
 		// 6. Performance & Cache Suite (WP Rocket Replica).
-		if ( ! empty( $enabled['performance'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-preloader.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
-			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
+		if ( ! empty( $enabled['performance'] ) && $this->require_files(
+				'performance',
+				array(
+					'includes/modules/performance/class-wpst-wp-config.php',
+					'includes/modules/performance/class-wpst-siteground.php',
+					'includes/modules/performance/class-wpst-cloudflare.php',
+					'includes/modules/performance/class-wpst-page-cache.php',
+					'includes/modules/performance/class-wpst-html-optimizer.php',
+					'includes/modules/performance/class-wpst-preloader.php',
+					'includes/modules/performance/class-wpst-db-cleaner.php',
+					'includes/modules/performance/class-wpst-heartbeat.php',
+				)
+			) ) {
 
 			$page_cache = new WPST_Page_Cache();
 			$page_cache->init();
@@ -177,16 +211,24 @@ class WPST_Loader {
 		}
 
 		// 7. Anti-spam (self-hosted, no cloud API).
-		if ( ! empty( $enabled['antispam'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/antispam/class-wpst-antispam.php';
+		if ( ! empty( $enabled['antispam'] ) && $this->require_files(
+				'antispam',
+				array(
+					'includes/modules/antispam/class-wpst-antispam.php',
+				)
+			) ) {
 			$antispam = new WPST_Antispam();
 			$antispam->init();
 			$this->modules['antispam'] = $antispam;
 		}
 
 		// 8. Basic Security hardening (risky options ship off by default).
-		if ( ! empty( $enabled['security'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/security/class-wpst-security.php';
+		if ( ! empty( $enabled['security'] ) && $this->require_files(
+				'security',
+				array(
+					'includes/modules/security/class-wpst-security.php',
+				)
+			) ) {
 			$security = new WPST_Security();
 			$security->init();
 			$this->modules['security'] = $security;
@@ -206,8 +248,12 @@ class WPST_Loader {
 			},
 			999
 		);
-		if ( ! empty( $enabled['seo'] ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
+		if ( ! empty( $enabled['seo'] ) && $this->require_files(
+				'seo',
+				array(
+					'includes/modules/seo/class-wpst-seo.php',
+				)
+			) ) {
 			$seo = new WPST_SEO();
 			$this->modules['seo'] = $seo;
 			if ( empty( $this->conflicts['seo'] ) ) {
@@ -267,6 +313,32 @@ class WPST_Loader {
 	}
 
 	/**
+	 * Load a module's files only when all of them are present. A half-copied plugin folder
+	 * (an update that was interrupted or is still being written) then skips that module
+	 * instead of turning every request into a fatal error.
+	 *
+	 * @param string             $module Module key, for the admin notice.
+	 * @param array<int, string> $files  Paths relative to the plugin folder.
+	 * @return bool Whether every file was loaded.
+	 */
+	public function require_files( string $module, array $files ): bool {
+		$missing = array();
+		foreach ( $files as $file ) {
+			if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
+				$missing[] = $file;
+			}
+		}
+		if ( ! empty( $missing ) ) {
+			$this->missing_files[ $module ] = $missing;
+			return false;
+		}
+		foreach ( $files as $file ) {
+			require_once WPST_PLUGIN_DIR . $file;
+		}
+		return true;
+	}
+
+	/**
 	 * Detect active legacy standalone plugins to prevent duplicate execution or route collisions.
 	 *
 	 * @return void
@@ -323,7 +395,17 @@ class WPST_Loader {
 	 * @return void
 	 */
 	public function render_conflict_notices(): void {
-		if ( empty( $this->conflicts ) || ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		if ( ! empty( $this->missing_files ) ) {
+			$list = array();
+			foreach ( $this->missing_files as $module => $files ) {
+				$list[] = $module . '（' . implode( '、', $files ) . '）';
+			}
+			echo '<div class="notice notice-error"><p><strong>WP Super Toolkit：</strong>' . esc_html( '插件文件不完整，以下模块已暂停加载：' . implode( '；', $list ) . '。通常是一次更新没有写完，请到「插件」页重新安装或更新本插件。' ) . '</p></div>';
+		}
+		if ( empty( $this->conflicts ) ) {
 			return;
 		}
 
