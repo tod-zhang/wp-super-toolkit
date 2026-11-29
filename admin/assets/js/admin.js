@@ -116,7 +116,7 @@
 			document.querySelectorAll('.wpst-pane[data-pane-group="' + group + '"]').forEach(function (p) {
 				p.hidden = p.getAttribute('data-pane') !== name;
 			});
-			if (updateHash && history.replaceState) {
+			if (updateHash && !nav.hasAttribute('data-wpst-nohash') && history.replaceState) {
 				history.replaceState(null, '', '#' + name);
 			}
 		}
@@ -126,7 +126,7 @@
 		});
 
 		const fromHash = (location.hash || '').replace('#', '');
-		if (fromHash) show(fromHash, false);
+		if (fromHash && !nav.hasAttribute('data-wpst-nohash')) show(fromHash, false);
 	});
 
 	/* ------------------------------------------------------------------
@@ -242,17 +242,20 @@
 	});
 
 	/* ------------------------------------------------------------------
-	 * 4. Module switches on the overview: save instantly.
+	 * 4. Module switches (overview grid + per-page module cards): save instantly.
 	 * ------------------------------------------------------------------ */
 
-	const modulesForm = document.getElementById('wpst-form-modules');
-	if (modulesForm) {
+	function badgeHtml(text, tone) {
+		return '<span class="wpst-badge is-' + tone + '">' + escapeHtml(text) + '</span>';
+	}
+
+	document.querySelectorAll('.wpst-modules-form').forEach(function (modulesForm) {
 		modulesForm.addEventListener('submit', function (e) { e.preventDefault(); });
 		modulesForm.addEventListener('change', async function (e) {
 			const input = e.target;
 			if (!input || input.type !== 'checkbox') return;
 			const card = input.closest('.wpst-module');
-			const title = card ? (card.querySelector('.wpst-module-text strong') || {}).textContent : '';
+			const title = card ? (card.querySelector('.wpst-module-text strong') || {}).textContent : (input.getAttribute('aria-label') || '');
 			input.disabled = true;
 			try {
 				const data = {};
@@ -263,13 +266,25 @@
 					const st = card.querySelector('.wpst-module-state');
 					if (st) st.textContent = input.checked ? '已启用' : '已停用';
 				}
+				if (modulesForm.classList.contains('wpst-module-card')) {
+					modulesForm.classList.toggle('is-on', input.checked);
+					const b = modulesForm.querySelector('.wpst-module-badge');
+					if (b) b.innerHTML = badgeHtml(input.checked ? '运行中' : '未启用', input.checked ? 'success' : 'neutral');
+				}
+				const headBadge = document.querySelector('[data-wpst-module-badge="' + input.name + '"]');
+				if (headBadge) headBadge.innerHTML = badgeHtml(input.checked ? '运行中' : '模块未启用', input.checked ? 'success' : 'neutral');
 				document.querySelectorAll('.wpst-nav-dot[data-modules]').forEach(function (dot) {
 					const keys = (dot.getAttribute('data-modules') || '').split(',').filter(Boolean);
-					const on = keys.some(function (k) { return data[k]; });
+					if (!keys.some(function (k) { return k in data; })) return;
+					const on = keys.some(function (k) {
+						if (k in data) return data[k];
+						const other = document.querySelector('.wpst-modules-form input[name="' + k + '"]');
+						return other ? other.checked : dot.classList.contains('is-on');
+					});
 					dot.classList.toggle('is-on', on);
 					dot.title = on ? '已启用' : '已停用';
 				});
-				toast((input.checked ? '已启用' : '已停用') + (title ? '「' + title + '」' : '模块') + '，刷新页面后完全生效');
+				toast((input.checked ? '已启用' : '已停用') + (title ? '「' + title.replace(/^启用/, '') + '」' : '模块') + '，刷新页面后完全生效');
 			} catch (err) {
 				input.checked = !input.checked;
 				toast(err.message, true);
@@ -277,7 +292,7 @@
 				input.disabled = false;
 			}
 		});
-	}
+	});
 
 	/* ------------------------------------------------------------------
 	 * 5. Code Snippets
@@ -1118,6 +1133,108 @@
 		});
 	}
 
+	/* SEO: separator picker, template variables and search-result preview. */
+	const seoForm = document.querySelector('.wpst-settings-form[data-group="seo"]');
+	if (seoForm) {
+		const sepInput = seoForm.querySelector('input[name="separator"]');
+		const sepPreview = seoForm.querySelector('.wpst-sep-preview');
+		const tplCard = seoForm.querySelector('.wpst-tpl-card');
+		const sample = {
+			'%title%': '不锈钢法兰尺寸对照表（ASME B16.5）',
+			'%excerpt%': '整理 ASME B16.5 标准下 1/2 到 24 英寸不锈钢法兰的外径、厚度和螺栓孔数据，附选型建议。',
+			'%category%': '技术资料',
+			'%primary_category%': '技术资料',
+			'%term%': '技术资料',
+			'%term_description%': '法兰、管件相关的技术资料与选型指南。',
+			'%name%': '张工',
+			'%date%': '2026年11月1日',
+			'%modified%': '2026年11月20日',
+			'%page%': '',
+			'%currentyear%': String(new Date().getFullYear()),
+			'%search_query%': '法兰'
+		};
+		const sep = function () { return sepInput ? sepInput.value : '-'; };
+		const render = function (tpl) {
+			const vals = Object.assign({}, sample, {
+				'%sep%': sep(),
+				'%sitename%': tplCard ? tplCard.getAttribute('data-sitename') : '',
+				'%sitedesc%': tplCard ? tplCard.getAttribute('data-sitedesc') : ''
+			});
+			return String(tpl || '')
+				.replace(/%[a-z_]+(?:\([^)%]*\))?%/gi, function (m) { return Object.prototype.hasOwnProperty.call(vals, m) ? vals[m] : ''; })
+				.replace(/\s+/g, ' ')
+				.trim();
+		};
+		const syncSep = function () {
+			seoForm.querySelectorAll('.wpst-sep-opt').forEach(function (b) {
+				const on = b.getAttribute('data-sep') === sep();
+				b.classList.toggle('is-active', on);
+				b.setAttribute('aria-pressed', on ? 'true' : 'false');
+			});
+			if (sepPreview) sepPreview.textContent = sample['%title%'] + ' ' + sep() + ' ' + (sepPreview.getAttribute('data-site') || '');
+		};
+		const syncPreview = function (pane) {
+			const t = pane.querySelector('.wpst-tpl-title');
+			const d = pane.querySelector('.wpst-tpl-desc');
+			const title = render(t ? t.value : '');
+			const count = pane.querySelector('.wpst-tpl-count');
+			if (count) count.textContent = '预览约 ' + title.length + ' 字';
+			const key = (pane.getAttribute('data-pane') || '').replace('tpl-', '');
+			let path = 'stainless-flange-size-chart';
+			if (key === 'home') path = '';
+			else if (key.indexOf('tax_') === 0) path = 'category › tech';
+			else if (key === 'author') path = 'author › zhang';
+			else if (key === 'search') path = '?s=法兰';
+			const host = tplCard ? tplCard.getAttribute('data-home') : '';
+			pane.querySelector('.wpst-serp-url').textContent = host + (path ? ' › ' + path : '');
+			pane.querySelector('.wpst-serp-title').textContent = title || '（标题为空）';
+			const desc = d ? render(d.value) : '';
+			const descEl = pane.querySelector('.wpst-serp-desc');
+			descEl.textContent = desc || '描述为空时，搜索引擎会从页面正文里自动摘取。';
+			descEl.classList.toggle('is-empty', !desc);
+		};
+		const syncAll = function () {
+			syncSep();
+			seoForm.querySelectorAll('.wpst-tpl-pane').forEach(syncPreview);
+		};
+
+		seoForm.querySelectorAll('.wpst-sep-opt').forEach(function (b) {
+			b.addEventListener('click', function () {
+				if (!sepInput) return;
+				sepInput.value = b.getAttribute('data-sep');
+				sepInput.dispatchEvent(new Event('input', { bubbles: true }));
+				sepInput.dispatchEvent(new Event('change', { bubbles: true }));
+			});
+		});
+
+		seoForm.querySelectorAll('.wpst-tpl-pane').forEach(function (pane) {
+			let target = pane.querySelector('.wpst-tpl-title');
+			pane.querySelectorAll('.wpst-tpl-title, .wpst-tpl-desc').forEach(function (f) {
+				f.addEventListener('focus', function () { target = f; });
+			});
+			pane.querySelectorAll('.wpst-var').forEach(function (chip) {
+				chip.addEventListener('click', function () {
+					if (!target) return;
+					const v = chip.getAttribute('data-var');
+					const start = typeof target.selectionStart === 'number' ? target.selectionStart : target.value.length;
+					const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : start;
+					const before = target.value.slice(0, start);
+					const pad = before && !/\s$/.test(before) ? ' ' : '';
+					target.value = before + pad + v + target.value.slice(end);
+					const pos = start + pad.length + v.length;
+					target.focus();
+					try { target.setSelectionRange(pos, pos); } catch (e) { /* not a text field */ }
+					target.dispatchEvent(new Event('input', { bubbles: true }));
+				});
+			});
+		});
+
+		seoForm.addEventListener('input', syncAll);
+		seoForm.addEventListener('change', syncAll);
+		seoForm.addEventListener('reset', function () { setTimeout(syncAll, 0); });
+		syncAll();
+	}
+
 	const seoCompare = document.getElementById('wpst-seo-compare');
 	const seoResult = document.getElementById('wpst-seo-compare-result');
 	if (seoCompare && seoResult) {
@@ -1126,28 +1243,30 @@
 				try {
 					const res = await ajaxCall('wpst_seo_action', { op: 'compare' });
 					const rows = res.rows || [];
+					const badge = document.getElementById('wpst-seo-compare-badge');
 					let html = '';
 					if (!rows.length) {
 						html += '<p class="wpst-log">没有找到已发布的文章。</p>';
+						if (badge) badge.innerHTML = '';
 					} else {
 						const same = rows.filter(function (r) { return r.same; }).length;
-						html += '<p class="wpst-log">' + same + ' / ' + rows.length + ' 篇完全一致。</p>';
-						html += '<div class="wpst-table-wrap"><table class="wpst-table"><thead><tr><th>文章</th><th>现在网页上</th><th>本模块输出</th><th>结果</th></tr></thead><tbody>';
+						if (badge) badge.innerHTML = badgeHtml(same + ' / ' + rows.length + ' 一致', same === rows.length ? 'success' : 'warning');
+						html += '<div class="wpst-table-wrap"><table class="wpst-table wpst-compare"><thead><tr><th>文章</th><th>现在网页上</th><th>本模块输出</th><th>结果</th></tr></thead><tbody>';
 						rows.forEach(function (r) {
-							const state = !r.fetched ? '无法抓取' : (r.same ? '一致' : '不同');
-							html += '<tr><td><a class="wpst-link" target="_blank" rel="noopener" href="' + escapeHtml(r.url) + '">' + escapeHtml(r.post) + '</a></td>'
-								+ '<td><strong>' + escapeHtml(r.live_title) + '</strong><br><small>' + escapeHtml(r.live_desc) + '</small></td>'
-								+ '<td><strong>' + escapeHtml(r.our_title) + '</strong><br><small>' + escapeHtml(r.our_desc) + '</small></td>'
-								+ '<td>' + escapeHtml(state) + '</td></tr>';
+							const state = !r.fetched ? badgeHtml('无法抓取', 'neutral') : (r.same ? badgeHtml('一致', 'success') : badgeHtml('不同', 'warning'));
+							html += '<tr class="' + (r.fetched && !r.same ? 'is-diff' : '') + '"><td><a class="wpst-link" target="_blank" rel="noopener" href="' + escapeHtml(r.url) + '">' + escapeHtml(r.post) + '</a></td>'
+								+ '<td><strong>' + escapeHtml(r.live_title) + '</strong><small>' + escapeHtml(r.live_desc) + '</small></td>'
+								+ '<td><strong>' + escapeHtml(r.our_title) + '</strong><small>' + escapeHtml(r.our_desc) + '</small></td>'
+								+ '<td>' + state + '</td></tr>';
 						});
 						html += '</tbody></table></div>';
 					}
 					const vars = Object.keys(res.unsupported || {});
 					if (vars.length) {
 						html += '<div class="wpst-alert is-warning" role="status"><span>以下变量本模块不支持，输出时会被去掉：'
-							+ vars.map(function (v) { return escapeHtml(v) + '（' + res.unsupported[v] + ' 处）'; }).join('，') + '</span></div>';
+							+ vars.map(function (v) { return '<code>' + escapeHtml(v) + '</code>（' + res.unsupported[v] + ' 处）'; }).join('，') + '</span></div>';
 					} else {
-						html += '<p class="wpst-log">没有发现不支持的变量。</p>';
+						html += '<p class="wpst-log">✓ 没有发现不支持的变量。</p>';
 					}
 					const blocks = res.blocks || {};
 					const blockNames = Object.keys(blocks);
@@ -1158,7 +1277,7 @@
 								return '<strong>' + escapeHtml(n) + '</strong>（' + b.count + ' 篇）：' + b.posts.map(function (p) { return escapeHtml(p.title || ('#' + p.id)); }).join('、');
 							}).join('<br>') + '</span></div>';
 					} else {
-						html += '<p class="wpst-log">没有文章使用 Rank Math 区块或短代码。</p>';
+						html += '<p class="wpst-log">✓ 没有文章使用 Rank Math 区块或短代码。</p>';
 					}
 					seoResult.innerHTML = html;
 				} catch (err) {
