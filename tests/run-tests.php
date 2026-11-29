@@ -2465,6 +2465,14 @@ $pts  = $site->filter_sitemap_post_types( array( 'post' => 1, 'page' => 1, 'prod
 wpst_assert( array( 'post', 'product' ) === array_keys( $pts ), 'Sitemap drops switched-off and attachment post types, keeps new ones' );
 $taxes = $site->filter_sitemap_taxonomies( array( 'category' => 1, 'post_tag' => 1, 'product_cat' => 1, 'product_tag' => 1, 'post_format' => 1 ) );
 wpst_assert( array( 'category', 'product_cat' ) === array_keys( $taxes ), 'Sitemap keeps product_cat and drops noindex taxonomies (product_tag is noindex on fresh sites)' );
+$pts2   = $site->filter_sitemap_post_types( array( 'post' => 1, 'product' => 1, 'portfolio' => 1 ) );
+$taxes2 = $site->filter_sitemap_taxonomies( array( 'category' => 1, 'product_cat' => 1, 'portfolio_cat' => 1 ) );
+wpst_assert( array( 'post', 'product' ) === array_keys( $pts2 ) && array( 'category', 'product_cat' ) === array_keys( $taxes2 ), 'Fresh sites: sitemap only has posts, pages, products, categories and product categories by default' );
+update_option( 'rank-math-options-titles', array( 'title_separator' => '-' ) );
+$seo->flush_settings();
+wpst_assert( array( 'post', 'product', 'portfolio' ) === array_keys( $site->filter_sitemap_post_types( array( 'post' => 1, 'product' => 1, 'portfolio' => 1 ) ) ), 'Sites with Rank Math settings keep other types in the sitemap' );
+delete_option( 'rank-math-options-titles' );
+$seo->flush_settings();
 $q = $site->filter_sitemap_posts_query( array( 'post__not_in' => array( 3 ) ), 'post' );
 wpst_assert( array( 3, 7, 8 ) === $q['post__not_in'] && false === $q['has_password'] && 'NOT LIKE' === $q['meta_query'][0][1]['compare'], 'Sitemap query excludes IDs, password posts and noindex posts' );
 $tq = $site->filter_sitemap_terms_query( array(), 'category' );
