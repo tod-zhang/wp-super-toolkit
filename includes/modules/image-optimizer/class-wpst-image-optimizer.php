@@ -750,7 +750,24 @@ class WPST_Image_Optimizer {
 	 * @return void
 	 */
 	public function start_picture_buffer(): void {
-		ob_start( array( $this, 'rewrite_html_to_picture' ) );
+		ob_start( array( $this, 'picture_buffer_callback' ) );
+	}
+
+	/**
+	 * Output buffer callback. PHP passes the buffer phase (int) as the 2nd argument, which must not
+	 * reach rewrite_html_to_picture()'s ?array parameter (that TypeError turned every page into a 500).
+	 * Any error falls back to the untouched HTML.
+	 *
+	 * @param string $html Buffered HTML.
+	 * @return string
+	 */
+	public function picture_buffer_callback( string $html ): string {
+		try {
+			return $this->rewrite_html_to_picture( $html );
+		} catch ( \Throwable $e ) {
+			error_log( '[WP Super Toolkit] picture buffer: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+			return $html;
+		}
 	}
 
 	/**

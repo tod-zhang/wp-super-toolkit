@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/tod-zhang/wp-super-toolkit
  * Update URI:        https://github.com/tod-zhang/wp-super-toolkit
  * Description:       集成了 Code Snippets（完整数据库与 REST API 兼容）、Redirection（完整数据库与 REST API 兼容）、WP Last Modified Info、自动提取首图为特色图片、类 Imagify 本地智能自适应 WebP/AVIF 图片压缩优化、以及类 WP Rocket 全套页面缓存与前端性能加速的一站式 WordPress 插件。
- * Version:           1.4.10
+ * Version:           1.4.11
  * Requires at least: 6.0
  * Requires PHP:      8.0
  * Author:            WP Super Toolkit
@@ -18,11 +18,28 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPST_VERSION', '1.4.10' );
+define( 'WPST_VERSION', '1.4.11' );
 define( 'WPST_PLUGIN_FILE', __FILE__ );
 define( 'WPST_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 define( 'WPST_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WPST_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
+
+// A half-written plugin folder (an update still copying, or one that stopped midway) must not
+// fatal every request: skip loading and say so in the admin until the files are complete.
+foreach ( array( 'class-wpst-installer.php', 'class-wpst-github-updater.php', 'class-wpst-update-emails.php', 'class-wpst-loader.php' ) as $wpst_core_file ) {
+	if ( ! is_readable( WPST_PLUGIN_DIR . 'includes/' . $wpst_core_file ) ) {
+		add_action(
+			'admin_notices',
+			static function () use ( $wpst_core_file ): void {
+				if ( current_user_can( 'activate_plugins' ) ) {
+					echo '<div class="notice notice-error"><p><strong>WP Super Toolkit：</strong>' . esc_html( '插件文件不完整（缺少 includes/' . $wpst_core_file . '），插件已暂停运行。请到「插件」页重新安装或更新本插件。' ) . '</p></div>';
+				}
+			}
+		);
+		return;
+	}
+}
+unset( $wpst_core_file );
 
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
