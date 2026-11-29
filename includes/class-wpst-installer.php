@@ -318,7 +318,9 @@ class WPST_Installer {
 				'exclude_classes'    => 'no-webp,skip-lazy',
 			),
 			'wpst_performance_settings'     => array(
-				'page_cache'          => false,
+				// On by default for new installs (existing sites keep their saved choice),
+				// unless another cache plugin already owns advanced-cache.php.
+				'page_cache'          => ! self::foreign_advanced_cache_present(),
 				'mobile_cache'        => false,
 				'cache_lifespan_hrs'  => 10,
 				// Only acts when SiteGround's Site Tools socket exists.
@@ -335,8 +337,10 @@ class WPST_Installer {
 				'rucss_enabled'       => false,
 				'rucss_safelist'      => "active\nopen\nshow\nhide\nis-.*\nhas-.*\nswiper-.*\nelementor-.*\nwp-block-.*\nmodal.*\nmenu.*\nsub-menu.*",
 				'minify_js'           => false,
-				'defer_js'            => false,
-				'defer_js_exclude'    => "jquery.min.js\njquery.js",
+				// Defer is on by default for new installs (existing sites keep their saved
+				// choice); jQuery core + migrate stay blocking because inline scripts rely on them.
+				'defer_js'            => true,
+				'defer_js_exclude'    => "jquery.min.js\njquery.js\njquery-migrate",
 				// On by default for new installs (existing sites keep their saved choice).
 				// Interaction runs scripts immediately; the timeout is only a fallback for
 				// visitors who never interact, so analytics and JS-rendered content still load.
@@ -371,6 +375,12 @@ class WPST_Installer {
 		}
 		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
 
+		// Fresh install with page cache on: deploy advanced-cache.php + WP_CACHE once on
+		// the next admin request (see WPST_Page_Cache::maybe_autodeploy_advanced_cache()).
+		if ( false === get_option( 'wpst_performance_settings', false ) && ! empty( $defaults['wpst_performance_settings']['page_cache'] ) ) {
+			add_option( 'wpst_cache_autodeploy', 1, '', false );
+		}
+
 		foreach ( $defaults as $key => $value ) {
 			if ( false === get_option( $key, false ) ) {
 				add_option( $key, $value );
@@ -385,6 +395,29 @@ class WPST_Installer {
 			$perf['delay_js_exclude'] = self::default_delay_js_exclusions();
 			update_option( 'wpst_performance_settings', $perf );
 		}
+	}
+
+	/**
+	 * Whether wp-content/advanced-cache.php exists and belongs to another plugin
+	 * (WP Rocket, W3TC, LiteSpeed Cache, ...). Page cache then stays off by default
+	 * so two page caches never run at once.
+	 *
+	 * @param string $content_dir Optional custom wp-content dir (for testing).
+	 * @return bool
+	 */
+	public static function foreign_advanced_cache_present( string $content_dir = '' ): bool {
+		if ( '' === $content_dir ) {
+			if ( ! defined( 'WP_CONTENT_DIR' ) ) {
+				return false;
+			}
+			$content_dir = WP_CONTENT_DIR;
+		}
+		$dropin = rtrim( $content_dir, '/\\' ) . '/advanced-cache.php';
+		if ( ! file_exists( $dropin ) ) {
+			return false;
+		}
+		$c = (string) @file_get_contents( $dropin );
+		return strpos( $c, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) === false;
 	}
 
 	/**

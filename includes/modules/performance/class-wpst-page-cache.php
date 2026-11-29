@@ -134,6 +134,7 @@ class WPST_Page_Cache {
 		add_action( 'update_option_sidebars_widgets', array( $this, 'purge_all_hook' ) );
 		add_action( 'wpst_cache_lifespan_purge', array( $this, 'purge_expired' ) );
 		add_action( 'admin_init', array( $this, 'maybe_upgrade_advanced_cache' ) );
+		add_action( 'admin_init', array( $this, 'maybe_autodeploy_advanced_cache' ), 5 );
 		add_action( 'admin_init', array( $this, 'maybe_sync_htaccess' ) );
 		add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
 
@@ -270,6 +271,35 @@ class WPST_Page_Cache {
 		}
 		$c = (string) file_get_contents( $target );
 		if ( strpos( $c, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) === false || strpos( $c, 'WPST_DROPIN_VERSION ' . self::DROPIN_VERSION ) !== false ) {
+			return false;
+		}
+		$res = $this->deploy_advanced_cache( $content_dir );
+		return $res['ok'];
+	}
+
+	/**
+	 * One-time deploy of advanced-cache.php + WP_CACHE after a fresh install, where
+	 * page cache ships on by default. Runs a single attempt: on hosts where
+	 * wp-content or wp-config.php is not writable it fails quietly and the admin
+	 * shows the usual "page cache not active yet" notice. Never overwrites a
+	 * drop-in that belongs to another cache plugin.
+	 *
+	 * @param string $content_dir Optional custom wp-content dir (for testing).
+	 * @return bool True when the drop-in was deployed.
+	 */
+	public function maybe_autodeploy_advanced_cache( string $content_dir = '' ): bool {
+		if ( ! get_option( 'wpst_cache_autodeploy', false ) ) {
+			return false;
+		}
+		delete_option( 'wpst_cache_autodeploy' );
+
+		$settings = $this->get_settings();
+		if ( empty( $settings['page_cache'] ) ) {
+			return false;
+		}
+		$dir    = '' !== $content_dir ? rtrim( $content_dir, '/\\' ) : rtrim( WP_CONTENT_DIR, '/\\' );
+		$target = $dir . '/advanced-cache.php';
+		if ( file_exists( $target ) && strpos( (string) @file_get_contents( $target ), 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) === false ) {
 			return false;
 		}
 		$res = $this->deploy_advanced_cache( $content_dir );
