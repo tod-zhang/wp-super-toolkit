@@ -23,6 +23,21 @@ class WPST_GitHub_Updater {
 	public const TRANSIENT_KEY = 'wpst_gh_release_cache';
 
 	/**
+	 * Hourly cron hook that looks for a new release and installs it right away when auto-updates are on.
+	 */
+	public const CRON_HOOK = 'wpst_hourly_update_check';
+
+	/**
+	 * Option flag: auto-updates were switched on by default once (so a later opt-out sticks).
+	 */
+	public const DEFAULTED_FLAG = 'wpst_auto_update_defaulted';
+
+	/**
+	 * How long a GitHub release lookup is cached (seconds).
+	 */
+	public const CACHE_TTL = 3600;
+
+	/**
 	 * Plugin directory slug.
 	 *
 	 * @var string
@@ -49,6 +64,101 @@ class WPST_GitHub_Updater {
 		add_action( 'upgrader_process_complete', array( $this, 'purge_cache_after_upgrade' ), 10, 2 );
 		add_filter( 'plugin_action_links_' . WPST_PLUGIN_BASENAME, array( $this, 'add_plugin_action_links' ) );
 		add_action( 'admin_init', array( $this, 'handle_manual_check_query' ) );
+		add_action( self::CRON_HOOK, array( $this, 'run_hourly_check' ) );
+
+		$this->maybe_enable_auto_update_by_default();
+		$this->schedule_hourly_check();
+	}
+
+	/**
+	 * Read WordPress core's list of plugins with auto-updates on.
+	 *
+	 * @return array<int, string>
+	 */
+	private function get_core_auto_update_list(): array {
+		$list = function_exists( 'get_site_option' ) ? get_site_option( 'auto_update_plugins', array() ) : get_option( 'auto_update_plugins', array() );
+		return is_array( $list ) ? array_values( $list ) : array();
+	}
+
+	/**
+	 * Whether WordPress core auto-updates are switched on for this plugin.
+	 *
+	 * @return bool
+	 */
+	public function is_auto_update_enabled(): bool {
+		return in_array( WPST_PLUGIN_BASENAME, $this->get_core_auto_update_list(), true );
+	}
+
+	/**
+	 * Turn this plugin's WordPress core auto-update on or off (same switch as the Plugins screen link).
+	 *
+	 * @param bool $enabled Desired state.
+	 * @return void
+	 */
+	public function set_auto_update( bool $enabled ): void {
+		$list = array_values( array_diff( $this->get_core_auto_update_list(), array( WPST_PLUGIN_BASENAME ) ) );
+		if ( $enabled ) {
+			$list[] = WPST_PLUGIN_BASENAME;
+		}
+		if ( function_exists( 'update_site_option' ) ) {
+			update_site_option( 'auto_update_plugins', $list );
+		} else {
+			update_option( 'auto_update_plugins', $list );
+		}
+	}
+
+	/**
+	 * Switch auto-updates on once for new and existing installs; a later opt-out is respected.
+	 *
+	 * @return void
+	 */
+	public function maybe_enable_auto_update_by_default(): void {
+		if ( get_option( self::DEFAULTED_FLAG ) ) {
+			return;
+		}
+		$this->set_auto_update( true );
+		update_option( self::DEFAULTED_FLAG, 1 );
+	}
+
+	/**
+	 * Make sure the hourly release check is scheduled.
+	 *
+	 * @return void
+	 */
+	public function schedule_hourly_check(): void {
+		if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_event' ) && ! wp_next_scheduled( self::CRON_HOOK ) ) {
+			wp_schedule_event( time() + 300, 'hourly', self::CRON_HOOK );
+		}
+	}
+
+	/**
+	 * Hourly: ask GitHub for the latest release; when it is newer and auto-updates are on,
+	 * refresh WordPress's update data and run the core auto-updater now instead of waiting up to 12 hours.
+	 *
+	 * @return bool True when an auto-update run was started.
+	 */
+	public function run_hourly_check(): bool {
+		if ( ! $this->is_auto_update_enabled() ) {
+			return false;
+		}
+
+		$release = $this->fetch_latest_release( true );
+		if ( null === $release || empty( $release['version'] ) || ! version_compare( (string) $release['version'], WPST_VERSION, '>' ) ) {
+			return false;
+		}
+
+		if ( function_exists( 'delete_site_transient' ) ) {
+			delete_site_transient( 'update_plugins' );
+		}
+		if ( function_exists( 'wp_update_plugins' ) ) {
+			wp_update_plugins();
+		}
+		if ( function_exists( 'wp_maybe_auto_update' ) ) {
+			wp_maybe_auto_update();
+			return true;
+		}
+
+		return false;
 	}
 
 	/**
@@ -83,7 +193,7 @@ class WPST_GitHub_Updater {
 	}
 
 	/**
-	 * Fetch latest release metadata from GitHub Releases API (with 6-hour transient cache).
+	 * Fetch latest release metadata from GitHub Releases API (with 1-hour transient cache).
 	 *
 	 * @param bool $force_refresh Bypass transient cache when true.
 	 * @return array<string, mixed>|null
@@ -166,7 +276,7 @@ class WPST_GitHub_Updater {
 		);
 
 		if ( function_exists( 'set_site_transient' ) ) {
-			set_site_transient( self::TRANSIENT_KEY, $release, 6 * 3600 );
+			set_site_transient( self::TRANSIENT_KEY, $release, self::CACHE_TTL );
 		}
 
 		return $release;

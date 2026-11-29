@@ -324,6 +324,14 @@ class WPST_Admin {
 			update_option( 'wpst_seo_flush_rewrite', 1, false );
 		}
 
+		// The auto-update switch is WordPress core's own per-plugin setting, not stored with ours.
+		if ( 'general' === $group && array_key_exists( 'auto_update_self', $data ) ) {
+			if ( isset( $this->loader->modules['github_updater'] ) ) {
+				$this->loader->modules['github_updater']->set_auto_update( ! empty( $data['auto_update_self'] ) );
+			}
+			unset( $data['auto_update_self'] );
+		}
+
 		$opt_name = $option_map[ $group ];
 		$existing = get_option( $opt_name, array() );
 		$merged   = array_merge( is_array( $existing ) ? $existing : array(), $data );

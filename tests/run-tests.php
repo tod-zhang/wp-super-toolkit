@@ -1603,6 +1603,33 @@ $tmp_zipball_src    = $tmp_zipball_parent . '/tod-zhang-wp-super-toolkit-abc123/
 $fixed_src = $gh_updater->normalize_source_dir( $tmp_zipball_src, $tmp_zipball_parent, null, array( 'plugin' => WPST_PLUGIN_BASENAME ) );
 wpst_assert( str_ends_with( $fixed_src, '/wp-super-toolkit/' ) && is_dir( $fixed_src ), 'normalize_source_dir() renames extracted GitHub zipball folder to wp-super-toolkit/' );
 
+// 8f. Auto-updates are switched on once by default, the switch round-trips, and an opt-out sticks.
+delete_option( 'auto_update_plugins' );
+delete_option( WPST_GitHub_Updater::DEFAULTED_FLAG );
+$gh_auto = new WPST_GitHub_Updater();
+$gh_auto->maybe_enable_auto_update_by_default();
+wpst_assert( $gh_auto->is_auto_update_enabled() && in_array( WPST_PLUGIN_BASENAME, (array) get_option( 'auto_update_plugins' ), true ), 'Auto-updates are enabled by default via core auto_update_plugins' );
+$gh_auto->set_auto_update( false );
+$gh_auto->maybe_enable_auto_update_by_default();
+wpst_assert( ! $gh_auto->is_auto_update_enabled(), 'Turning auto-updates off sticks (default applies only once)' );
+update_option( 'auto_update_plugins', array( 'other/other.php' ) );
+$gh_auto->set_auto_update( true );
+wpst_assert( array( 'other/other.php', WPST_PLUGIN_BASENAME ) === get_option( 'auto_update_plugins' ), 'set_auto_update() keeps other plugins in the list' );
+
+// 8g. Hourly check: skips when off, triggers the core auto-updater when a newer release exists.
+$gh_auto->set_auto_update( false );
+wpst_assert( false === $gh_auto->run_hourly_check(), 'Hourly check does nothing when auto-updates are off' );
+$gh_auto->set_auto_update( true );
+$GLOBALS['wpst_mock_auto_update_runs'] = 0;
+if ( ! function_exists( 'wp_maybe_auto_update' ) ) {
+	function wp_maybe_auto_update(): void { $GLOBALS['wpst_mock_auto_update_runs']++; }
+}
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => json_encode( array( 'tag_name' => 'v1.1.0', 'html_url' => 'https://github.com/x' ) ) );
+wpst_assert( false === $gh_auto->run_hourly_check() && 0 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check does not run the updater when already up to date' );
+$wpst_mock_http_queue[] = array( 'code' => 200, 'body' => $mock_release_payload );
+wpst_assert( true === $gh_auto->run_hourly_check() && 1 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check runs the core auto-updater when a newer release exists' );
+$gh_auto->clear_cache();
+
 echo "\n=== 9. Auto-Update Email Notification Switches ===\n";
 require_once $plugin_root . '/includes/class-wpst-update-emails.php';
 $upd_mail = new WPST_Update_Emails();

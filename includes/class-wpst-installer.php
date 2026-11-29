@@ -44,6 +44,7 @@ class WPST_Installer {
 			'wpst_image_opt_queue_run',
 			'wpst_image_bulk_run',
 			'wpst_af_bulk_run',
+			'wpst_hourly_update_check',
 		);
 
 		foreach ( $cron_hooks as $hook ) {
