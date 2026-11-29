@@ -594,6 +594,7 @@ require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-font-opt
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-html-optimizer.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-db-cleaner.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-heartbeat.php';
+require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-bloat.php';
 
 WPST_Installer::activate();
 
@@ -3223,6 +3224,24 @@ update_option( 'wpst_performance_settings', $gf_saved_perf );
 // Clear removes every local copy so pages fall back to Google.
 wpst_assert( $gf->clear() >= 3 && null === $gf->local_css_url( $gf_remote ) && array() === $gf->get_state()['queue']['css'], 'Clearing deletes the local fonts and the queue' );
 $wpst_mock_http_queue = array();
+
+
+// WordPress bloat trimming (Dashicons, jQuery Migrate, oEmbed, revisions).
+echo "\n--- WordPress bloat trimming ---\n";
+wpst_assert( WPST_Bloat::should_dequeue_dashicons( false ) && ! WPST_Bloat::should_dequeue_dashicons( true ), 'Dashicons are dropped only for logged-out visitors' );
+$bl_scripts = (object) array( 'registered' => array( 'jquery' => (object) array( 'deps' => array( 'jquery-core', 'jquery-migrate' ) ) ) );
+wpst_assert( WPST_Bloat::strip_migrate_dependency( $bl_scripts ) && array( 'jquery-core' ) === $bl_scripts->registered['jquery']->deps, 'jQuery Migrate is removed from the jquery handle, jquery-core stays' );
+wpst_assert( ! WPST_Bloat::strip_migrate_dependency( $bl_scripts ) && ! WPST_Bloat::strip_migrate_dependency( (object) array( 'registered' => array() ) ), 'Stripping jQuery Migrate is a no-op when it is absent or jquery is not registered' );
+wpst_assert( null === WPST_Bloat::revision_limit( array() ) && null === WPST_Bloat::revision_limit( array( 'post_revisions_limit' => '' ) ) && null === WPST_Bloat::revision_limit( array( 'post_revisions_limit' => '0' ) ) && 5 === WPST_Bloat::revision_limit( array( 'post_revisions_limit' => '5' ) ), 'Revision limit: empty/0 leaves WordPress in charge, a number caps it' );
+$bl_saved_perf = get_option( 'wpst_performance_settings' );
+$bl = new WPST_Bloat();
+update_option( 'wpst_performance_settings', array( 'post_revisions_limit' => '3' ) );
+wpst_assert( 3 === $bl->filter_revisions_to_keep( -1 ) && 2 === $bl->filter_revisions_to_keep( 2 ) && 0 === $bl->filter_revisions_to_keep( 0 ), 'Revision cap applies to unlimited, never raises a lower limit, keeps revisions off when disabled' );
+update_option( 'wpst_performance_settings', array( 'post_revisions_limit' => '' ) );
+wpst_assert( -1 === $bl->filter_revisions_to_keep( -1 ), 'No revision cap configured: WordPress value is returned unchanged' );
+update_option( 'wpst_performance_settings', $bl_saved_perf );
+$bl_rules = array( '(.?.+?)/embed/?$' => 'index.php?pagename=$matches[1]&embed=true', '(.?.+?)/?$' => 'index.php?pagename=$matches[1]' );
+wpst_assert( array( '(.?.+?)/?$' => 'index.php?pagename=$matches[1]' ) === $bl->remove_embed_rewrites( $bl_rules ), 'oEmbed: /embed/ rewrite rules are removed, other rules kept' );
 
 echo "\n=== 17. Host Google Analytics Locally ===\n";
 $ga_dir = $tmp_env . '/wp-content/uploads/wpst-analytics';
