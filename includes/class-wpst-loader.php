@@ -181,6 +181,8 @@ class WPST_Loader {
 					'includes/modules/performance/class-wpst-preloader.php',
 					'includes/modules/performance/class-wpst-google-fonts.php',
 					'includes/modules/performance/class-wpst-local-analytics.php',
+					'includes/modules/performance/class-wpst-external-assets.php',
+					'includes/modules/performance/class-wpst-font-optimizer.php',
 					'includes/modules/performance/class-wpst-db-cleaner.php',
 					'includes/modules/performance/class-wpst-heartbeat.php',
 				)
@@ -197,9 +199,12 @@ class WPST_Loader {
 
 			$local_analytics = new WPST_Local_Analytics( $page_cache );
 			$local_analytics->init();
+			$external_assets = new WPST_External_Assets( $page_cache );
+			$external_assets->init();
 
 			$html_opt = new WPST_HTML_Optimizer( $page_cache, $this->modules['image_optimizer'] ?? null, $preloader );
 			$html_opt->set_google_fonts( $google_fonts );
+			$html_opt->set_external_assets( $external_assets );
 			$html_opt->init();
 
 			$db_cleaner = new WPST_DB_Cleaner();
@@ -213,6 +218,7 @@ class WPST_Loader {
 			$this->modules['preloader']      = $preloader;
 			$this->modules['google_fonts']   = $google_fonts;
 			$this->modules['local_analytics'] = $local_analytics;
+			$this->modules['external_assets'] = $external_assets;
 			$this->modules['db_cleaner']     = $db_cleaner;
 			$this->modules['heartbeat']      = $heartbeat;
 		}

@@ -126,7 +126,7 @@ $page_url = static function ( string $tab ) use ( $tabs ): string {
 $perf_page_cache_on = ! empty( $perf_settings['page_cache'] );
 $wp_cache_on        = ! empty( $cache_stats['wp_cache_defined'] );
 $dropin_on          = ! empty( $cache_stats['advanced_cache_active'] );
-$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts', 'local_analytics' );
+$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts', 'local_analytics', 'self_host_assets', 'self_host_gravatars', 'font_display_swap', 'preload_fonts_auto' );
 $perf_on_count      = 0;
 foreach ( $perf_flags as $flag ) {
 	if ( ! empty( $perf_settings[ $flag ] ) ) {
@@ -1145,6 +1145,53 @@ $nav_sections = array(
 
 				<section class="wpst-card">
 					<div class="wpst-card-head">
+						<h2>字体加载</h2>
+						<p>减少文字白屏，加快首屏字体显示。</p>
+					</div>
+					<?php $wpst_toggle_row( 'font_display_swap', ! empty( $perf_settings['font_display_swap'] ), '先显示系统字体', '为页面内联样式和本站 CSS 里的所有 <code>@font-face</code> 加上 <code>font-display: swap</code>：网页字体下载完成前先用系统字体显示文字，避免白屏。图标字体（Font Awesome、dashicons 等）不受影响。原 CSS 文件不会被修改，改用 <code>cache/wpst-min/css/</code> 里的副本。', '', '字体下载完成时文字会从系统字体切换成网页字体，可能有轻微跳动。' ); ?>
+					<?php $wpst_toggle_row( 'preload_fonts_auto', ! empty( $perf_settings['preload_fonts_auto'] ), '自动预加载字体', '从页面 CSS 中自动找出前 2 个文字字体的常规字重 woff2 文件并预加载，浏览器不必等 CSS 解析完再下载字体。可与「预加载」里手动填写的字体同时使用。' ); ?>
+				</section>
+
+				<?php
+				$wpst_ea       = $loader->modules['external_assets'] ?? null;
+				$wpst_ea_stats = null !== $wpst_ea ? $wpst_ea->get_stats() : null;
+				?>
+				<section class="wpst-card">
+					<div class="wpst-card-head">
+						<h2>外部资源本地化</h2>
+						<p>把公共 CDN 上的 CSS / JS 库和 Gravatar 头像下载到本站，减少 DNS 查询和第三方连接，更利于缓存与隐私合规。</p>
+					</div>
+					<?php $wpst_toggle_row( 'self_host_assets', ! empty( $perf_settings['self_host_assets'] ), '本地托管外部 CSS / JS', '自动识别来自 <code>cdn.jsdelivr.net</code>、<code>cdnjs.cloudflare.com</code>、<code>unpkg.com</code>、<code>code.jquery.com</code>、<code>ajax.googleapis.com</code>、<code>use.fontawesome.com</code>、<code>bootstrapcdn.com</code>、<code>cdn.rawgit.com</code> 的样式表和脚本（CSS 引用的字体和图片一并下载），保存到 <code>uploads/wpst-assets/</code> 后改用本地地址。下载在后台进行，完成前继续使用原地址。', '', '个别脚本会按自身地址再加载其他文件，本地化后可能找不到，把它加入下方排除列表即可。' ); ?>
+					<div data-wpst-depends="self_host_assets" class="wpst-sub">
+						<div class="wpst-field">
+							<label for="wpst-pf-ahx">排除的文件（每行一个 URL 或关键词）</label>
+							<textarea id="wpst-pf-ahx" name="self_host_assets_exclude" rows="2" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['self_host_assets_exclude'] ?? '' ) ); ?></textarea>
+						</div>
+					</div>
+					<?php $wpst_toggle_row( 'self_host_gravatars', ! empty( $perf_settings['self_host_gravatars'] ), '本地托管 Gravatar 头像', '评论和作者头像改从本站加载，每周自动更新一次。' ); ?>
+					<?php if ( is_array( $wpst_ea_stats ) && ( $wpst_ea_stats['css'] + $wpst_ea_stats['js'] + $wpst_ea_stats['avatars'] + $wpst_ea_stats['queued'] > 0 || ! empty( $wpst_ea_stats['failed'] ) ) ) : ?>
+						<div class="wpst-row">
+							<div class="wpst-row-label">
+								<strong>本地文件</strong>
+								<span>
+									<?php echo esc_html( sprintf( '%d 个 CSS、%d 个 JS、%d 个头像，共 %s', $wpst_ea_stats['css'], $wpst_ea_stats['js'], $wpst_ea_stats['avatars'], size_format( $wpst_ea_stats['bytes'] ) ?: '0 B' ) ); ?>
+									<?php echo $wpst_ea_stats['queued'] > 0 ? esc_html( sprintf( ' · %d 项等待后台下载', $wpst_ea_stats['queued'] ) ) : ''; ?>
+									<?php echo $wpst_ea_stats['last_run'] > 0 ? esc_html( ' · 上次下载 ' . wp_date( 'Y-m-d H:i', $wpst_ea_stats['last_run'] ) ) : ''; ?>
+								</span>
+								<?php foreach ( array_slice( $wpst_ea_stats['failed'], 0, 3, true ) as $wpst_ea_fail ) : ?>
+									<span class="wpst-risk"><span aria-hidden="true">⚠</span> <?php echo esc_html( sprintf( '下载失败（已重试 %d 次，继续使用原地址）：%s', (int) ( $wpst_ea_fail['tries'] ?? 1 ), (string) ( $wpst_ea_fail['error'] ?? '' ) ) ); ?></span>
+								<?php endforeach; ?>
+							</div>
+							<div>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="assets_regenerate"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>重新下载</button>
+								<button type="button" class="wpst-btn wpst-cache-btn" data-act="assets_clear" data-confirm="删除所有本地化的外部文件和头像？页面会暂时改回原地址，之后自动重新下载。">清除本地副本</button>
+							</div>
+						</div>
+					<?php endif; ?>
+				</section>
+
+				<section class="wpst-card">
+					<div class="wpst-card-head">
 						<h2>JavaScript</h2>
 						<p>开启后若页面功能异常，把对应脚本加入排除列表即可。</p>
 					</div>
@@ -1162,7 +1209,21 @@ $nav_sections = array(
 							<label for="wpst-pf-dlx">排除的脚本（每行一个 URL 或关键词）</label>
 							<textarea id="wpst-pf-dlx" name="delay_js_exclude" rows="3" class="wpst-textarea is-code"><?php echo esc_textarea( (string) ( $perf_settings['delay_js_exclude'] ?? '' ) ); ?></textarea>
 						</div>
-						<div class="wpst-input-unit">
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-pf-dls">延迟范围</label><span>「仅第三方脚本」只延迟从其他域名加载的脚本（统计、广告、像素、聊天挂件等）和已知的第三方内联代码，本站脚本照常执行，首屏更不容易出问题。</span></div>
+							<select id="wpst-pf-dls" name="delay_js_scope" class="wpst-input">
+								<option value="all" <?php selected( $perf_settings['delay_js_scope'] ?? 'all', 'all' ); ?>>全部脚本</option>
+								<option value="third_party" <?php selected( $perf_settings['delay_js_scope'] ?? 'all', 'third_party' ); ?>>仅第三方脚本</option>
+							</select>
+						</div>
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-pf-dlm">执行时机</label><span>「浏览器空闲时」在页面加载完、浏览器空闲时自动执行，不必等访客操作，适合首屏依赖 JS 的站点；「用户交互后」提分最多。两种模式下访客一有操作都会立即执行。</span></div>
+							<select id="wpst-pf-dlm" name="delay_js_mode" class="wpst-input">
+								<option value="interaction" <?php selected( $perf_settings['delay_js_mode'] ?? 'interaction', 'interaction' ); ?>>用户交互后</option>
+								<option value="idle" <?php selected( $perf_settings['delay_js_mode'] ?? 'interaction', 'idle' ); ?>>浏览器空闲时</option>
+							</select>
+						</div>
+						<div class="wpst-input-unit" data-wpst-show-when="delay_js_mode=interaction">
 							<label for="wpst-pf-dlt">兜底超时</label>
 							<input type="number" id="wpst-pf-dlt" name="delay_js_timeout" class="wpst-input is-num" value="<?php echo esc_attr( (string) ( $perf_settings['delay_js_timeout'] ?? 10 ) ); ?>" />
 							<span>秒，0 表示仅在交互时执行</span>

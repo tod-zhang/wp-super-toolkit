@@ -51,6 +51,7 @@ $options_to_delete = array(
 	'wpst_seo_settings',
 	'wpst_google_fonts_state',
 	'wpst_local_analytics_state',
+	'wpst_external_assets_state',
 );
 
 foreach ( $options_to_delete as $option_name ) {
@@ -67,6 +68,7 @@ if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
 	wp_clear_scheduled_hook( 'wpst_af_bulk_run' );
 	wp_clear_scheduled_hook( 'wpst_google_fonts_download' );
 	wp_clear_scheduled_hook( 'wpst_local_analytics_refresh' );
+	wp_clear_scheduled_hook( 'wpst_external_assets_download' );
 }
 if ( function_exists( 'delete_site_transient' ) ) {
 	delete_site_transient( 'wpst_gh_release_cache' );
@@ -108,5 +110,22 @@ if ( function_exists( 'wp_upload_dir' ) ) {
 		}
 		@unlink( $wpst_ga_dir . '/.htaccess' );
 		@rmdir( $wpst_ga_dir );
+	}
+}
+
+// Self-hosted CDN CSS / JS and Gravatar copies live in uploads/wpst-assets/.
+if ( function_exists( 'wp_upload_dir' ) ) {
+	$wpst_upload = wp_upload_dir( null, false );
+	$wpst_assets = ! empty( $wpst_upload['basedir'] ) ? rtrim( (string) $wpst_upload['basedir'], '/\\' ) . '/wpst-assets' : '';
+	if ( '' !== $wpst_assets && is_dir( $wpst_assets ) ) {
+		foreach ( array( 'css', 'js', 'files', 'avatars' ) as $wpst_sub ) {
+			foreach ( glob( $wpst_assets . '/' . $wpst_sub . '/*' ) ?: array() as $wpst_file ) {
+				@unlink( $wpst_file );
+			}
+			@rmdir( $wpst_assets . '/' . $wpst_sub );
+		}
+		@unlink( $wpst_assets . '/.htaccess' );
+		@unlink( $wpst_assets . '/index.php' );
+		@rmdir( $wpst_assets );
 	}
 }
