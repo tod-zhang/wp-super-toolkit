@@ -111,9 +111,9 @@ class WPST_SEO {
 			'new_window_external'      => true,
 			'nofollow_exclude_domains' => '',
 			// Images.
-			'img_alt'                  => true,
+			'img_alt'                  => false,
 			'img_alt_format'           => '%filename%',
-			'img_title'                => true,
+			'img_title'                => false,
 			'img_title_format'         => '%title% %count(title)%',
 			// WooCommerce.
 			'wc_remove_product_base'   => false,

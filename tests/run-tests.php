@@ -2381,7 +2381,7 @@ $rm = ( new WPST_SEO() )->get_settings();
 wpst_assert( false === $rm['noindex_tax_post_tag'] && ! isset( $rm['noindex_tax_product_tag'] ), 'Sites with Rank Math settings keep Rank Math defaults' );
 delete_option( 'rank-math-options-titles' );
 
-wpst_assert( true === $seo_defaults['new_window_external'] && true === $seo_defaults['img_alt'] && true === $seo_defaults['img_title'], 'External links open in a new tab and image alt/title are filled by default' );
+wpst_assert( true === $seo_defaults['new_window_external'] && false === $seo_defaults['img_alt'] && false === $seo_defaults['img_title'], 'External links open in a new tab by default; image alt/title auto-fill stays off' );
 // Rank Math option import.
 $mapped = WPST_SEO::map_rank_math_options(
 	array(
