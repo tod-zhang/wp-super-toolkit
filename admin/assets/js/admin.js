@@ -1156,4 +1156,69 @@
 			});
 		});
 	}
+	const htLoad = document.getElementById('wpst-htaccess-load');
+	const htSave = document.getElementById('wpst-htaccess-save');
+	const htText = document.getElementById('wpst-htaccess-content');
+	const htConfirm = document.getElementById('wpst-htaccess-confirm');
+	const htBackups = document.getElementById('wpst-htaccess-backups');
+	if (htLoad && htSave && htText && htConfirm && htBackups) {
+		let htEditable = false;
+		const syncSave = function () { htSave.disabled = !(htEditable && htConfirm.checked); };
+		const renderState = function (state) {
+			htText.value = state.content || '';
+			htEditable = !!state.editable && !!state.writable;
+			htText.readOnly = !htEditable;
+			syncSave();
+			const list = state.backups || [];
+			let html = '';
+			if (!state.exists) html += '<p>网站根目录还没有 .htaccess 文件，保存后会新建。</p>';
+			if (!state.writable) html += '<p>.htaccess 不可写，只能查看。</p>';
+			html += list.length ? '<p><strong>备份</strong></p>' : '<p>还没有备份。</p>';
+			list.forEach(function (b) {
+				const when = new Date(b.time * 1000).toLocaleString();
+				html += '<div class="wpst-backup-row"><span>' + escapeHtml(when) + ' · ' + escapeHtml(String(b.size)) + ' B</span>'
+					+ (htEditable ? '<button type="button" class="wpst-btn is-ghost" data-backup="' + escapeHtml(b.name) + '">恢复这份</button>' : '') + '</div>';
+			});
+			htBackups.innerHTML = html;
+		};
+		htConfirm.addEventListener('change', syncSave);
+		htLoad.addEventListener('click', async function () {
+			await withBusy(htLoad, async function () {
+				try {
+					renderState(await ajaxCall('wpst_seo_action', { op: 'htaccess_get' }));
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+		htSave.addEventListener('click', async function () {
+			await withBusy(htSave, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'htaccess_save', confirm: htConfirm.checked ? 'true' : '', content: htText.value });
+					toast(res.message || '已保存');
+					if (res.state) renderState(res.state);
+				} catch (err) {
+					toast(err.message, true);
+					try { renderState(await ajaxCall('wpst_seo_action', { op: 'htaccess_get' })); } catch (e) { /* keep editor as is */ }
+				}
+			});
+		});
+		htBackups.addEventListener('click', async function (e) {
+			const btn = e.target.closest('[data-backup]');
+			if (!btn) return;
+			if (!htConfirm.checked) {
+				toast('请先勾选「我了解修改 .htaccess 的风险」', true);
+				return;
+			}
+			await withBusy(btn, async function () {
+				try {
+					const res = await ajaxCall('wpst_seo_action', { op: 'htaccess_restore', confirm: 'true', backup: btn.getAttribute('data-backup') });
+					toast(res.message || '已恢复');
+					if (res.state) renderState(res.state);
+				} catch (err) {
+					toast(err.message, true);
+				}
+			});
+		});
+	}
 })();

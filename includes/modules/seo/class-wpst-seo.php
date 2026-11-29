@@ -95,7 +95,34 @@ class WPST_SEO {
 			'disable_author_archives'  => false,
 			'disable_date_archives'    => false,
 			'verify_custom'            => '',
+			// Sitemap (core wp-sitemap.xml, extended).
+			'sitemap'                  => true,
+			'sitemap_users'            => false,
+			'sitemap_exclude_ids'      => '',
+			'sitemap_exclude_terms'    => '',
+			// robots.txt (virtual; empty keeps WordPress' default).
+			'robots_txt'               => '',
+			// Links.
+			'strip_category_base'      => false,
+			'attachment_redirect'      => true,
+			'attachment_redirect_url'  => '',
+			'nofollow_external'        => false,
+			'nofollow_image'           => false,
+			'new_window_external'      => false,
+			'nofollow_exclude_domains' => '',
+			// Images.
+			'img_alt'                  => false,
+			'img_alt_format'           => '%filename%',
+			'img_title'                => false,
+			'img_title_format'         => '%title% %count(title)%',
+			// WooCommerce.
+			'wc_remove_product_base'   => false,
+			'wc_remove_category_base'  => false,
+			'wc_remove_parent_slugs'   => false,
+			'wc_noindex_hidden'        => true,
+			'wc_remove_generator'      => true,
 			'imported_at'              => 0,
+			'import_version'           => 0,
 		);
 	}
 
@@ -179,6 +206,7 @@ class WPST_SEO {
 			if ( 0 === strpos( $key, 'pt_' ) || 0 === strpos( $key, 'tax_' ) ) {
 				// author / date / search share their noindex switch with the general rules.
 				$out[ 'noindex_' . $key ] = false;
+				$out[ 'sitemap_' . $key ]  = 'pt_attachment' !== $key;
 			}
 		}
 		// Tags are thin archives; Rank Math leaves them indexable, so do we.
@@ -271,7 +299,7 @@ class WPST_SEO {
 	 * @param array $general `rank-math-options-general`.
 	 * @return array<string, mixed> Settings to merge.
 	 */
-	public static function map_rank_math_options( array $titles, array $general ): array {
+	public static function map_rank_math_options( array $titles, array $general, array $sitemap = array() ): array {
 		$on  = static fn( $v ): bool => true === $v || 'on' === $v || '1' === $v || 1 === $v;
 		$out = array();
 
@@ -357,7 +385,75 @@ class WPST_SEO {
 			$out['verify_custom'] = (string) $general['custom_webmaster_tags'];
 		}
 
+		// Links, images, robots.txt, WooCommerce (rank-math-options-general).
+		$general_flags = array(
+			'strip_category_base'             => 'strip_category_base',
+			'attachment_redirect_urls'        => 'attachment_redirect',
+			'nofollow_external_links'         => 'nofollow_external',
+			'nofollow_image_links'            => 'nofollow_image',
+			'new_window_external_links'       => 'new_window_external',
+			'add_img_alt'                     => 'img_alt',
+			'add_img_title'                   => 'img_title',
+			'wc_remove_product_base'          => 'wc_remove_product_base',
+			'wc_remove_category_base'         => 'wc_remove_category_base',
+			'wc_remove_category_parent_slugs' => 'wc_remove_parent_slugs',
+			'wc_remove_generator'             => 'wc_remove_generator',
+			'noindex_hidden_products'         => 'wc_noindex_hidden',
+		);
+		foreach ( $general_flags as $rm => $ours ) {
+			if ( array_key_exists( $rm, $general ) ) {
+				$out[ $ours ] = $on( $general[ $rm ] );
+			}
+		}
+		$general_text = array(
+			'attachment_redirect_default' => 'attachment_redirect_url',
+			'img_alt_format'              => 'img_alt_format',
+			'img_title_format'            => 'img_title_format',
+			'robots_txt_content'          => 'robots_txt',
+		);
+		foreach ( $general_text as $rm => $ours ) {
+			if ( isset( $general[ $rm ] ) && is_scalar( $general[ $rm ] ) ) {
+				$out[ $ours ] = (string) $general[ $rm ];
+			}
+		}
+		if ( isset( $general['nofollow_exclude_domains'] ) ) {
+			$domains = is_array( $general['nofollow_exclude_domains'] ) ? $general['nofollow_exclude_domains'] : preg_split( '/[\s,]+/', (string) $general['nofollow_exclude_domains'] );
+			$out['nofollow_exclude_domains'] = implode( "\n", array_filter( array_map( 'trim', (array) $domains ) ) );
+		}
+
+		// Sitemap (rank-math-options-sitemap).
+		foreach ( $sitemap as $key => $val ) {
+			if ( is_string( $key ) && preg_match( '/^(pt|tax)_(.+)_sitemap$/', $key, $m ) ) {
+				$out[ 'sitemap_' . $m[1] . '_' . $m[2] ] = $on( $val );
+			}
+		}
+		if ( array_key_exists( 'authors_sitemap', $sitemap ) ) {
+			$out['sitemap_users'] = $on( $sitemap['authors_sitemap'] );
+		}
+		if ( isset( $sitemap['exclude_posts'] ) && is_scalar( $sitemap['exclude_posts'] ) ) {
+			$out['sitemap_exclude_ids'] = self::id_list( (string) $sitemap['exclude_posts'] );
+		}
+		if ( isset( $sitemap['exclude_terms'] ) && is_scalar( $sitemap['exclude_terms'] ) ) {
+			$out['sitemap_exclude_terms'] = self::id_list( (string) $sitemap['exclude_terms'] );
+		}
+
 		return $out;
+	}
+
+	/**
+	 * Settings keys added by each import version (for upgrades that import only new keys).
+	 */
+	public const IMPORT_VERSION = 2;
+
+	/**
+	 * Normalize a comma/space separated list of IDs to "1,2,3".
+	 *
+	 * @param string $raw Raw list.
+	 * @return string
+	 */
+	public static function id_list( string $raw ): string {
+		$ids = array_filter( array_map( 'intval', preg_split( '/[^0-9]+/', $raw ) ?: array() ) );
+		return implode( ',', array_values( array_unique( $ids ) ) );
 	}
 
 	/**
@@ -365,15 +461,27 @@ class WPST_SEO {
 	 *
 	 * @return int Number of settings imported (0 when Rank Math left nothing).
 	 */
-	public function import_from_rank_math(): int {
+	public function import_from_rank_math( bool $only_new = false ): int {
 		$titles  = get_option( 'rank-math-options-titles', array() );
 		$general = get_option( 'rank-math-options-general', array() );
-		$mapped  = self::map_rank_math_options( is_array( $titles ) ? $titles : array(), is_array( $general ) ? $general : array() );
+		$sitemap = get_option( 'rank-math-options-sitemap', array() );
+		$mapped  = self::map_rank_math_options( is_array( $titles ) ? $titles : array(), is_array( $general ) ? $general : array(), is_array( $sitemap ) ? $sitemap : array() );
+		$saved   = get_option( self::OPTION, array() );
+		$saved   = is_array( $saved ) ? $saved : array();
+		if ( $only_new ) {
+			// Upgrade from an earlier import: add only keys the user has never saved.
+			$mapped = array_diff_key( $mapped, $saved );
+		}
+		$stamp = array( 'import_version' => self::IMPORT_VERSION );
+		if ( ! $only_new ) {
+			$stamp['imported_at'] = time();
+		}
 		if ( empty( $mapped ) ) {
+			update_option( self::OPTION, array_merge( $saved, $stamp ) );
+			$this->flush_settings();
 			return 0;
 		}
-		$saved = get_option( self::OPTION, array() );
-		$saved = array_merge( is_array( $saved ) ? $saved : array(), $mapped, array( 'imported_at' => time() ) );
+		$saved = array_merge( $saved, $mapped, $stamp );
 		update_option( self::OPTION, $saved );
 		$this->flush_settings();
 		return count( $mapped );
@@ -645,6 +753,8 @@ class WPST_SEO {
 		if ( ! in_array( 'noindex', $robots, true ) && ! in_array( 'index', $robots, true ) ) {
 			if ( ! empty( $s[ 'noindex_' . $tpl_key ] ) || ( ! empty( $s['noindex_password'] ) && ! empty( $post->post_password ) ) ) {
 				$robots[] = 'noindex';
+			} elseif ( 'product' === $pt && ! empty( $s['wc_noindex_hidden'] ) && self::is_hidden_product( $post ) ) {
+				$robots[] = 'noindex';
 			}
 		}
 
@@ -694,6 +804,19 @@ class WPST_SEO {
 			'section'     => (string) $ctx['category'],
 			'author_fb'   => '' !== $author_fb ? $author_fb : (string) $s['facebook_author'],
 		);
+	}
+
+	/**
+	 * WooCommerce catalog visibility "Hidden" (excluded from both catalog and search).
+	 *
+	 * @param WP_Post|object $post Product.
+	 * @return bool
+	 */
+	public static function is_hidden_product( $post ): bool {
+		if ( ! function_exists( 'has_term' ) ) {
+			return false;
+		}
+		return has_term( 'exclude-from-catalog', 'product_visibility', $post ) && has_term( 'exclude-from-search', 'product_visibility', $post );
 	}
 
 	/**
