@@ -799,7 +799,7 @@ class WPST_Image_Optimizer {
 
 		// Protect existing <picture>...</picture> blocks from double-wrapping.
 		$protected = array();
-		$html      = (string) preg_replace_callback(
+		$html      = self::rx_cb(
 			'#<picture\b[^>]*>.*?</picture>#is',
 			static function ( array $m ) use ( &$protected ): string {
 				$key               = '<!--WPST_PICTURE_' . count( $protected ) . '-->';
@@ -809,7 +809,7 @@ class WPST_Image_Optimizer {
 			$html
 		);
 
-		$html = (string) preg_replace_callback(
+		$html = self::rx_cb(
 			'#<img\b[^>]*>#i',
 			function ( array $m ) use ( $baseurl, $basedir, $exclude_classes ): string {
 				$img = $m[0];
@@ -904,7 +904,7 @@ class WPST_Image_Optimizer {
 	 * @return string
 	 */
 	private function rewrite_inline_backgrounds( string $html, string $baseurl, string $basedir ): string {
-		return (string) preg_replace_callback(
+		return self::rx_cb(
 			'/\sstyle=(["\'])(.*?)\1/is',
 			function ( array $m ) use ( $baseurl, $basedir ): string {
 				$quote = $m[1];
@@ -1095,5 +1095,36 @@ NGINX;
 		} else {
 			echo '<button type="button" class="button button-small wpst-opt-single-img" data-id="' . esc_attr( (string) $attachment_id ) . '">' . esc_html__( '立即优化', 'wp-super-toolkit' ) . '</button>';
 		}
+	}
+
+	/**
+	 * preg_replace() that hands back the input unchanged when PCRE gives up (backtrack or JIT
+	 * limit on a very large inline script/style): an empty string here would be a blank page.
+	 *
+	 * @param string|array<int, string> $pattern     Pattern(s).
+	 * @param string|array<int, string> $replacement Replacement(s).
+	 * @param string                    $subject     Subject.
+	 * @param int                       $limit       Limit.
+	 * @return string
+	 */
+	private static function rx( $pattern, $replacement, $subject, int $limit = -1 ): string {
+		$subject = (string) $subject;
+		$out     = preg_replace( $pattern, $replacement, $subject, $limit );
+		return null === $out ? $subject : $out;
+	}
+
+	/**
+	 * preg_replace_callback() with the same fail-safe as rx().
+	 *
+	 * @param string   $pattern  Pattern.
+	 * @param callable $callback Callback.
+	 * @param string   $subject  Subject.
+	 * @param int      $limit    Limit.
+	 * @return string
+	 */
+	private static function rx_cb( string $pattern, callable $callback, $subject, int $limit = -1 ): string {
+		$subject = (string) $subject;
+		$out     = preg_replace_callback( $pattern, $callback, $subject, $limit );
+		return null === $out ? $subject : $out;
 	}
 }

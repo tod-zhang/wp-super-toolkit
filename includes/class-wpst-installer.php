@@ -56,7 +56,7 @@ class WPST_Installer {
 		// Remove our static-cache block from the site .htaccess.
 		if ( defined( 'ABSPATH' ) ) {
 			$htaccess = ( function_exists( 'get_home_path' ) ? rtrim( (string) get_home_path(), '/\\' ) : rtrim( ABSPATH, '/\\' ) ) . '/.htaccess';
-			if ( file_exists( $htaccess ) && is_writable( $htaccess ) ) {
+			if ( file_exists( $htaccess ) && is_writable( $htaccess ) && is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php' ) ) {
 				require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-page-cache.php';
 				$c = (string) file_get_contents( $htaccess );
 				if ( strpos( $c, '# BEGIN WP Super Toolkit Performance & Cache' ) !== false ) {
@@ -78,7 +78,7 @@ class WPST_Installer {
 		}
 
 		// Remove the WP_CACHE line we added to wp-config.php (user-written defines stay untouched).
-		if ( defined( 'ABSPATH' ) ) {
+		if ( defined( 'ABSPATH' ) && is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-wp-config.php' ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-wp-config.php';
 			WPST_WP_Config::disable();
 		}
@@ -256,9 +256,30 @@ class WPST_Installer {
 	 *
 	 * @return void
 	 */
-	public static function seed_default_options(): void {
-		if ( ! class_exists( 'WPST_Last_Modified' ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/class-wpst-last-modified.php';
+	public static function maybe_seed_default_options(): void {
+		// The defaults only need adding once per plugin version (each request used to build them,
+		// reading advanced-cache.php and loading two module files every time).
+		if ( WPST_VERSION === get_option( 'wpst_defaults_seeded', '' ) ) {
+			return;
+		}
+		if ( self::seed_default_options() ) {
+			update_option( 'wpst_defaults_seeded', WPST_VERSION );
+		}
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return bool False when module files it needs are missing (a half-copied update); nothing is written then.
+	 */
+	public static function seed_default_options(): bool {
+		foreach ( array( 'WPST_Last_Modified' => 'includes/modules/last-modified/class-wpst-last-modified.php', 'WPST_Antispam' => 'includes/modules/antispam/class-wpst-antispam.php' ) as $class => $file ) {
+			if ( ! class_exists( $class ) ) {
+				if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
+					return false;
+				}
+				require_once WPST_PLUGIN_DIR . $file;
+			}
 		}
 		$defaults = array(
 			'wpst_modules_settings'         => array(
@@ -370,9 +391,6 @@ class WPST_Installer {
 			),
 		);
 
-		if ( ! class_exists( 'WPST_Antispam' ) ) {
-			require_once WPST_PLUGIN_DIR . 'includes/modules/antispam/class-wpst-antispam.php';
-		}
 		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
 
 		// Fresh install with page cache on: deploy advanced-cache.php + WP_CACHE once on
@@ -395,6 +413,7 @@ class WPST_Installer {
 			$perf['delay_js_exclude'] = self::default_delay_js_exclusions();
 			update_option( 'wpst_performance_settings', $perf );
 		}
+		return true;
 	}
 
 	/**

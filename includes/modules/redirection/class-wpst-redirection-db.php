@@ -350,8 +350,13 @@ class WPST_Redirection_DB {
 	 * @param string $normalized_path Normalized request path.
 	 * @return array<int, array<string, mixed>>
 	 */
-	public function get_candidates_for_path( string $normalized_path ): array {
+	public function get_candidates_for_path( $normalized_path ): array {
 		global $wpdb;
+		// One or more normalized forms of the path (raw and percent-decoded).
+		$paths = array_values( array_unique( array_map( 'strval', (array) $normalized_path ) ) );
+		if ( empty( $paths ) ) {
+			$paths = array( '/' );
+		}
 		$items_table  = $this->table( 'items' );
 		$groups_table = $this->table( 'groups' );
 
@@ -360,10 +365,10 @@ class WPST_Redirection_DB {
 				LEFT JOIN {$groups_table} g ON r.group_id = g.id
 				WHERE r.status = 'enabled'
 				  AND (g.status = 'enabled' OR g.status IS NULL)
-				  AND r.match_url IN (%s, 'regex')
+				  AND r.match_url IN (" . implode( ',', array_fill( 0, count( $paths ), '%s' ) ) . ", 'regex')
 				ORDER BY r.position ASC, r.id ASC";
 
-		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $normalized_path ), ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( $sql, ...$paths ), ARRAY_A );
 		return is_array( $rows ) ? $rows : array();
 	}
 
@@ -432,7 +437,7 @@ class WPST_Redirection_DB {
 			if ( false === $updated ) {
 				return new WP_Error( 'wpst_redir_update_failed', __( '更新重定向规则失败。', 'wp-super-toolkit' ), array( 'status' => 500 ) );
 			}
-			return $this->get_item( $id );
+			return $this->after_save( $this->get_item( $id ) );
 		}
 
 		$row_data['last_count']  = 0;
@@ -441,7 +446,21 @@ class WPST_Redirection_DB {
 		if ( false === $inserted ) {
 			return new WP_Error( 'wpst_redir_create_failed', __( '创建重定向规则失败。', 'wp-super-toolkit' ), array( 'status' => 500 ) );
 		}
-		return $this->get_item( (int) $wpdb->insert_id );
+		return $this->after_save( $this->get_item( (int) $wpdb->insert_id ) );
+	}
+
+	/**
+	 * Tell listeners (the page cache) that a rule was saved, so a cached copy of its source URL
+	 * does not keep hiding the redirect.
+	 *
+	 * @param array<string, mixed>|null $item Saved rule.
+	 * @return array<string, mixed>|null
+	 */
+	private function after_save( $item ) {
+		if ( is_array( $item ) && 'enabled' === ( $item['status'] ?? 'enabled' ) && function_exists( 'do_action' ) ) {
+			do_action( 'wpst_redirection_item_saved', $item );
+		}
+		return $item;
 	}
 
 	/**
@@ -467,7 +486,13 @@ class WPST_Redirection_DB {
 			case 'delete':
 				return (int) $wpdb->query( "DELETE FROM {$table} WHERE {$where}" );
 			case 'enable':
-				return (int) $wpdb->query( "UPDATE {$table} SET status = 'enabled' WHERE {$where}" );
+				$n = (int) $wpdb->query( "UPDATE {$table} SET status = 'enabled' WHERE {$where}" );
+				if ( $n > 0 && function_exists( 'do_action' ) ) {
+					foreach ( (array) $wpdb->get_results( "SELECT * FROM {$table} WHERE {$where} LIMIT 1000", ARRAY_A ) as $row ) {
+						do_action( 'wpst_redirection_item_saved', $row );
+					}
+				}
+				return $n;
 			case 'disable':
 				return (int) $wpdb->query( "UPDATE {$table} SET status = 'disabled' WHERE {$where}" );
 			case 'reset':

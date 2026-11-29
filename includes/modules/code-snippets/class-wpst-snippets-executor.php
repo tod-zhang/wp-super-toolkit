@@ -381,11 +381,24 @@ class WPST_Snippets_Executor {
 		if ( ! $snippet || ! $snippet['active'] ) {
 			return '';
 		}
+		// Like Code Snippets: only content snippets can be shown with the shortcode. Anyone who
+		// can write a post could otherwise print the source of a PHP snippet (API keys included)
+		// or run a functions snippet a second time ("cannot redeclare" is an uncatchable fatal).
+		if ( 'content' !== (string) ( $snippet['scope'] ?? '' ) ) {
+			return '';
+		}
 
 		$code = (string) $snippet['code'];
 		if ( filter_var( $atts['php'], FILTER_VALIDATE_BOOLEAN ) ) {
+			// HTML content with embedded PHP blocks, evaluated as a template.
 			ob_start();
-			$this->execute_snippet( $snippet, false );
+			try {
+				self::eval_isolated( "?>\n" . $code . "\n<?php " );
+			} catch ( \Throwable $e ) {
+				if ( $id > 0 ) {
+					$this->db->record_snippet_error( $id, $e->getMessage(), $e->getLine() );
+				}
+			}
 			$output = (string) ob_get_clean();
 		} else {
 			$output = do_shortcode( $code );

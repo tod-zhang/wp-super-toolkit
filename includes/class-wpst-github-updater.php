@@ -191,12 +191,57 @@ class WPST_GitHub_Updater {
 		if ( function_exists( 'wp_update_plugins' ) ) {
 			wp_update_plugins();
 		}
-		if ( function_exists( 'wp_maybe_auto_update' ) ) {
-			wp_maybe_auto_update();
-			return true;
-		}
 
-		return false;
+		return $this->run_self_update();
+	}
+
+	/**
+	 * Update only this plugin through core's automatic updater (same checks, lock, fatal-error
+	 * rollback). wp_maybe_auto_update() would also run every other pending automatic update
+	 * (core, other plugins, themes) once an hour.
+	 *
+	 * @return bool True when an update attempt was made.
+	 */
+	public function run_self_update(): bool {
+		if ( ! class_exists( 'WP_Automatic_Updater' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/class-wp-upgrader.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/admin.php';
+			require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		}
+		if ( ! class_exists( 'WP_Automatic_Updater' ) ) {
+			return false;
+		}
+		$plugins = function_exists( 'get_site_transient' ) ? get_site_transient( 'update_plugins' ) : null;
+		$item    = is_object( $plugins ) && isset( $plugins->response[ WPST_PLUGIN_BASENAME ] ) ? $plugins->response[ WPST_PLUGIN_BASENAME ] : null;
+		if ( ! is_object( $item ) ) {
+			return false;
+		}
+		$updater = new WP_Automatic_Updater();
+		if ( $updater->is_disabled() || ! $updater->should_update( 'plugin', $item, defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' ) ) {
+			return false;
+		}
+		$locking = class_exists( 'WP_Upgrader' ) && method_exists( 'WP_Upgrader', 'create_lock' );
+		if ( $locking && ! WP_Upgrader::create_lock( 'auto_updater' ) ) {
+			return false; // Core's own automatic update run is busy.
+		}
+		try {
+			$result = $updater->update( 'plugin', $item );
+		} finally {
+			if ( $locking ) {
+				WP_Upgrader::release_lock( 'auto_updater' );
+			}
+		}
+		$this->record_automatic_results(
+			array(
+				'plugin' => array(
+					(object) array(
+						'item'     => $item,
+						'result'   => $result,
+						'messages' => array(),
+					),
+				),
+			)
+		);
+		return true;
 	}
 
 	/**
@@ -560,6 +605,7 @@ class WPST_GitHub_Updater {
 
 		$browser_zip = '';
 		$api_zip     = '';
+		$zip_digest  = '';
 		if ( ! empty( $data['assets'] ) && is_array( $data['assets'] ) ) {
 			foreach ( $data['assets'] as $asset ) {
 				if ( ! is_array( $asset ) || empty( $asset['name'] ) ) {
@@ -569,6 +615,7 @@ class WPST_GitHub_Updater {
 				if ( 'wp-super-toolkit.zip' === $name || ( '' === $browser_zip && str_ends_with( $name, '.zip' ) ) ) {
 					$browser_zip = (string) ( $asset['browser_download_url'] ?? '' );
 					$api_zip     = (string) ( $asset['url'] ?? '' );
+					$zip_digest  = (string) ( $asset['digest'] ?? '' );
 					if ( 'wp-super-toolkit.zip' === $name ) {
 						break;
 					}
@@ -586,6 +633,7 @@ class WPST_GitHub_Updater {
 			'html_url'             => (string) ( $data['html_url'] ?? ( 'https://github.com/' . $cfg['repo'] . '/releases' ) ),
 			'browser_download_url' => $browser_zip,
 			'asset_api_url'        => $api_zip,
+			'asset_digest'         => $zip_digest,
 			'zipball_url'          => (string) ( $data['zipball_url'] ?? '' ),
 		);
 
@@ -717,9 +765,14 @@ class WPST_GitHub_Updater {
 			return $reply;
 		}
 
-		$cfg = $this->get_config();
+		$cfg    = $this->get_config();
+		$digest = $this->expected_digest( $package );
 		if ( '' === $cfg['token'] ) {
-			return $reply;
+			if ( '' === $digest || ! function_exists( 'download_url' ) ) {
+				return $reply;
+			}
+			// Public release asset with a published SHA-256: download it here so it can be checked.
+			return self::verify_download( download_url( $package, 300 ), $digest );
 		}
 
 		if ( ! str_starts_with( $package, 'https://api.github.com/repos/' ) ) {
@@ -748,13 +801,50 @@ class WPST_GitHub_Updater {
 
 		$location = (string) wp_remote_retrieve_header( $resp, 'location' );
 		if ( '' !== $location && function_exists( 'download_url' ) ) {
-			return download_url( $location, 300 );
+			return self::verify_download( download_url( $location, 300 ), $digest );
 		}
 
 		return new WP_Error(
 			'wpst_gh_download_failed',
 			sprintf( __( '无法从 GitHub 私有仓库获取安装包下载地址（HTTP %d），请检查 GitHub Token 权限。', 'wp-super-toolkit' ), (int) wp_remote_retrieve_response_code( $resp ) )
 		);
+	}
+
+	/**
+	 * SHA-256 GitHub published for the release asset behind $package ('' when unknown).
+	 *
+	 * @param string $package Package URL.
+	 * @return string
+	 */
+	private function expected_digest( string $package ): string {
+		$release = $this->fetch_latest_release( false );
+		if ( ! is_array( $release ) || empty( $release['asset_digest'] ) ) {
+			return '';
+		}
+		if ( $package !== (string) ( $release['browser_download_url'] ?? '' ) && $package !== (string) ( $release['asset_api_url'] ?? '' ) ) {
+			return '';
+		}
+		$digest = strtolower( (string) $release['asset_digest'] );
+		return 1 === preg_match( '/^sha256:[0-9a-f]{64}$/', $digest ) ? substr( $digest, 7 ) : '';
+	}
+
+	/**
+	 * Reject a downloaded package whose SHA-256 does not match (corrupted or tampered download).
+	 *
+	 * @param string|WP_Error $file   Downloaded temp file.
+	 * @param string          $sha256 Expected hash ('' skips the check).
+	 * @return string|WP_Error
+	 */
+	public static function verify_download( $file, string $sha256 ) {
+		if ( ! is_string( $file ) || '' === $sha256 ) {
+			return $file;
+		}
+		$actual = (string) @hash_file( 'sha256', $file );
+		if ( ! hash_equals( $sha256, $actual ) ) {
+			@unlink( $file );
+			return new WP_Error( 'wpst_gh_checksum', __( '下载的安装包校验失败（SHA-256 与 GitHub 发布的不一致），已取消本次更新。', 'wp-super-toolkit' ) );
+		}
+		return $file;
 	}
 
 	/**

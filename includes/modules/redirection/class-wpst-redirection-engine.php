@@ -55,14 +55,18 @@ class WPST_Redirection_Engine {
 			return null;
 		}
 
+		// Browsers send non-ASCII paths percent-encoded while rules are often saved as typed
+		// (/中文/), so both forms are looked up and compared.
+		$decoded_uri     = rawurldecode( $request_uri );
 		$normalized_path = WPST_Redirection_DB::normalize_match_url( $request_uri, false );
-		$candidates      = $this->db->get_candidates_for_path( $normalized_path );
+		$candidates      = $this->db->get_candidates_for_path( array( $normalized_path, WPST_Redirection_DB::normalize_match_url( $decoded_uri, false ) ) );
 		if ( empty( $candidates ) ) {
 			return null;
 		}
 
 		$req_path  = (string) ( parse_url( $request_uri, PHP_URL_PATH ) ?? '/' );
 		$req_query = (string) ( parse_url( $request_uri, PHP_URL_QUERY ) ?? '' );
+		$dec_path  = rawurldecode( $req_path );
 
 		foreach ( $candidates as $row ) {
 			$item       = $this->db->normalize_item( $row );
@@ -80,13 +84,20 @@ class WPST_Redirection_Engine {
 				$subject = ( 'ignore' === $flag_query || 'pass' === $flag_query ) ? $req_path : $request_uri;
 				if ( @preg_match( $pattern, $subject, $regex_matches ) === 1 ) {
 					$matched = true;
+				} else {
+					$decoded = ( 'ignore' === $flag_query || 'pass' === $flag_query ) ? $dec_path : $decoded_uri;
+					if ( $decoded !== $subject && @preg_match( $pattern . 'u', $decoded, $regex_matches ) === 1 ) {
+						$matched = true;
+					} else {
+						$regex_matches = array();
+					}
 				}
 			} else {
 				$rule_path  = (string) ( parse_url( $item['url'], PHP_URL_PATH ) ?? '/' );
 				$rule_query = (string) ( parse_url( $item['url'], PHP_URL_QUERY ) ?? '' );
 
-				$cmp_req_path  = $flag_case ? strtolower( $req_path ) : $req_path;
-				$cmp_rule_path = $flag_case ? strtolower( $rule_path ) : $rule_path;
+				$cmp_req_path  = $flag_case ? strtolower( $dec_path ) : $dec_path;
+				$cmp_rule_path = $flag_case ? strtolower( rawurldecode( $rule_path ) ) : rawurldecode( $rule_path );
 
 				if ( $flag_trail ) {
 					$cmp_req_path  = '/' === $cmp_req_path ? '/' : rtrim( $cmp_req_path, '/' );

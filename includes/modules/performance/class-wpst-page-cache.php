@@ -52,6 +52,27 @@ class WPST_Page_Cache {
 	private ?WPST_Cloudflare_Cache $cloudflare = null;
 
 	/**
+	 * Whether a regex redirect already purged everything in this request.
+	 *
+	 * @var bool
+	 */
+	private bool $redirect_purged_all = false;
+
+	/**
+	 * Products already purged in this request.
+	 *
+	 * @var array<int, bool>
+	 */
+	private array $wc_purged = array();
+
+	/**
+	 * Whether the end-of-request upstream flush is registered.
+	 *
+	 * @var bool
+	 */
+	private bool $upstream_flush_scheduled = false;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param string $cache_root_override Optional custom cache directory.
@@ -124,6 +145,20 @@ class WPST_Page_Cache {
 		add_action( 'save_post', array( $this, 'on_save_post_purge' ), 30 );
 		add_action( 'before_delete_post', array( $this, 'on_save_post_purge' ), 30 );
 		add_action( 'wp_trash_post', array( $this, 'on_save_post_purge' ), 30 );
+		// The URL a post had before this save (unpublished, made private, slug changed) must go too.
+		add_action( 'post_updated', array( $this, 'on_post_updated_purge_old_url' ), 30, 3 );
+		// A new or changed redirect only works once the cached copy of its source URL is gone.
+		add_action( 'wpst_redirection_item_saved', array( $this, 'on_redirect_saved' ) );
+		// WooCommerce stock and scheduled-sale changes do not fire save_post.
+		foreach ( array( 'woocommerce_product_set_stock', 'woocommerce_variation_set_stock' ) as $wc_hook ) {
+			add_action( $wc_hook, array( $this, 'on_wc_product_changed' ), 30 );
+		}
+		foreach ( array( 'woocommerce_product_set_stock_status', 'woocommerce_variation_set_stock_status' ) as $wc_hook ) {
+			add_action( $wc_hook, array( $this, 'on_wc_product_changed' ), 30, 1 );
+		}
+		foreach ( array( 'wc_after_products_starting_sales', 'wc_after_products_ending_sales' ) as $wc_hook ) {
+			add_action( $wc_hook, array( $this, 'on_wc_products_changed' ), 30 );
+		}
 		add_action( 'comment_post', array( $this, 'on_comment_purge' ), 30, 2 );
 		add_action( 'wp_set_comment_status', array( $this, 'on_comment_status_purge' ), 30 );
 		add_action( 'edited_term', array( $this, 'on_term_purge' ), 30, 3 );
@@ -339,6 +374,14 @@ class WPST_Page_Cache {
 		$target = $dir . '/advanced-cache.php';
 		$tpl    = WPST_PLUGIN_DIR . 'includes/modules/performance/templates/advanced-cache.tpl.php';
 
+		if ( WPST_Installer::foreign_advanced_cache_present( $dir ) ) {
+			return array(
+				'ok'               => false,
+				'message'          => __( 'wp-content/advanced-cache.php 属于另一个缓存插件（如 NitroPack、WP Rocket），本插件不会覆盖它。请先停用那个缓存插件，或关闭本插件的页面缓存。', 'wp-super-toolkit' ),
+				'wp_cache_defined' => self::wp_cache_enabled(),
+			);
+		}
+
 		$this->write_config_file();
 
 		if ( ! is_readable( $tpl ) ) {
@@ -350,9 +393,11 @@ class WPST_Page_Cache {
 		}
 
 		$contents = (string) file_get_contents( $tpl );
-		$written  = @file_put_contents( $target, $contents );
+		// Every front-end request includes this file: write it atomically so no request ever
+		// loads a half-written drop-in (a parse error there is a site-wide 500).
+		$written = '' !== $contents && strpos( $contents, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false && $this->atomic_write( $target, $contents );
 
-		if ( false === $written ) {
+		if ( ! $written ) {
 			return array(
 				'ok'               => false,
 				'message'          => __( '无法写入 wp-content/advanced-cache.php，请检查目录写权限。', 'wp-super-toolkit' ),
@@ -410,6 +455,39 @@ class WPST_Page_Cache {
 	}
 
 	/**
+	 * Switch the static cache off completely: used when the Performance module is turned off,
+	 * so no cached page keeps being served (by the drop-in or by `.htaccess`) while nothing
+	 * purges it any more. Keeps wp-config.php untouched (WP_CACHE without a drop-in is harmless).
+	 *
+	 * @param string $content_dir   Optional custom wp-content dir (testing).
+	 * @param string $htaccess_path Optional `.htaccess` path (testing).
+	 * @return void
+	 */
+	public function teardown( string $content_dir = '', string $htaccess_path = '' ): void {
+		$root = $this->get_cache_root();
+		if ( file_exists( $root . '/config.php' ) ) {
+			@unlink( $root . '/config.php' );
+		}
+		$dir    = '' !== $content_dir ? rtrim( $content_dir, '/\\' ) : rtrim( WP_CONTENT_DIR, '/\\' );
+		$dropin = $dir . '/advanced-cache.php';
+		if ( file_exists( $dropin ) && strpos( (string) @file_get_contents( $dropin ), 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
+			@unlink( $dropin );
+		}
+		$path = '' !== $htaccess_path ? $htaccess_path : ( $this->is_apache_like() ? $this->get_htaccess_path() : '' );
+		if ( '' !== $path && is_file( $path ) && is_writable( $path ) ) {
+			$current = (string) @file_get_contents( $path );
+			if ( strpos( $current, '# BEGIN WP Super Toolkit Performance & Cache' ) !== false ) {
+				@copy( $path, $path . '.wpst-backup' );
+				$this->atomic_write( $path, self::replace_htaccess_block( $current, null ) );
+			}
+		}
+		if ( function_exists( 'delete_option' ) ) {
+			delete_option( 'wpst_htaccess_rules_hash' );
+		}
+		$this->purge_all( true );
+	}
+
+	/**
 	 * Persist lightweight PHP config file read by `advanced-cache.php` before WordPress boots.
 	 *
 	 * @return bool
@@ -440,7 +518,7 @@ class WPST_Page_Cache {
 		$extra_headers        = apply_filters( 'wpst_cached_page_headers', array() );
 		$cfg['extra_headers'] = is_array( $extra_headers ) ? $extra_headers : array();
 
-		@file_put_contents( $root . '/.htaccess', $this->get_cache_dir_htaccess() );
+		@file_put_contents( $root . '/.htaccess', $this->get_cache_dir_htaccess( $cfg['extra_headers'] ) );
 
 		$php = "<?php\n// Auto-generated by WP Super Toolkit.\nreturn " . var_export( $cfg, true ) . ";\n";
 		return $this->atomic_write( $root . '/config.php', $php );
@@ -583,6 +661,12 @@ class WPST_Page_Cache {
 			return false;
 		}
 
+		// Only this site's own host name gets a cache folder: a forged Host header must not fill
+		// the disk with copies nobody purges (the drop-in and .htaccess look up by Host too).
+		if ( '' === $host && ! self::is_own_host( (string) ( $_SERVER['HTTP_HOST'] ?? '' ) ) ) {
+			return false;
+		}
+
 		$settings = $this->get_settings();
 		$uri      = $uri ?? (string) ( $_SERVER['REQUEST_URI'] ?? '/' );
 		$is_https = null !== $https
@@ -623,6 +707,143 @@ class WPST_Page_Cache {
 		}
 
 		return $target;
+	}
+
+	/**
+	 * Whether a Host header names this site (home or site URL host; the port is ignored).
+	 *
+	 * @param string $host Host header.
+	 * @return bool
+	 */
+	public static function is_own_host( string $host ): bool {
+		$host = strtolower( trim( $host ) );
+		if ( '' === $host ) {
+			return true; // No Host header (CLI, preload): the path falls back to the home host.
+		}
+		$host = (string) preg_replace( '/:\d+$/', '', $host );
+		$own  = array();
+		foreach ( array( 'home_url', 'site_url' ) as $fn ) {
+			if ( function_exists( $fn ) ) {
+				$h = parse_url( (string) $fn(), PHP_URL_HOST );
+				if ( is_string( $h ) && '' !== $h ) {
+					$own[] = strtolower( $h );
+				}
+			}
+		}
+		return empty( $own ) || in_array( $host, $own, true );
+	}
+
+	/**
+	 * `post_updated`: purge the URL the post had before this save when that URL stops showing it
+	 * (published post unpublished, made private or trashed, or its permalink changed). Without
+	 * this the old static copy keeps being served, private content included, and the slug-change
+	 * 301 of the Redirection module never runs.
+	 *
+	 * @param int     $post_id Post ID.
+	 * @param WP_Post $after   Post after the update.
+	 * @param WP_Post $before  Post before the update.
+	 * @return void
+	 */
+	public function on_post_updated_purge_old_url( $post_id, $after = null, $before = null ): void {
+		if ( ! is_object( $before ) || ! is_object( $after ) || 'publish' !== ( $before->post_status ?? '' ) || ! function_exists( 'get_permalink' ) ) {
+			return;
+		}
+		$old = get_permalink( $before );
+		if ( ! is_string( $old ) || '' === $old ) {
+			return;
+		}
+		$new = 'publish' === ( $after->post_status ?? '' ) ? get_permalink( $after ) : '';
+		if ( $old === $new ) {
+			return;
+		}
+		$this->purge_tree( $old );
+		$this->flush_upstream();
+		if ( function_exists( 'do_action' ) ) {
+			do_action( 'wpst_cache_purged_urls', array( $old ) );
+		}
+	}
+
+	/**
+	 * Redirect rule created or changed: drop the cached copy of its source URL (every cached
+	 * page for a regex rule, since any of them may match).
+	 *
+	 * @param array<string, mixed> $item Saved rule.
+	 * @return void
+	 */
+	public function on_redirect_saved( $item ): void {
+		if ( ! is_array( $item ) ) {
+			return;
+		}
+		if ( ! empty( $item['regex'] ) ) {
+			if ( ! $this->redirect_purged_all ) {
+				$this->redirect_purged_all = true;
+				$this->purge_all();
+			}
+			return;
+		}
+		$url = trim( (string) ( $item['url'] ?? '' ) );
+		if ( '' === $url || $this->redirect_purged_all ) {
+			return;
+		}
+		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?? '' );
+		if ( '' === $path ) {
+			return;
+		}
+		$this->purge_url( home_url( '/' . ltrim( $path, '/' ) ) );
+		$this->schedule_upstream_flush();
+	}
+
+	/**
+	 * WooCommerce stock / stock status hook: purge the product (the parent of a variation).
+	 *
+	 * @param mixed $product Product object or ID.
+	 * @return void
+	 */
+	public function on_wc_product_changed( $product ): void {
+		$id = 0;
+		if ( is_object( $product ) && method_exists( $product, 'get_id' ) ) {
+			$parent = method_exists( $product, 'get_parent_id' ) ? (int) $product->get_parent_id() : 0;
+			$id     = $parent > 0 ? $parent : (int) $product->get_id();
+		} elseif ( is_numeric( $product ) ) {
+			$id     = (int) $product;
+			$parent = function_exists( 'wp_get_post_parent_id' ) ? (int) wp_get_post_parent_id( $id ) : 0;
+			$id     = $parent > 0 ? $parent : $id;
+		}
+		$this->on_wc_products_changed( array( $id ) );
+	}
+
+	/**
+	 * Purge products (scheduled sales starting/ending, stock changes), once per product per request.
+	 *
+	 * @param mixed $ids Product IDs.
+	 * @return void
+	 */
+	public function on_wc_products_changed( $ids ): void {
+		foreach ( (array) $ids as $id ) {
+			$id = (int) $id;
+			if ( $id <= 0 || isset( $this->wc_purged[ $id ] ) ) {
+				continue;
+			}
+			$this->wc_purged[ $id ] = true;
+			$this->on_save_post_purge( $id );
+		}
+	}
+
+	/**
+	 * Send queued SiteGround / Cloudflare purges once, at the end of the request.
+	 *
+	 * @return void
+	 */
+	private function schedule_upstream_flush(): void {
+		if ( $this->upstream_flush_scheduled ) {
+			return;
+		}
+		$this->upstream_flush_scheduled = true;
+		if ( function_exists( 'add_action' ) && function_exists( 'did_action' ) && ! did_action( 'shutdown' ) ) {
+			add_action( 'shutdown', array( $this, 'flush_upstream' ) );
+		} else {
+			$this->flush_upstream();
+		}
 	}
 
 	/**
@@ -1056,7 +1277,28 @@ class WPST_Page_Cache {
 	 *
 	 * @return string
 	 */
-	public function get_cache_dir_htaccess(): string {
+	public function get_cache_dir_htaccess( array $extra_headers = array() ): string {
+		// Apache only serves the HTTPS copies directly, so both header sets apply.
+		$lines = array();
+		foreach ( array( 'always', 'https' ) as $set ) {
+			foreach ( (array) ( $extra_headers[ $set ] ?? array() ) as $h_name => $h_value ) {
+				$h_name  = (string) preg_replace( '/[^A-Za-z0-9\-]/', '', (string) $h_name );
+				$h_value = str_replace( array( "\r", "\n", '\\', '"' ), array( '', '', '', '\\"' ), (string) $h_value );
+				if ( '' !== $h_name ) {
+					$lines[ strtolower( $h_name ) ] = 'Header set ' . $h_name . ' "' . $h_value . '"';
+				}
+			}
+		}
+		$security = empty( $lines ) ? '' : "\n# Security headers from the Security module (WordPress is not loaded on these hits).\n<IfModule mod_headers.c>\n" . implode( "\n", $lines ) . "\n</IfModule>";
+		return $this->cache_dir_htaccess_base() . $security . "\n";
+	}
+
+	/**
+	 * Fixed part of `wpst-cache/.htaccess`.
+	 *
+	 * @return string
+	 */
+	private function cache_dir_htaccess_base(): string {
 		return <<<'APACHE'
 # Auto-generated by WP Super Toolkit: serve pre-compressed static cache files.
 <IfModule mod_mime.c>

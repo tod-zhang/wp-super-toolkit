@@ -1748,13 +1748,36 @@ $gh_auto->set_auto_update( false );
 wpst_assert( false === $gh_auto->run_hourly_check(), 'Hourly check does nothing when auto-updates are off' );
 $gh_auto->set_auto_update( true );
 $GLOBALS['wpst_mock_auto_update_runs'] = 0;
+$GLOBALS['wpst_mock_auto_update_all']  = 0;
 if ( ! function_exists( 'wp_maybe_auto_update' ) ) {
-	function wp_maybe_auto_update(): void { $GLOBALS['wpst_mock_auto_update_runs']++; }
+	function wp_maybe_auto_update(): void { $GLOBALS['wpst_mock_auto_update_all']++; }
+}
+if ( ! class_exists( 'WP_Automatic_Updater' ) ) {
+	class WP_Automatic_Updater {
+		public function is_disabled() { return false; }
+		public function should_update( $type, $item, $context ) { return (bool) $GLOBALS['gh_auto']->filter_auto_update( true, $item ); }
+		public function update( $type, $item ) {
+			$GLOBALS['wpst_mock_auto_update_runs']++;
+			$GLOBALS['wpst_mock_auto_update_items'][] = $type . ':' . ( $item->plugin ?? '' );
+			return true;
+		}
+	}
+}
+if ( ! function_exists( 'wp_update_plugins' ) ) {
+	function wp_update_plugins(): void {
+		$t = new stdClass();
+		set_site_transient( 'update_plugins', $GLOBALS['gh_auto']->check_for_updates( $t ) );
+	}
 }
 $wpst_mock_http_queue[] = array( 'code' => 200, 'body' => json_encode( array( 'tag_name' => 'v1.1.0', 'html_url' => 'https://github.com/x' ) ) );
 wpst_assert( false === $gh_auto->run_hourly_check() && 0 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check does not run the updater when already up to date' );
 $wpst_mock_http_queue[] = array( 'code' => 200, 'body' => $mock_release_payload );
+$GLOBALS['gh_auto'] = $gh_auto;
+$GLOBALS['wpst_mock_auto_update_items'] = array();
+delete_option( WPST_GitHub_Updater::STATE_OPTION );
 wpst_assert( true === $gh_auto->run_hourly_check() && 1 === $GLOBALS['wpst_mock_auto_update_runs'], 'Hourly check runs the core auto-updater when a newer release exists' );
+wpst_assert( array( 'plugin:' . WPST_PLUGIN_BASENAME ) === $GLOBALS['wpst_mock_auto_update_items'] && 0 === $GLOBALS['wpst_mock_auto_update_all'], 'Hourly check updates only this plugin (not every pending core/plugin/theme auto-update)' );
+delete_option( WPST_GitHub_Updater::STATE_OPTION );
 $gh_auto->clear_cache();
 
 // 8h. Safer automatic updates: settle time, attempt gap, failure back-off, interrupted attempts.
@@ -1918,7 +1941,20 @@ wpst_assert( ! is_wp_error( $sec->filter_block_locked_ip( null ) ), 'IP can log 
 
 update_option( WPST_Security::OPTION, array( 'ip_source' => 'cf' ) );
 $_SERVER['HTTP_CF_CONNECTING_IP'] = '192.0.2.44';
+wpst_assert( '198.51.100.7' === $sec->get_client_ip(), 'Cloudflare IP source ignores CF-Connecting-IP on a request that did not come from Cloudflare (spoofed header)' );
+$_SERVER['REMOTE_ADDR'] = '162.158.10.20';
 wpst_assert( '192.0.2.44' === $sec->get_client_ip(), 'Cloudflare IP source reads CF-Connecting-IP' );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+update_option( WPST_Security::OPTION, array( 'ip_source' => 'xff' ) );
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '6.6.6.6';
+wpst_assert( '198.51.100.7' === $sec->get_client_ip(), 'X-Forwarded-For sent straight to the origin (no proxy) is ignored' );
+$_SERVER['REMOTE_ADDR'] = '10.0.0.5';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '6.6.6.6, 203.0.113.9';
+wpst_assert( '203.0.113.9' === $sec->get_client_ip(), 'X-Forwarded-For behind a local proxy uses the address the proxy appended, not the forged left end' );
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '6.6.6.6, 203.0.113.9, 162.158.10.20';
+wpst_assert( '203.0.113.9' === $sec->get_client_ip(), 'X-Forwarded-For skips Cloudflare hops' );
+unset( $_SERVER['HTTP_X_FORWARDED_FOR'] );
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
 update_option( WPST_Security::OPTION, array() );
 wpst_assert( '198.51.100.7' === $sec->get_client_ip(), 'Default IP source ignores spoofable proxy headers' );
 unset( $_SERVER['HTTP_CF_CONNECTING_IP'] );
@@ -2044,7 +2080,9 @@ $_SERVER['HTTP_CF_CONNECTING_IP'] = '192.0.2.88';
 wpst_assert( '5.6.7.8' === $as->get_client_ip(), 'Anti-spam client IP defaults to REMOTE_ADDR' );
 wpst_assert( WPST_Security::cloudflare_source_mismatch( 'remote_addr' ) && ! WPST_Security::cloudflare_source_mismatch( 'cf' ), 'Settings warning: CF-Connecting-IP present while IP source is REMOTE_ADDR' );
 update_option( WPST_Security::OPTION, array( 'ip_source' => 'cf' ) );
+$_SERVER['REMOTE_ADDR'] = '172.64.1.1';
 wpst_assert( '192.0.2.88' === $as->get_client_ip(), 'Anti-spam client IP uses CF-Connecting-IP when the IP source is Cloudflare' );
+$_SERVER['REMOTE_ADDR'] = '5.6.7.8';
 update_option( WPST_Security::OPTION, array() );
 unset( $_SERVER['HTTP_CF_CONNECTING_IP'] );
 wpst_assert( ! WPST_Security::cloudflare_source_mismatch( 'remote_addr' ), 'No Cloudflare warning without CF-Connecting-IP' );
@@ -2928,6 +2966,152 @@ wpst_assert( $wpst_pic_html === $wpst_bad_opt->process_buffer( $wpst_pic_html ),
 $wpst_partial_loader = ( new ReflectionClass( 'WPST_Loader' ) )->newInstanceWithoutConstructor();
 wpst_assert( false === $wpst_partial_loader->require_files( 'demo', array( 'includes/modules/does-not-exist.php' ) ) && isset( $wpst_partial_loader->missing_files['demo'] ), 'Loader skips a module whose files are missing instead of fataling' );
 wpst_assert( true === $wpst_partial_loader->require_files( 'demo2', array( 'includes/class-wpst-installer.php' ) ), 'Loader loads a module whose files are all present' );
+
+echo "\n=== 15. Latent Issue Fixes (1.4.13) ===\n";
+$lf_root = $tmp_env . '/lf';
+@mkdir( $lf_root . '/content/cache/wpst-cache/example.com/old-post', 0755, true );
+$lf_pc = new WPST_Page_Cache( $lf_root . '/content/cache/wpst-cache' );
+
+// 1. Performance module switched off: the static cache is taken down, not left serving stale pages.
+file_put_contents( $lf_root . '/content/cache/wpst-cache/config.php', "<?php return array( 'page_cache' => true );" );
+file_put_contents( $lf_root . '/content/advanced-cache.php', "<?php\n// WP_SUPER_TOOLKIT_ADVANCED_CACHE\n" );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/old-post/index-https.html', '<html></html>' );
+file_put_contents( $lf_root . '/htaccess', "# BEGIN WP Super Toolkit Performance & Cache\nRewriteRule x y\n# END WP Super Toolkit Performance & Cache\n\n# BEGIN WordPress\nwp\n# END WordPress\n" );
+$lf_pc->teardown( $lf_root . '/content', $lf_root . '/htaccess' );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/config.php' ) && ! file_exists( $lf_root . '/content/advanced-cache.php' ), 'Module off: drop-in and its config are removed' );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/old-post/index-https.html' ), 'Module off: cached pages are deleted' );
+$lf_ht = (string) file_get_contents( $lf_root . '/htaccess' );
+wpst_assert( ! str_contains( $lf_ht, 'WP Super Toolkit' ) && str_contains( $lf_ht, '# BEGIN WordPress' ), 'Module off: .htaccess static rules removed, WordPress block kept' );
+file_put_contents( $lf_root . '/content/advanced-cache.php', "<?php\n// NitroPack drop-in\n" );
+$lf_pc->teardown( $lf_root . '/content', $lf_root . '/htaccess' );
+wpst_assert( str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), 'NitroPack' ), 'Module off: another plugin\'s drop-in is never touched' );
+
+// 5. Deploy refuses to overwrite another plugin's drop-in.
+$lf_dep = $lf_pc->deploy_advanced_cache( $lf_root . '/content' );
+wpst_assert( false === $lf_dep['ok'] && str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), 'NitroPack' ), 'Saving page cache settings never overwrites NitroPack / WP Rocket advanced-cache.php' );
+@unlink( $lf_root . '/content/advanced-cache.php' );
+$lf_dep = $lf_pc->deploy_advanced_cache( $lf_root . '/content' );
+wpst_assert( true === $lf_dep['ok'] && str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) && empty( glob( $lf_root . '/content/advanced-cache.php.tmp.*' ) ), 'Drop-in is written atomically (no temp file left behind)' );
+
+// 13. Only this site's host gets cached.
+$lf_host_bak = $_SERVER['HTTP_HOST'] ?? null;
+$_SERVER['HTTP_HOST'] = 'evil.test';
+wpst_assert( false === $lf_pc->store( '<html><body>x</body></html>', '/forged/' ) && ! is_dir( $lf_root . '/content/cache/wpst-cache/evil.test' ), 'A forged Host header gets no cache folder' );
+$_SERVER['HTTP_HOST'] = 'example.com:443';
+wpst_assert( false !== $lf_pc->store( '<html><body>x</body></html>', '/real/' ), 'The site\'s own host (port ignored) is cached' );
+if ( null === $lf_host_bak ) { unset( $_SERVER['HTTP_HOST'] ); } else { $_SERVER['HTTP_HOST'] = $lf_host_bak; }
+
+// 15. Security headers on Apache-served hits.
+$lf_ht2 = $lf_pc->get_cache_dir_htaccess( array( 'always' => array( 'X-Frame-Options' => 'SAMEORIGIN' ), 'https' => array( 'Strict-Transport-Security' => 'max-age=31536000"; evil' ) ) );
+wpst_assert( str_contains( $lf_ht2, 'Header set X-Frame-Options "SAMEORIGIN"' ) && str_contains( $lf_ht2, 'Header set Strict-Transport-Security "max-age=31536000\\"; evil"' ), 'Cache folder .htaccess sends the Security module headers on Apache hits, quotes escaped' );
+wpst_assert( ! str_contains( $lf_pc->get_cache_dir_htaccess(), 'Security headers' ), 'No header block without security headers' );
+
+// 4. Old URL purged when a published post is unpublished or its slug changes.
+@mkdir( $lf_root . '/content/cache/wpst-cache/example.com/secret-post', 0755, true );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/secret-post/index-https.html', '<html></html>' );
+$lf_before = (object) array( 'ID' => 901, 'post_name' => 'secret-post', 'post_status' => 'publish', 'post_type' => 'post' );
+$lf_after  = (object) array( 'ID' => 901, 'post_name' => 'secret-post', 'post_status' => 'private', 'post_type' => 'post' );
+$lf_pc->on_post_updated_purge_old_url( 901, $lf_after, $lf_before );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/secret-post/index-https.html' ), 'Published post made private: its cached page is purged' );
+@mkdir( $lf_root . '/content/cache/wpst-cache/example.com/old-slug', 0755, true );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/old-slug/index-https.html', '<html></html>' );
+$lf_pc->on_post_updated_purge_old_url( 902, (object) array( 'ID' => 902, 'post_name' => 'new-slug', 'post_status' => 'publish' ), (object) array( 'ID' => 902, 'post_name' => 'old-slug', 'post_status' => 'publish' ) );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/old-slug/index-https.html' ), 'Slug change: the old URL\'s cached page is purged (so the slug 301 can run)' );
+@mkdir( $lf_root . '/content/cache/wpst-cache/example.com/moved', 0755, true );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/moved/index-https.html', '<html></html>' );
+$lf_pc->on_redirect_saved( array( 'url' => '/moved/', 'regex' => 0 ) );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/moved/index-https.html' ), 'New redirect: the cached copy of its source URL is purged' );
+
+// 7. WooCommerce stock / sale changes purge the product (parent of a variation).
+$wpst_mock_posts[950] = (object) array( 'ID' => 950, 'post_name' => 'hoodie', 'post_status' => 'publish', 'post_type' => 'post' );
+@mkdir( $lf_root . '/content/cache/wpst-cache/example.com/hoodie', 0755, true );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/hoodie/index-https.html', '<html></html>' );
+$lf_variation = new class() { public function get_id() { return 951; } public function get_parent_id() { return 950; } };
+$lf_pc->on_wc_product_changed( $lf_variation );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/hoodie/index-https.html' ), 'Variation stock change purges the parent product page' );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/hoodie/index-https.html', '<html></html>' );
+$lf_pc->on_wc_products_changed( array( 950 ) );
+wpst_assert( file_exists( $lf_root . '/content/cache/wpst-cache/example.com/hoodie/index-https.html' ), 'A product is purged once per request even when several stock hooks fire' );
+unset( $wpst_mock_posts[950] );
+
+// 6. A huge inline script must not blank the page.
+$lf_big  = '<html><head><style>.a{color:red}</style></head><body><p class="a">Hi</p><script>var d=' . json_encode( str_repeat( 'abc<def ', 400000 ) ) . ";\n// comment\nvar e=1;</script></body></html>";
+$lf_lim  = ini_get( 'pcre.backtrack_limit' );
+ini_set( 'pcre.backtrack_limit', '1000000' );
+$lf_min  = $html_opt->minify_html( $lf_big );
+wpst_assert( $lf_big === $lf_min, 'Minify HTML leaves a page with a >3MB inline script untouched instead of returning an empty page' );
+$lf_opt  = $html_opt->optimize_js( $lf_big, array( 'defer_js' => true, 'delay_js' => true ), 'https://example.com', ABSPATH );
+wpst_assert( '' !== $lf_opt && str_contains( $lf_opt, '<p class="a">Hi</p>' ), 'JS optimisation hands back the page when PCRE gives up' );
+$lf_threw = false;
+try { $html_opt->extract_used_selectors( str_repeat( '<div class="x">', 10 ) . str_repeat( 'y', 10 ) ); } catch ( RuntimeException $e ) { $lf_threw = true; }
+wpst_assert( ! $lf_threw, 'RUCSS selector scan works on a normal page' );
+ini_set( 'pcre.backtrack_limit', (string) $lf_lim );
+$lf_buf = $html_opt->process_buffer( $lf_big );
+wpst_assert( str_contains( $lf_buf, '<p class="a">Hi</p>' ) && str_contains( $lf_buf, 'var e=1' ), 'Page buffer serves a page with a huge inline script intact' );
+
+// 3. [code_snippet] only shows content snippets.
+$lf_php  = $sn_db->save_snippet( array( 'name' => 'Secret PHP', 'code' => '$api_key = "SECRET-123"; function wpst_lf_once() {}', 'scope' => 'global', 'active' => true ) );
+$lf_html = $sn_db->save_snippet( array( 'name' => 'Banner', 'code' => '<b>Sale</b> <?php echo 1 + 1; ?>', 'scope' => 'content', 'active' => true ) );
+wpst_assert( '' === $sn_exec->render_shortcode( array( 'id' => (string) $lf_php['id'] ) ), 'Shortcode never prints the source of a PHP snippet' );
+wpst_assert( '' === $sn_exec->render_shortcode( array( 'id' => (string) $lf_php['id'], 'php' => '1' ) ), 'Shortcode never runs a functions snippet a second time' );
+wpst_assert( str_contains( $sn_exec->render_shortcode( array( 'id' => (string) $lf_html['id'] ) ), '<b>Sale</b>' ), 'Shortcode shows a content snippet' );
+wpst_assert( '<b>Sale</b> 2' === trim( $sn_exec->render_shortcode( array( 'id' => (string) $lf_html['id'], 'php' => '1' ) ) ), 'Shortcode with php=1 evaluates a content snippet as a template' );
+$sn_db->delete_snippet( (int) $lf_php['id'] );
+$lf_html_id = (int) $lf_html['id'];
+$sn_db->delete_snippet( $lf_html_id );
+
+// 12. Non-ASCII redirect sources typed as-is match the percent-encoded request.
+$lf_rd = $rd_db->save_item( array( 'url' => '/关于我们/', 'action_type' => 'url', 'action_code' => 301, 'action_data' => array( 'url' => '/about/' ), 'match_type' => 'url', 'group_id' => 1 ) );
+$lf_m  = $rd_engine->match_request( '/' . rawurlencode( '关于我们' ) . '/' );
+wpst_assert( null !== $lf_m && '/about/' === $lf_m['target'], 'Redirect saved as /关于我们/ matches the browser\'s percent-encoded request' );
+$lf_rd2 = $rd_db->save_item( array( 'url' => '/' . rawurlencode( '产品' ) . '/', 'action_type' => 'url', 'action_code' => 301, 'action_data' => array( 'url' => '/products/' ), 'match_type' => 'url', 'group_id' => 1 ) );
+$lf_m2  = $rd_engine->match_request( '/' . rawurlencode( '产品' ) . '/' );
+wpst_assert( null !== $lf_m2 && '/products/' === $lf_m2['target'], 'Redirect saved percent-encoded still matches' );
+$lf_rd3 = $rd_db->save_item( array( 'url' => '^/新闻/(.*)$', 'regex' => true, 'action_type' => 'url', 'action_code' => 301, 'action_data' => array( 'url' => '/news/$1' ), 'match_type' => 'url', 'group_id' => 1, 'match_data' => array( 'source' => array( 'flag_query' => 'ignore' ) ) ) );
+$lf_m3  = $rd_engine->match_request( '/' . rawurlencode( '新闻' ) . '/hello' );
+wpst_assert( null !== $lf_m3 && '/news/hello' === $lf_m3['target'], 'Regex redirect with Chinese characters matches the encoded request' );
+$rd_db->bulk_items( 'delete', array( (int) $lf_rd['id'], (int) $lf_rd2['id'], (int) $lf_rd3['id'] ) );
+
+// 11. Scheduled DB cleanup keeps recent trash and live auto-drafts.
+$wpdb->insert( $wpdb->posts, array( 'post_title' => 'Fresh trash', 'post_type' => 'post', 'post_status' => 'trash' ) );
+$lf_fresh = (int) $wpdb->insert_id;
+$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $lf_fresh, 'meta_key' => '_wp_trash_meta_time', 'meta_value' => (string) ( time() - 3600 ) ) );
+$wpdb->insert( $wpdb->posts, array( 'post_title' => 'Old trash', 'post_type' => 'post', 'post_status' => 'trash' ) );
+$lf_old = (int) $wpdb->insert_id;
+$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $lf_old, 'meta_key' => '_wp_trash_meta_time', 'meta_value' => (string) ( time() - 30 * 86400 ) ) );
+$wpdb->insert( $wpdb->posts, array( 'post_title' => '', 'post_type' => 'post', 'post_status' => 'auto-draft', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 600 ) ) );
+$lf_live = (int) $wpdb->insert_id;
+$wpdb->insert( $wpdb->posts, array( 'post_title' => '', 'post_type' => 'post', 'post_status' => 'auto-draft', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 3 * 86400 ) ) );
+$lf_stale = (int) $wpdb->insert_id;
+$db_cleaner->clean( array( 'auto_drafts', 'trashed_posts' ), WPST_DB_Cleaner::SCHEDULED_TRASH_MIN_AGE_DAYS );
+$lf_left = array_map( 'intval', (array) $wpdb->get_col( "SELECT ID FROM wp_posts WHERE ID IN ({$lf_fresh},{$lf_old},{$lf_live},{$lf_stale})" ) );
+wpst_assert( in_array( $lf_fresh, $lf_left, true ) && ! in_array( $lf_old, $lf_left, true ), 'Scheduled cleanup keeps posts trashed in the last 7 days, removes older trash' );
+wpst_assert( in_array( $lf_live, $lf_left, true ) && ! in_array( $lf_stale, $lf_left, true ), 'Auto-drafts younger than a day (posts being written) are kept' );
+$db_cleaner->clean( array( 'trashed_posts' ) );
+wpst_assert( 0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM wp_posts WHERE ID = {$lf_fresh}" ), 'Manual "empty trash" still removes everything in the trash' );
+
+// 14. Defaults are seeded once per version.
+update_option( 'wpst_defaults_seeded', '' );
+delete_option( 'wpst_antispam_settings' );
+WPST_Installer::maybe_seed_default_options();
+wpst_assert( WPST_VERSION === get_option( 'wpst_defaults_seeded' ) && is_array( get_option( 'wpst_antispam_settings' ) ), 'Defaults are seeded and the version is recorded' );
+delete_option( 'wpst_antispam_settings' );
+WPST_Installer::maybe_seed_default_options();
+wpst_assert( false === get_option( 'wpst_antispam_settings', false ), 'Later requests of the same version skip seeding' );
+WPST_Installer::seed_default_options();
+delete_option( 'wpst_defaults_seeded' );
+
+// 2. Partial plugin folder: sub-files a module loads later are checked too.
+wpst_assert( false === $wpst_partial_loader->require_files( 'demo3', array( 'includes/class-wpst-installer.php' ), array( 'includes/modules/seo/missing-sub.php' ) ) && in_array( 'includes/modules/seo/missing-sub.php', $wpst_partial_loader->missing_files['demo3'], true ), 'Loader also checks files a module loads later (SEO sub-classes, compat shims)' );
+wpst_assert( array( 'admin/views/nope.php' ) === WPST_Admin::missing_files( array( 'admin/views/dashboard.php', 'admin/views/nope.php' ) ), 'Admin page lists missing files instead of fataling' );
+
+// 10. Downloaded package must match the SHA-256 GitHub published.
+$lf_zip = $tmp_env . '/pkg.zip';
+file_put_contents( $lf_zip, 'zip-bytes' );
+wpst_assert( $lf_zip === WPST_GitHub_Updater::verify_download( $lf_zip, hash( 'sha256', 'zip-bytes' ) ), 'Package with the published SHA-256 is accepted' );
+$lf_bad = WPST_GitHub_Updater::verify_download( $lf_zip, str_repeat( '0', 64 ) );
+wpst_assert( is_wp_error( $lf_bad ) && ! file_exists( $lf_zip ), 'Package with a different SHA-256 is rejected and deleted' );
+
 
 echo "\n=== 13. Admin Pages Render With Modules Switched Off ===\n";
 // Run in a fresh PHP process so module class files that this suite already loaded are really absent.
