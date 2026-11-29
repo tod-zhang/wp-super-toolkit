@@ -208,15 +208,30 @@ class WPST_Redirection_Engine {
 
 		// Replace $1, $2 ... \1, \2 regex capture references.
 		if ( ! empty( $regex_matches ) ) {
-			foreach ( $regex_matches as $idx => $val ) {
-				if ( 0 === $idx ) {
-					continue;
-				}
-				$target = str_replace( array( '$' . $idx, '\\' . $idx ), $val, $target );
-			}
+			$target = self::substitute_captures( $target, $regex_matches );
 		}
 
 		return $target;
+	}
+
+	/**
+	 * Replace `$n`, `${n}` and `\n` in a target with capture groups, like preg_replace(): a group
+	 * that did not take part in the match (including trailing optional groups, which preg_match
+	 * leaves out of the array) becomes an empty string, and `$10` is never read as `$1` + "0".
+	 *
+	 * @param string             $target  Target URL.
+	 * @param array<int, string> $matches preg_match() groups.
+	 * @return string
+	 */
+	public static function substitute_captures( string $target, array $matches ): string {
+		return (string) preg_replace_callback(
+			'/\$\{(\d{1,2})\}|\$(\d{1,2})|\\\\(\d{1,2})/',
+			static function ( array $m ) use ( $matches ): string {
+				$idx = (int) ( '' !== ( $m[1] ?? '' ) ? $m[1] : ( '' !== ( $m[2] ?? '' ) ? $m[2] : ( $m[3] ?? '0' ) ) );
+				return (string) ( $matches[ $idx ] ?? '' );
+			},
+			$target
+		);
 	}
 
 	/**
