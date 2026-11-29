@@ -70,7 +70,7 @@ class WPST_Loader {
 			load_plugin_textdomain( 'wp-super-toolkit', false, dirname( WPST_PLUGIN_BASENAME ) . '/languages' );
 		}
 
-		WPST_Installer::seed_default_options();
+		WPST_Installer::maybe_seed_default_options();
 		$this->detect_conflicts();
 
 		$enabled = $this->get_module_switches();
@@ -82,7 +82,8 @@ class WPST_Loader {
 					'includes/modules/code-snippets/class-wpst-snippets-db.php',
 					'includes/modules/code-snippets/class-wpst-snippets-executor.php',
 					'includes/modules/code-snippets/class-wpst-snippets-rest.php',
-				)
+				),
+				array( 'includes/modules/code-snippets/compat-functions.php' )
 			) ) {
 
 			WPST_Installer::seed_default_snippets();
@@ -108,7 +109,8 @@ class WPST_Loader {
 					'includes/modules/redirection/class-wpst-redirection-db.php',
 					'includes/modules/redirection/class-wpst-redirection-engine.php',
 					'includes/modules/redirection/class-wpst-redirection-rest.php',
-				)
+				),
+				array( 'includes/modules/redirection/compat-classes.php' )
 			) ) {
 
 			$redir_db = new WPST_Redirection_DB();
@@ -130,7 +132,8 @@ class WPST_Loader {
 				'last_modified',
 				array(
 					'includes/modules/last-modified/class-wpst-last-modified.php',
-				)
+				),
+				array( 'includes/modules/last-modified/compat-functions.php' )
 			) ) {
 			if ( empty( $this->conflicts['last_modified'] ) ) {
 				require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/compat-functions.php';
@@ -203,6 +206,11 @@ class WPST_Loader {
 			$this->modules['heartbeat']      = $heartbeat;
 		}
 
+		// Performance module off: a static cache left behind would keep serving pages nobody purges.
+		if ( empty( $enabled['performance'] ) ) {
+			add_action( 'admin_init', array( $this, 'maybe_teardown_page_cache' ) );
+		}
+
 		// Auto-update email notification switches (core / plugins / themes).
 		if ( class_exists( 'WPST_Update_Emails' ) ) {
 			$update_emails = new WPST_Update_Emails();
@@ -252,6 +260,16 @@ class WPST_Loader {
 				'seo',
 				array(
 					'includes/modules/seo/class-wpst-seo.php',
+				),
+				array(
+					'includes/modules/seo/class-wpst-seo-meta.php',
+					'includes/modules/seo/class-wpst-seo-rest.php',
+					'includes/modules/seo/class-wpst-seo-site.php',
+					'includes/modules/seo/class-wpst-seo-sitemap.php',
+					'includes/modules/seo/class-wpst-seo-breadcrumbs.php',
+					'includes/modules/seo/class-wpst-seo-schema.php',
+					'includes/modules/seo/class-wpst-seo-admin-list.php',
+					'includes/modules/seo/compat-functions.php',
 				)
 			) ) {
 			$seo = new WPST_SEO();
@@ -302,8 +320,7 @@ class WPST_Loader {
 		}
 
 		// Admin Dashboard & Notices.
-		if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
-			require_once WPST_PLUGIN_DIR . 'admin/class-wpst-admin.php';
+		if ( ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) && $this->require_files( 'admin', array( 'admin/class-wpst-admin.php' ), array( 'admin/views/dashboard.php' ) ) ) {
 			$admin = new WPST_Admin( $this );
 			$admin->init();
 			$this->modules['admin'] = $admin;
@@ -313,17 +330,47 @@ class WPST_Loader {
 	}
 
 	/**
+	 * With the Performance module off, remove a static cache it left behind (drop-in config,
+	 * .htaccess rules, cached pages). The config file only exists while the cache is set up,
+	 * so this is a single file check on most admin requests.
+	 *
+	 * @return void
+	 */
+	public function maybe_teardown_page_cache(): void {
+		if ( ! defined( 'WP_CONTENT_DIR' ) || ! file_exists( rtrim( WP_CONTENT_DIR, '/\\' ) . '/cache/wpst-cache/config.php' ) ) {
+			return;
+		}
+		$files = array(
+			'includes/modules/performance/class-wpst-wp-config.php',
+			'includes/modules/performance/class-wpst-siteground.php',
+			'includes/modules/performance/class-wpst-cloudflare.php',
+			'includes/modules/performance/class-wpst-page-cache.php',
+		);
+		if ( ! $this->require_files( 'performance', $files ) ) {
+			return;
+		}
+		( new WPST_Page_Cache() )->teardown();
+		// Turning the module back on redeploys the drop-in on the next admin request.
+		$perf = get_option( 'wpst_performance_settings', array() );
+		if ( is_array( $perf ) && ! empty( $perf['page_cache'] ) ) {
+			update_option( 'wpst_cache_autodeploy', 1, false );
+		}
+	}
+
+	/**
 	 * Load a module's files only when all of them are present. A half-copied plugin folder
 	 * (an update that was interrupted or is still being written) then skips that module
 	 * instead of turning every request into a fatal error.
 	 *
 	 * @param string             $module Module key, for the admin notice.
-	 * @param array<int, string> $files  Paths relative to the plugin folder.
-	 * @return bool Whether every file was loaded.
+	 * @param array<int, string> $files  Paths relative to the plugin folder, loaded now.
+	 * @param array<int, string> $later  Files the module loads later or only in some cases
+	 *                                   (compat shims, sub-classes): checked, not loaded.
+	 * @return bool Whether every file was present (and $files loaded).
 	 */
-	public function require_files( string $module, array $files ): bool {
+	public function require_files( string $module, array $files, array $later = array() ): bool {
 		$missing = array();
-		foreach ( $files as $file ) {
+		foreach ( array_merge( $files, $later ) as $file ) {
 			if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
 				$missing[] = $file;
 			}
@@ -360,9 +407,34 @@ class WPST_Loader {
 			$this->conflicts['seo'] = sprintf( __( '检测到 %s 仍在启用中，本插件已自动暂停基础 SEO 模块（标题、Meta、REST 接口）以避免重复输出；停用该插件后即可自动接管，Rank Math 的 rank_math_* 数据会原样使用。注意请只「停用」不要「删除」Rank Math，删除可能会清掉它的数据。', 'wp-super-toolkit' ), $seo_plugin );
 		}
 
+		$optimizer = self::active_optimizer_plugin();
+		if ( '' !== $optimizer ) {
+			/* translators: %s: plugin name */
+			$this->conflicts['performance'] = sprintf( __( '检测到 %s 仍在启用中，它自己会做 JS 延迟/推迟、CSS/JS 压缩和 HTML 压缩。为避免两边重复处理把页面弄坏，本插件已自动暂停这几项前端优化（页面缓存、图片懒加载等其他功能照常）。停用该插件后会自动恢复。', 'wp-super-toolkit' ), $optimizer );
+		}
+
 		if ( defined( 'WPLMI_VERSION' ) ) {
 			$this->conflicts['last_modified'] = __( '检测到原版 WP Last Modified Info 插件仍在启用中，本插件已自动暂停最后修改时间模块以避免重复输出；停用原版插件后即可自动接管。', 'wp-super-toolkit' );
 		}
+	}
+
+	/**
+	 * Name of an active plugin that rewrites the page's scripts and styles itself (so our
+	 * Defer / Delay JS / minify would run twice), or '' when none. Filterable for sites that
+	 * deliberately run both.
+	 *
+	 * @return string
+	 */
+	public static function active_optimizer_plugin(): string {
+		$name = '';
+		if ( defined( 'NITROPACK_VERSION' ) || defined( 'NITROPACK_HOME_URL' ) || class_exists( 'NitroPack\\WordPress\\NitroPack', false ) ) {
+			$name = 'NitroPack';
+		} elseif ( defined( 'WP_ROCKET_VERSION' ) ) {
+			$name = 'WP Rocket';
+		} elseif ( defined( 'PERFMATTERS_VERSION' ) ) {
+			$name = 'Perfmatters';
+		}
+		return function_exists( 'apply_filters' ) ? (string) apply_filters( 'wpst_conflicting_optimizer', $name ) : $name;
 	}
 
 	/**
@@ -411,7 +483,7 @@ class WPST_Loader {
 
 		$switches = $this->get_module_switches();
 		foreach ( $this->conflicts as $key => $message ) {
-			if ( 'seo' === $key && empty( $switches['seo'] ) ) {
+			if ( in_array( $key, array( 'seo', 'performance' ), true ) && empty( $switches[ $key ] ) ) {
 				continue;
 			}
 			echo '<div class="notice notice-warning is-dismissible"><p><strong>WP Super Toolkit：</strong>' . esc_html( $message ) . '</p></div>';

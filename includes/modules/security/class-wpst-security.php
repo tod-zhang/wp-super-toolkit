@@ -231,20 +231,80 @@ class WPST_Security {
 	 * @return string
 	 */
 	public static function client_ip_for_source( string $source ): string {
-		$ip = '';
+		$ip     = '';
+		$remote = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
 		if ( 'cf' === $source ) {
-			$ip = (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' );
+			// Only Cloudflare (or a proxy on the host's own network in front of PHP) may set this;
+			// anyone reaching the origin directly could otherwise pick any IP per request.
+			if ( self::is_cloudflare_ip( $remote ) || self::is_internal_ip( $remote ) || self::trust_proxy_header( $source, $remote ) ) {
+				$ip = (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' );
+			}
 		} elseif ( 'xff' === $source ) {
-			$parts = explode( ',', (string) ( $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '' ) );
-			$ip    = trim( (string) $parts[0] );
+			// The left end of X-Forwarded-For is whatever the client sent. Proxies append, so walk
+			// the chain (ending with REMOTE_ADDR) from the right and stop at the first address that
+			// is not a proxy (internal, Cloudflare, or trusted via the filter for REMOTE_ADDR).
+			$chain = array_map( 'trim', explode( ',', (string) ( $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '' ) ) );
+			$chain[] = $remote;
+			foreach ( array_reverse( $chain ) as $i => $hop ) {
+				if ( false === filter_var( $hop, FILTER_VALIDATE_IP ) ) {
+					break;
+				}
+				$ip       = $hop;
+				$is_proxy = self::is_internal_ip( $hop ) || self::is_cloudflare_ip( $hop ) || ( 0 === $i && self::trust_proxy_header( $source, $hop ) );
+				if ( ! $is_proxy ) {
+					break;
+				}
+			}
 		} elseif ( 'x_real_ip' === $source ) {
-			$ip = (string) ( $_SERVER['HTTP_X_REAL_IP'] ?? '' );
+			// Set by a reverse proxy in front of PHP; ignored when the request did not come through one.
+			if ( self::is_internal_ip( $remote ) || self::is_cloudflare_ip( $remote ) || self::trust_proxy_header( $source, $remote ) ) {
+				$ip = (string) ( $_SERVER['HTTP_X_REAL_IP'] ?? '' );
+			}
 		}
 		$ip = trim( $ip );
 		if ( '' === $ip || false === filter_var( $ip, FILTER_VALIDATE_IP ) ) {
 			$ip = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
 		}
 		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+	}
+
+	/**
+	 * Cloudflare edge ranges (https://www.cloudflare.com/ips/).
+	 */
+	public const CLOUDFLARE_RANGES = "173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22\n2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32";
+
+	/**
+	 * Whether an IP belongs to Cloudflare.
+	 *
+	 * @param string $ip IP.
+	 * @return bool
+	 */
+	public static function is_cloudflare_ip( string $ip ): bool {
+		return '' !== $ip && self::ip_in_list( $ip, self::CLOUDFLARE_RANGES );
+	}
+
+	/**
+	 * Whether an IP is loopback or private (a proxy on the host's own network).
+	 *
+	 * @param string $ip IP.
+	 * @return bool
+	 */
+	public static function is_internal_ip( string $ip ): bool {
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+			return false;
+		}
+		return false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+	}
+
+	/**
+	 * Filter for hosts whose proxy has a public, non-Cloudflare address.
+	 *
+	 * @param string $source Configured source.
+	 * @param string $remote REMOTE_ADDR.
+	 * @return bool
+	 */
+	private static function trust_proxy_header( string $source, string $remote ): bool {
+		return function_exists( 'apply_filters' ) && (bool) apply_filters( 'wpst_trust_proxy_ip_header', false, $source, $remote );
 	}
 
 	/**

@@ -556,7 +556,12 @@ class WPST_Antispam {
 	 */
 	public function get_client_ip(): string {
 		if ( ! class_exists( 'WPST_Security' ) ) {
-			require_once dirname( __DIR__ ) . '/security/class-wpst-security.php';
+			$file = dirname( __DIR__ ) . '/security/class-wpst-security.php';
+			if ( ! is_readable( $file ) ) {
+				$ip = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
+				return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+			}
+			require_once $file;
 		}
 		$saved  = function_exists( 'get_option' ) ? get_option( WPST_Security::OPTION, array() ) : array();
 		$source = is_array( $saved ) && isset( $saved['ip_source'] ) ? (string) $saved['ip_source'] : 'remote_addr';

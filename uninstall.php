@@ -21,6 +21,7 @@ if ( ! $cleanup_enabled ) {
 
 $options_to_delete = array(
 	'wpst_version',
+	'wpst_defaults_seeded',
 	'wpst_general_settings',
 	'wpst_modules_settings',
 	'wpst_last_modified_settings',

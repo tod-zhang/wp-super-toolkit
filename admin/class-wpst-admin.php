@@ -222,6 +222,24 @@ class WPST_Admin {
 			wp_die( esc_html__( '您没有权限访问此页面。', 'wp-super-toolkit' ) );
 		}
 
+		// The page loads these whether or not their modules are on; a half-copied update must
+		// show a message instead of a fatal error.
+		$missing = self::missing_files(
+			array(
+				'admin/views/dashboard.php',
+				'includes/modules/security/class-wpst-security.php',
+				'includes/modules/seo/class-wpst-seo.php',
+				'includes/modules/seo/class-wpst-seo-site.php',
+				'includes/modules/image-optimizer/class-wpst-image-analyzer.php',
+				'includes/modules/image-optimizer/class-wpst-image-engine.php',
+				'includes/modules/performance/class-wpst-cloudflare.php',
+			)
+		);
+		if ( ! empty( $missing ) ) {
+			echo '<div class="wrap"><div class="notice notice-error"><p><strong>WP Super Toolkit：</strong>' . esc_html( '插件文件不完整（缺少 ' . implode( '、', $missing ) . '），设置页暂时无法打开。请到「插件」页重新安装或更新本插件。' ) . '</p></div></div>';
+			return;
+		}
+
 		// Handle admin bar quick actions safely.
 		$quick = sanitize_key( (string) ( $_GET['wpst_quick'] ?? '' ) );
 		if ( 'purge_all' === $quick && isset( $this->loader->modules['page_cache'] ) ) {
@@ -309,6 +327,23 @@ class WPST_Admin {
 	}
 
 	/**
+	 * Plugin files (relative paths) from the list that are not readable.
+	 *
+	 * @param array<int, string> $files Paths relative to the plugin folder.
+	 * @return array<int, string>
+	 */
+	public static function missing_files( array $files ): array {
+		return array_values(
+			array_filter(
+				$files,
+				static function ( string $f ): bool {
+					return ! is_readable( WPST_PLUGIN_DIR . $f );
+				}
+			)
+		);
+	}
+
+	/**
 	 * Run one dashboard status computation; on any error record it and return the fallback.
 	 *
 	 * @param array<string, string> $errors   Collected errors, keyed by block label.
@@ -381,6 +416,10 @@ class WPST_Admin {
 			wp_send_json_error( array( 'message' => __( '未知的配置分组。', 'wp-super-toolkit' ) ), 400 );
 		}
 
+		if ( 'seo' === $group && ! empty( self::missing_files( array( 'includes/modules/seo/class-wpst-seo.php', 'includes/modules/seo/class-wpst-seo-site.php' ) ) ) ) {
+			wp_send_json_error( array( 'message' => '插件文件不完整，请重新安装或更新本插件。' ), 500 );
+		}
+
 		if ( 'security' === $group ) {
 			$data = $this->sanitize_security_settings( $data );
 		} elseif ( 'seo' === $group ) {
@@ -411,6 +450,11 @@ class WPST_Admin {
 				remove_filter( 'wpst_cached_page_headers', array( $this->loader->modules['security'], 'filter_cached_page_headers' ) );
 			}
 			$this->loader->modules['page_cache']->write_config_file();
+		}
+
+		// Performance module switched off: take the static cache down now, not on the next page load.
+		if ( 'modules' === $group && empty( $merged['performance'] ) ) {
+			$this->loader->maybe_teardown_page_cache();
 		}
 
 		if ( 'general' === $group && isset( $this->loader->modules['github_updater'] ) ) {
@@ -546,6 +590,18 @@ class WPST_Admin {
 	 */
 	public function ajax_seo_action(): void {
 		$this->verify_ajax();
+		$missing = self::missing_files(
+			array(
+				'includes/modules/seo/class-wpst-seo.php',
+				'includes/modules/seo/class-wpst-seo-site.php',
+				'includes/modules/seo/class-wpst-seo-tools.php',
+				'includes/modules/seo/class-wpst-seo-htaccess.php',
+				'includes/modules/redirection/class-wpst-redirection-db.php',
+			)
+		);
+		if ( ! empty( $missing ) ) {
+			wp_send_json_error( array( 'message' => '插件文件不完整（缺少 ' . implode( '、', $missing ) . '），请重新安装或更新本插件。' ), 500 );
+		}
 		if ( ! class_exists( 'WPST_SEO' ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
 		}

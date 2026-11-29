@@ -159,11 +159,21 @@ class WPST_HTML_Optimizer {
 
 		// This runs while PHP shuts the request down: an uncaught error here would turn a fully
 		// rendered page into an HTTP 500, so any failure serves the untouched HTML instead.
+		// Large inline scripts (product variation data, page builder JSON) need more PCRE
+		// backtracking than the 1M default; every regex step also falls back to its input.
+		$limit = (string) ini_get( 'pcre.backtrack_limit' );
+		if ( (int) $limit < 10000000 ) {
+			@ini_set( 'pcre.backtrack_limit', '10000000' ); // phpcs:ignore WordPress.PHP.IniSet
+		}
 		try {
 			return $this->process_buffer_unsafe( $html );
 		} catch ( \Throwable $e ) {
 			error_log( '[WP Super Toolkit] page buffer: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
 			return $html;
+		} finally {
+			if ( '' !== $limit && (int) $limit < 10000000 ) {
+				@ini_set( 'pcre.backtrack_limit', $limit ); // phpcs:ignore WordPress.PHP.IniSet
+			}
 		}
 	}
 
@@ -200,6 +210,10 @@ class WPST_HTML_Optimizer {
 		$abspath  = rtrim( (string) ( $context['abspath'] ?? ABSPATH ), '/\\' );
 		$uploads  = $context['uploads'] ?? null;
 		$light    = ! empty( $context['light'] );
+		// NitroPack / WP Rocket / Perfmatters already rewrite scripts and styles.
+		if ( class_exists( 'WPST_Loader', false ) && '' !== WPST_Loader::active_optimizer_plugin() ) {
+			$light = true;
+		}
 
 		// 1. CDN URL Rewrite.
 		if ( ! empty( $settings['cdn_enabled'] ) && ! empty( $settings['cdn_cname'] ) ) {
@@ -246,11 +260,11 @@ class WPST_HTML_Optimizer {
 		if ( $this->preloader ) {
 			$head_hints = $this->preloader->build_head_resource_hints();
 			if ( '' !== $head_hints && stripos( $html, '</head>' ) !== false ) {
-				$html = (string) preg_replace( '#</head>#i', $head_hints . "\n</head>", $html, 1 );
+				$html = self::rx( '#</head>#i', $head_hints . "\n</head>", $html, 1 );
 			}
 			$hover_js = $this->preloader->build_hover_prefetch_script();
 			if ( '' !== $hover_js && stripos( $html, '</body>' ) !== false ) {
-				$html = (string) preg_replace( '#</body>#i', $hover_js . "\n</body>", $html, 1 );
+				$html = self::rx( '#</body>#i', $hover_js . "\n</body>", $html, 1 );
 			}
 		}
 
@@ -289,7 +303,7 @@ class WPST_HTML_Optimizer {
 		$site_host = preg_quote( $site_url, '#' );
 		$pattern   = '#(' . $site_host . ')(/(?:' . $dirs_pat . ')/[^"\'\s)>]+)#i';
 
-		return (string) preg_replace( $pattern, $cname . '$2', $html );
+		return self::rx( $pattern, $cname . '$2', $html );
 	}
 
 	/**
@@ -305,7 +319,7 @@ class WPST_HTML_Optimizer {
 			return $html;
 		}
 
-		return (string) preg_replace_callback(
+		return self::rx_cb(
 			'#<img\b[^>]*>#i',
 			function ( array $m ) use ( $site_url, $abspath ): string {
 				$tag = $m[0];
@@ -337,7 +351,7 @@ class WPST_HTML_Optimizer {
 					$inject .= ' height="' . (int) $info[1] . '"';
 				}
 
-				return (string) preg_replace( '#\s*/?>$#', $inject . '$0', $tag, 1 );
+				return self::rx( '#\s*/?>$#', $inject . '$0', $tag, 1 );
 			},
 			$html
 		);
@@ -393,7 +407,7 @@ class WPST_HTML_Optimizer {
 		}
 
 		$replaced = false;
-		$html     = (string) preg_replace_callback(
+		$html     = self::rx_cb(
 			'#<iframe\b[^>]*\bsrc=["\']https?://(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)/embed/([a-zA-Z0-9_-]{11})[^"\']*["\'][^>]*>\s*</iframe>#i',
 			static function ( array $m ) use ( &$replaced ): string {
 				$replaced = true;
@@ -411,7 +425,7 @@ class WPST_HTML_Optimizer {
 
 		if ( $replaced && stripos( $html, '</body>' ) !== false ) {
 			$script = '<script data-wpst-no-delay="1">(function(){document.addEventListener("click",function(e){var box=e.target.closest&&e.target.closest(".wpst-yt-facade");if(!box)return;var f=document.createElement("iframe");f.src=box.getAttribute("data-src");f.setAttribute("frameborder","0");f.setAttribute("allow","accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture");f.setAttribute("allowfullscreen","1");f.style.cssText="position:absolute;inset:0;width:100%;height:100%;border:0;";box.innerHTML="";box.appendChild(f);});})();</script>';
-			$html   = (string) preg_replace( '#</body>#i', $script . "\n</body>", $html, 1 );
+			$html   = self::rx( '#</body>#i', $script . "\n</body>", $html, 1 );
 		}
 
 		return $html;
@@ -436,7 +450,7 @@ class WPST_HTML_Optimizer {
 	): string {
 		if ( $lazy_images && stripos( $html, '<img' ) !== false ) {
 			$img_index = 0;
-			$html      = (string) preg_replace_callback(
+			$html      = self::rx_cb(
 				'#<img\b[^>]*>#i',
 				static function ( array $m ) use ( &$img_index, $skip_first_images, $hero_fetchpriority ): string {
 					$tag = $m[0];
@@ -448,7 +462,7 @@ class WPST_HTML_Optimizer {
 
 					if ( $img_index <= $skip_first_images ) {
 						if ( 1 === $img_index && $hero_fetchpriority && stripos( $tag, 'fetchpriority=' ) === false ) {
-							$tag = (string) preg_replace( '#\s*/?>$#', ' fetchpriority="high"$0', $tag, 1 );
+							$tag = self::rx( '#\s*/?>$#', ' fetchpriority="high"$0', $tag, 1 );
 						}
 						return $tag;
 					}
@@ -460,21 +474,21 @@ class WPST_HTML_Optimizer {
 					if ( stripos( $tag, 'decoding=' ) === false ) {
 						$add .= ' decoding="async"';
 					}
-					return '' !== $add ? (string) preg_replace( '#\s*/?>$#', $add . '$0', $tag, 1 ) : $tag;
+					return '' !== $add ? self::rx( '#\s*/?>$#', $add . '$0', $tag, 1 ) : $tag;
 				},
 				$html
 			);
 		}
 
 		if ( $lazy_iframes && stripos( $html, '<iframe' ) !== false ) {
-			$html = (string) preg_replace_callback(
+			$html = self::rx_cb(
 				'#<iframe\b[^>]*>#i',
 				static function ( array $m ): string {
 					$tag = $m[0];
 					if ( stripos( $tag, 'loading=' ) !== false || stripos( $tag, 'skip-lazy' ) !== false ) {
 						return $tag;
 					}
-					return (string) preg_replace( '#>$#', ' loading="lazy">', $tag, 1 );
+					return self::rx( '#>$#', ' loading="lazy">', $tag, 1 );
 				},
 				$html
 			);
@@ -492,12 +506,12 @@ class WPST_HTML_Optimizer {
 	 */
 	public function minify_css_string( string $css, string $css_dir_url = '' ): string {
 		// Strip comments except /*! important licenses */.
-		$css = (string) preg_replace( '#/\*(?!!).*?\*/#s', '', $css );
+		$css = self::rx( '#/\*(?!!).*?\*/#s', '', $css );
 
 		// Rewrite relative url(...) references when stylesheet moves into cache directory.
 		if ( '' !== $css_dir_url ) {
 			$base = rtrim( $css_dir_url, '/' ) . '/';
-			$css  = (string) preg_replace_callback(
+			$css  = self::rx_cb(
 				'#url\(\s*([\'"]?)([^\'")]+)\1\s*\)#i',
 				static function ( array $m ) use ( $base ): string {
 					$url = trim( $m[2] );
@@ -510,11 +524,11 @@ class WPST_HTML_Optimizer {
 			);
 		}
 
-		$css = (string) preg_replace( '/\s+/', ' ', $css );
+		$css = self::rx( '/\s+/', ' ', $css );
 		// Leave spaces around `+`/`-` (required inside calc()) and before `:`
 		// (`.a :hover` is a descendant selector, unlike `.a:hover`).
-		$css = (string) preg_replace( '/\s*([{};,>~])\s*/', '$1', $css );
-		$css = (string) preg_replace( '/:\s+/', ':', $css );
+		$css = self::rx( '/\s*([{};,>~])\s*/', '$1', $css );
+		$css = self::rx( '/:\s+/', ':', $css );
 		$css = str_replace( ';}', '}', $css );
 		return trim( $css );
 	}
@@ -534,7 +548,7 @@ class WPST_HTML_Optimizer {
 	 */
 	public function filter_unused_css( string $css, string $html, array $safelist = array(), ?array $used = null ): string {
 		$used = $used ?? $this->extract_used_selectors( $html );
-		$css  = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
+		$css  = self::rx( '#/\*.*?\*/#s', '', $css );
 		return $this->filter_css_block( $css, $used['tags'], $used['ids'], $used['classes'], $safelist );
 	}
 
@@ -547,23 +561,26 @@ class WPST_HTML_Optimizer {
 	 * @return array{tags: array<string, bool>, ids: array<string, bool>, classes: array<string, bool>}
 	 */
 	public function extract_used_selectors( string $html ): array {
-		$clean_html = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $html );
+		$clean_html = self::rx( '#<(script|style)\b[^>]*>.*?</\1>#is', '', $html );
 
 		$used_tags    = array( 'html' => true, 'body' => true, '*' => true );
 		$used_ids     = array();
 		$used_classes = array();
 
-		if ( preg_match_all( '/<([a-z][a-z0-9-]*)\b/i', $clean_html, $tm ) ) {
+		$n_tags = preg_match_all( '/<([a-z][a-z0-9-]*)\b/i', $clean_html, $tm );
+		if ( $n_tags ) {
 			foreach ( $tm[1] as $t ) {
 				$used_tags[ strtolower( $t ) ] = true;
 			}
 		}
-		if ( preg_match_all( '/\bid=["\']([^"\']+)["\']/i', $clean_html, $im ) ) {
+		$n_ids = preg_match_all( '/\bid=["\']([^"\']+)["\']/i', $clean_html, $im );
+		if ( $n_ids ) {
 			foreach ( $im[1] as $id ) {
 				$used_ids[ trim( $id ) ] = true;
 			}
 		}
-		if ( preg_match_all( '/\bclass=["\']([^"\']+)["\']/i', $clean_html, $cm ) ) {
+		$n_cls = preg_match_all( '/\bclass=["\']([^"\']+)["\']/i', $clean_html, $cm );
+		if ( $n_cls ) {
 			foreach ( $cm[1] as $cls_attr ) {
 				foreach ( preg_split( '/\s+/', trim( $cls_attr ) ) ?: array() as $c ) {
 					if ( '' !== $c ) {
@@ -571,6 +588,12 @@ class WPST_HTML_Optimizer {
 					}
 				}
 			}
+		}
+
+		// A failed scan would look like "nothing is used" and strip every rule: give up instead
+		// (the page buffer then serves the page untouched and does not cache it).
+		if ( false === $n_tags || false === $n_ids || false === $n_cls ) {
+			throw new \RuntimeException( 'RUCSS: could not scan the page (' . preg_last_error_msg() . ')' );
 		}
 
 		ksort( $used_tags );
@@ -716,8 +739,8 @@ class WPST_HTML_Optimizer {
 		}
 
 		// Strip pseudo-classes/elements (`:hover`, `::before`, `:nth-child(...)`) and attribute selectors `[...]`.
-		$stripped = (string) preg_replace( '/::?[a-zA-Z0-9_-]+(?:\([^)]*\))?/', '', $selector );
-		$stripped = (string) preg_replace( '/\[[^\]]*\]/', '', $stripped );
+		$stripped = self::rx( '/::?[a-zA-Z0-9_-]+(?:\([^)]*\))?/', '', $selector );
+		$stripped = self::rx( '/\[[^\]]*\]/', '', $stripped );
 
 		// Every class mentioned in the selector must exist in the HTML.
 		if ( preg_match_all( '/\.([a-zA-Z0-9_-]+)/', $stripped, $cm ) ) {
@@ -738,7 +761,7 @@ class WPST_HTML_Optimizer {
 		}
 
 		// Every tag mentioned must exist in the HTML.
-		$no_id_cls = (string) preg_replace( '/[.#][a-zA-Z0-9_-]+/', '', $stripped );
+		$no_id_cls = self::rx( '/[.#][a-zA-Z0-9_-]+/', '', $stripped );
 		if ( preg_match_all( '/\b([a-z][a-z0-9-]*)\b/i', $no_id_cls, $tm ) ) {
 			foreach ( $tm[1] as $tag ) {
 				if ( ! isset( $used_tags[ strtolower( $tag ) ] ) ) {
@@ -769,7 +792,7 @@ class WPST_HTML_Optimizer {
 
 		// Apply RUCSS / minification to inline <style> tags when enabled.
 		if ( $rucss || $minify_css ) {
-			$html = (string) preg_replace_callback(
+			$html = self::rx_cb(
 				'#<style\b([^>]*)>(.*?)</style>#is',
 				function ( array $m ) use ( $rucss, $minify_css, $safelist, $used, $used_hash ): string {
 					$attrs = $m[1];
@@ -800,7 +823,7 @@ class WPST_HTML_Optimizer {
 			$css_dir  = rtrim( $min_dir, '/\\' ) . '/css';
 			$css_url  = $site_url . '/wp-content/cache/wpst-min/css';
 
-			$html = (string) preg_replace_callback(
+			$html = self::rx_cb(
 				'#<link\b[^>]*rel=["\']stylesheet["\'][^>]*>#i',
 				function ( array $m ) use ( $site_url, $abspath, $minify_css, $rucss, $async_css, $safelist, $css_dir, $css_url, $used, $used_hash ): string {
 					$tag = $m[0];
@@ -849,9 +872,9 @@ class WPST_HTML_Optimizer {
 					if ( $async_css && stripos( $tag, 'media="print"' ) === false && stripos( $tag, 'onload=' ) === false ) {
 						$noscript = '<noscript>' . $tag . '</noscript>';
 						if ( preg_match( '/\bmedia=["\'][^"\']*["\']/i', $tag ) ) {
-							$tag = (string) preg_replace( '/\bmedia=["\'][^"\']*["\']/i', 'media="print" onload="this.media=\'all\'"', $tag, 1 );
+							$tag = self::rx( '/\bmedia=["\'][^"\']*["\']/i', 'media="print" onload="this.media=\'all\'"', $tag, 1 );
 						} else {
-							$tag = (string) preg_replace( '#\s*/?>$#', ' media="print" onload="this.media=\'all\'"$0', $tag, 1 );
+							$tag = self::rx( '#\s*/?>$#', ' media="print" onload="this.media=\'all\'"$0', $tag, 1 );
 						}
 						return $tag . $noscript;
 					}
@@ -866,7 +889,7 @@ class WPST_HTML_Optimizer {
 		$critical = trim( (string) ( $settings['critical_css'] ?? '' ) );
 		if ( '' !== $critical && stripos( $html, '</head>' ) !== false ) {
 			$critical_min = $this->minify_css_string( $critical );
-			$html         = (string) preg_replace( '#</head>#i', '<style id="wpst-critical-css">' . $critical_min . '</style></head>', $html, 1 );
+			$html         = self::rx( '#</head>#i', '<style id="wpst-critical-css">' . $critical_min . '</style></head>', $html, 1 );
 		}
 
 		return $html;
@@ -997,7 +1020,7 @@ class WPST_HTML_Optimizer {
 		$defer_inline_after = $defer_js && ! empty( $after_handles ) && self::filter_bool( 'wpst_defer_js_inline_after', true );
 		$deferred_handles   = array();
 
-		$html = (string) preg_replace_callback(
+		$html = self::rx_cb(
 			'#<script\b([^>]*)>(.*?)</script>#is',
 			function ( array $m ) use (
 				$site_url,
@@ -1073,13 +1096,13 @@ class WPST_HTML_Optimizer {
 					}
 					if ( ! $excluded ) {
 						$has_delayed = true;
-						$new_attrs   = (string) preg_replace( '/\btype=["\'][^"\']*["\']/i', '', $attrs );
+						$new_attrs   = self::rx( '/\btype=["\'][^"\']*["\']/i', '', $attrs );
 						if ( 'module' === $type ) {
 							// Keep the module type so the loader can restore it (import/export need it).
 							$new_attrs = ' data-wpst-type="module"' . $new_attrs;
 						}
 						if ( '' !== $src ) {
-							$new_attrs = (string) preg_replace( '/\bsrc=(["\'][^"\']+["\'])/i', 'data-wpst-src=$1', $new_attrs, 1 );
+							$new_attrs = self::rx( '/\bsrc=(["\'][^"\']+["\'])/i', 'data-wpst-src=$1', $new_attrs, 1 );
 						}
 						return '<script type="wpstlazyloadscript"' . $new_attrs . '>' . $body . '</script>';
 					}
@@ -1107,7 +1130,7 @@ class WPST_HTML_Optimizer {
 						// Inline scripts ignore `defer`, so `wp-i18n-js-after` would run before its
 						// deferred `wp-i18n-js` ("wp is not defined"). A data: URL script with `defer`
 						// runs right after it instead.
-						$attrs = (string) preg_replace( '/\s*\btype=["\'][^"\']*["\']/i', '', $attrs );
+						$attrs = self::rx( '/\s*\btype=["\'][^"\']*["\']/i', '', $attrs );
 						return '<script' . $attrs . ' src="data:text/javascript;base64,' . base64_encode( $body ) . '" defer></script>';
 					}
 				}
@@ -1121,7 +1144,7 @@ class WPST_HTML_Optimizer {
 		if ( $has_delayed && stripos( $html, '</body>' ) !== false ) {
 			$ms     = $delay_timeout * 1000;
 			$loader = '<script data-wpst-no-delay="1">' . $this->delay_js_loader( $ms ) . '</script>';
-			$html   = (string) preg_replace( '#</body>#i', $loader . "\n</body>", $html, 1 );
+			$html   = self::rx( '#</body>#i', $loader . "\n</body>", $html, 1 );
 		}
 
 		return $html;
@@ -1267,7 +1290,7 @@ JS;
 	 */
 	public function minify_html( string $html ): string {
 		$protected = array();
-		$html      = (string) preg_replace_callback(
+		$shielded  = preg_replace_callback(
 			'#<(pre|textarea|script|style|code)\b[^>]*>.*?</\1>#is',
 			static function ( array $m ) use ( &$protected ): string {
 				$key               = '___WPST_PROTECT_' . count( $protected ) . '___';
@@ -1276,11 +1299,17 @@ JS;
 			},
 			$html
 		);
+		// Scripts and <pre> blocks could not be set aside (PCRE limit on a huge inline block):
+		// collapsing whitespace inside them would break the page, so leave it unminified.
+		if ( null === $shielded ) {
+			return $html;
+		}
+		$html = $shielded;
 
 		// Strip regular HTML comments, except the ones on the keep list (conditional comments,
 		// our cache marker, Cloudflare directives such as <!--email_off--> and <!--sse-->).
 		$keep = self::kept_comment_patterns();
-		$html = (string) preg_replace_callback(
+		$html = self::rx_cb(
 			'/<!--(.*?)-->/s',
 			static function ( array $m ) use ( $keep ): string {
 				foreach ( $keep as $pattern ) {
@@ -1293,13 +1322,44 @@ JS;
 			$html
 		);
 		// Collapse whitespace between tags and redundant spaces.
-		$html = (string) preg_replace( '/>\s+</', '> <', $html );
-		$html = (string) preg_replace( '/[ \t\r\n]+/', ' ', $html );
+		$html = self::rx( '/>\s+</', '> <', $html );
+		$html = self::rx( '/[ \t\r\n]+/', ' ', $html );
 
 		if ( ! empty( $protected ) ) {
 			$html = strtr( $html, $protected );
 		}
 
 		return trim( $html );
+	}
+
+	/**
+	 * preg_replace() that hands back the input unchanged when PCRE gives up (backtrack or JIT
+	 * limit on a very large inline script/style): an empty string here would be a blank page.
+	 *
+	 * @param string|array<int, string> $pattern     Pattern(s).
+	 * @param string|array<int, string> $replacement Replacement(s).
+	 * @param string                    $subject     Subject.
+	 * @param int                       $limit       Limit.
+	 * @return string
+	 */
+	private static function rx( $pattern, $replacement, $subject, int $limit = -1 ): string {
+		$subject = (string) $subject;
+		$out     = preg_replace( $pattern, $replacement, $subject, $limit );
+		return null === $out ? $subject : $out;
+	}
+
+	/**
+	 * preg_replace_callback() with the same fail-safe as rx().
+	 *
+	 * @param string   $pattern  Pattern.
+	 * @param callable $callback Callback.
+	 * @param string   $subject  Subject.
+	 * @param int      $limit    Limit.
+	 * @return string
+	 */
+	private static function rx_cb( string $pattern, callable $callback, $subject, int $limit = -1 ): string {
+		$subject = (string) $subject;
+		$out     = preg_replace_callback( $pattern, $callback, $subject, $limit );
+		return null === $out ? $subject : $out;
 	}
 }

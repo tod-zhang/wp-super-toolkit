@@ -15,6 +15,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WPST_DB_Cleaner {
 
 	/**
+	 * Scheduled cleanups only empty trash older than this many days.
+	 */
+	public const SCHEDULED_TRASH_MIN_AGE_DAYS = 7;
+
+	/**
 	 * Register scheduled DB cleanup cron.
 	 *
 	 * @return void
@@ -92,7 +97,7 @@ class WPST_DB_Cleaner {
 	 * @param array<int, string> $targets List of target keys to clean.
 	 * @return array<string, int> Affected counts per category.
 	 */
-	public function clean( array $targets ): array {
+	public function clean( array $targets, int $trash_min_age_days = 0 ): array {
 		global $wpdb;
 		$results = array();
 		$now     = time();
@@ -101,10 +106,19 @@ class WPST_DB_Cleaner {
 			$results['revisions'] = $this->delete_posts_where( "post_type = 'revision'" );
 		}
 		if ( in_array( 'auto_drafts', $targets, true ) ) {
-			$results['auto_drafts'] = $this->delete_posts_where( "post_status = 'auto-draft'" );
+			// An auto-draft is a post someone may be writing right now (the editor creates it on
+			// open); like core, only remove ones that are clearly abandoned.
+			$cutoff                 = gmdate( 'Y-m-d H:i:s', $now - DAY_IN_SECONDS );
+			$results['auto_drafts'] = $this->delete_posts_where( "post_status = 'auto-draft' AND post_date_gmt < '{$cutoff}'" );
 		}
 		if ( in_array( 'trashed_posts', $targets, true ) ) {
-			$results['trashed_posts'] = $this->delete_posts_where( "post_status = 'trash'", true );
+			$where = "post_status = 'trash'";
+			if ( $trash_min_age_days > 0 ) {
+				// Unattended runs leave recently trashed items restorable (WordPress keeps them 30 days).
+				$cutoff = $now - $trash_min_age_days * DAY_IN_SECONDS;
+				$where .= " AND ID NOT IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_trash_meta_time' AND CAST(meta_value AS UNSIGNED) >= {$cutoff})";
+			}
+			$results['trashed_posts'] = $this->delete_posts_where( $where, true );
 		}
 		if ( in_array( 'spam_comments', $targets, true ) ) {
 			$results['spam_comments'] = $this->delete_comments_where( 'spam' );
@@ -192,7 +206,7 @@ class WPST_DB_Cleaner {
 	public function run_scheduled_cleanup(): void {
 		// OPTIMIZE TABLE rebuilds InnoDB tables and can lock large tables for minutes,
 		// so the unattended run only optimizes tables with significant reclaimable space.
-		$this->clean( array( 'revisions', 'auto_drafts', 'trashed_posts', 'spam_comments', 'trashed_comments', 'expired_transients', 'optimize_fragmented_tables' ) );
+		$this->clean( array( 'revisions', 'auto_drafts', 'trashed_posts', 'spam_comments', 'trashed_comments', 'expired_transients', 'optimize_fragmented_tables' ), self::SCHEDULED_TRASH_MIN_AGE_DAYS );
 	}
 
 	/**

@@ -50,7 +50,7 @@ class WPST_SEO_Sitemap {
 	 */
 	public function purge_upstream( $post_id ): void {
 		$urls = $this->sitemap_urls_for_post( (int) $post_id );
-		if ( empty( $urls ) || ! defined( 'WPST_PLUGIN_DIR' ) ) {
+		if ( empty( $urls ) || ! defined( 'WPST_PLUGIN_DIR' ) || ! is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-siteground.php' ) || ! is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-cloudflare.php' ) ) {
 			return;
 		}
 		require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-siteground.php';
