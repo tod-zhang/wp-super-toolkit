@@ -126,7 +126,7 @@ $page_url = static function ( string $tab ) use ( $tabs ): string {
 $perf_page_cache_on = ! empty( $perf_settings['page_cache'] );
 $wp_cache_on        = ! empty( $cache_stats['wp_cache_defined'] );
 $dropin_on          = ! empty( $cache_stats['advanced_cache_active'] );
-$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts', 'local_analytics' );
+$perf_flags         = array( 'page_cache', 'mobile_cache', 'minify_html', 'minify_css', 'async_css', 'rucss_enabled', 'minify_js', 'defer_js', 'delay_js', 'lazyload_images', 'lazyload_iframes', 'hero_fetchpriority', 'youtube_facade', 'add_image_dims', 'disable_emojis', 'disable_embeds', 'remove_dashicons', 'load_used_block_css', 'disable_jquery_migrate', 'preload_hover_links', 'cdn_enabled', 'self_host_google_fonts', 'local_analytics' );
 $perf_on_count      = 0;
 foreach ( $perf_flags as $flag ) {
 	if ( ! empty( $perf_settings[ $flag ] ) ) {
@@ -1186,8 +1186,24 @@ $nav_sections = array(
 					<div class="wpst-card-head"><h2>Core Web Vitals</h2></div>
 					<?php $wpst_toggle_row( 'hero_fetchpriority', ! empty( $perf_settings['hero_fetchpriority'] ), '首图高优先级加载', '为首屏第一张图片加上 <code>fetchpriority="high"</code>，优化 LCP。' ); ?>
 					<?php $wpst_toggle_row( 'add_image_dims', ! empty( $perf_settings['add_image_dims'] ), '补齐图片宽高属性', '自动补上缺失的 <code>width</code> / <code>height</code>，减少 CLS 布局偏移。' ); ?>
-					<?php $wpst_toggle_row( 'disable_emojis', ! empty( $perf_settings['disable_emojis'] ), '禁用 Emoji 脚本' ); ?>
-					<?php $wpst_toggle_row( 'disable_embeds', ! empty( $perf_settings['disable_embeds'] ), '禁用 wp-embed 脚本' ); ?>
+				</section>
+				<section class="wpst-card">
+					<div class="wpst-card-head"><h2>精简 WordPress</h2></div>
+					<?php $wpst_toggle_row( 'disable_emojis', ! empty( $perf_settings['disable_emojis'] ), '禁用 Emoji 脚本', '不再加载 WordPress 自带的 Emoji 检测脚本和样式，表情改由浏览器原生显示。' ); ?>
+					<?php $wpst_toggle_row( 'disable_embeds', ! empty( $perf_settings['disable_embeds'] ), '禁用 oEmbed', '移除 <code>wp-embed</code> 脚本、头部 oEmbed 发现链接、<code>/oembed</code> 接口和 <code>/embed/</code> 页面，别人无法再把你的文章嵌入成卡片。YouTube、Vimeo、X 等常见平台的链接仍会正常嵌入。' ); ?>
+					<?php $wpst_toggle_row( 'remove_dashicons', ! empty( $perf_settings['remove_dashicons'] ), '未登录访客不加载 Dashicons', '后台图标字体只在登录后（显示管理栏时）加载。主题样式声明依赖 Dashicons 时仍会照常加载。' ); ?>
+					<?php $wpst_toggle_row( 'load_used_block_css', ! empty( $perf_settings['load_used_block_css'] ), '只加载用到的区块样式', '经典主题默认会整份加载 <code>wp-block-library</code>；开启后只输出当前页面实际用到的区块 CSS（区块主题本来就是这样）。' ); ?>
+					<?php $wpst_toggle_row( 'disable_jquery_migrate', ! empty( $perf_settings['disable_jquery_migrate'] ), '禁用 jQuery Migrate', '前台不再加载 jQuery 兼容层，后台不受影响。', '', '老主题或老插件可能依赖已废弃的 jQuery 接口，开启后请检查前台功能和浏览器控制台是否报错。' ); ?>
+					<div class="wpst-row">
+						<div class="wpst-row-label"><label for="wpst-pf-revs">文章修订保留数量</label><span>每篇文章最多保留的历史修订，超出的旧修订在下次保存时自动删除。</span></div>
+						<?php $wpst_revs = (string) ( $perf_settings['post_revisions_limit'] ?? '' ); ?>
+						<select id="wpst-pf-revs" name="post_revisions_limit" class="wpst-input">
+							<option value="" <?php selected( $wpst_revs, '' ); ?>>不限制（WordPress 默认）</option>
+							<?php foreach ( ( class_exists( 'WPST_Bloat', false ) ? WPST_Bloat::REVISION_CHOICES : array( 1, 3, 5, 10, 20 ) ) as $wpst_rev_n ) : ?>
+								<option value="<?php echo esc_attr( (string) $wpst_rev_n ); ?>" <?php selected( $wpst_revs, (string) $wpst_rev_n ); ?>><?php echo esc_html( $wpst_rev_n . ' 个' ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
 				</section>
 			</div>
 

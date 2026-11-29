@@ -376,6 +376,11 @@ class WPST_Installer {
 				'add_image_dims'      => true,
 				'disable_emojis'      => true,
 				'disable_embeds'      => false,
+				'remove_dashicons'    => true,
+				'load_used_block_css' => true,
+				// Old themes/plugins may still call removed jQuery APIs: opt-in only.
+				'disable_jquery_migrate' => false,
+				'post_revisions_limit'   => '',
 				'preload_sitemap'     => true,
 				'preload_hover_links' => true,
 				'dns_prefetch'        => '',

@@ -183,6 +183,7 @@ class WPST_Loader {
 					'includes/modules/performance/class-wpst-local-analytics.php',
 					'includes/modules/performance/class-wpst-db-cleaner.php',
 					'includes/modules/performance/class-wpst-heartbeat.php',
+					'includes/modules/performance/class-wpst-bloat.php',
 				)
 			) ) {
 
@@ -208,6 +209,9 @@ class WPST_Loader {
 			$heartbeat = new WPST_Heartbeat();
 			$heartbeat->init();
 
+			$bloat = new WPST_Bloat();
+			$bloat->init();
+
 			$this->modules['page_cache']     = $page_cache;
 			$this->modules['html_optimizer'] = $html_opt;
 			$this->modules['preloader']      = $preloader;
@@ -215,6 +219,7 @@ class WPST_Loader {
 			$this->modules['local_analytics'] = $local_analytics;
 			$this->modules['db_cleaner']     = $db_cleaner;
 			$this->modules['heartbeat']      = $heartbeat;
+			$this->modules['bloat']          = $bloat;
 		}
 
 		// Performance module off: a static cache left behind would keep serving pages nobody purges.
