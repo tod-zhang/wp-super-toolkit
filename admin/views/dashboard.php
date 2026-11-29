@@ -346,6 +346,7 @@ $nav_sections = array(
 					<h2>GitHub 自动更新</h2>
 					<p>绑定仓库后，「插件」页面会像官方插件一样收到新版本并支持一键升级。</p>
 				</div>
+				<?php $wpst_toggle_row( 'auto_update_self', isset( $loader->modules['github_updater'] ) && $loader->modules['github_updater']->is_auto_update_enabled(), '自动安装新版本', '开启后每小时检查一次 GitHub，发现新版本会在后台自动安装，无需手动点击更新。与「插件」页面的「启用自动更新」是同一个开关。' ); ?>
 				<div class="wpst-row">
 					<div class="wpst-row-label"><label for="wpst-gh-repo">GitHub 仓库</label><span>格式：owner/repo</span></div>
 					<input type="text" id="wpst-gh-repo" class="wpst-input is-wide" name="github_repo" value="<?php echo esc_attr( (string) ( $general_settings['github_repo'] ?? 'tod-zhang/wp-super-toolkit' ) ); ?>" placeholder="tod-zhang/wp-super-toolkit" />
