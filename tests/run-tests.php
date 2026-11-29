@@ -730,6 +730,12 @@ wpst_assert( class_exists( 'Red_Item' ) && count( Red_Item::get_for_url( '/old-p
 // TEST 3: WP Last Modified Info Module
 // =========================================================================
 echo "\n=== 3. WP Last Modified Info Tests ===\n";
+$lmt_saved = get_option( 'wpst_last_modified_settings', null );
+delete_option( 'wpst_last_modified_settings' );
+wpst_assert( 'manual' === ( new WPST_Last_Modified() )->get_settings()['position'], 'Last-modified display position defaults to manual only' );
+if ( null !== $lmt_saved ) {
+	update_option( 'wpst_last_modified_settings', $lmt_saved );
+}
 $lmt = new WPST_Last_Modified();
 $lmt->init();
 
@@ -2258,6 +2264,7 @@ $rm = ( new WPST_SEO() )->get_settings();
 wpst_assert( false === $rm['noindex_tax_post_tag'] && ! isset( $rm['noindex_tax_product_tag'] ), 'Sites with Rank Math settings keep Rank Math defaults' );
 delete_option( 'rank-math-options-titles' );
 
+wpst_assert( true === $seo_defaults['new_window_external'] && true === $seo_defaults['img_alt'] && true === $seo_defaults['img_title'], 'External links open in a new tab and image alt/title are filled by default' );
 // Rank Math option import.
 $mapped = WPST_SEO::map_rank_math_options(
 	array(
