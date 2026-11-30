@@ -58,9 +58,13 @@ class WPST_SEO_Site {
 		if ( empty( $s['sitemap'] ) ) {
 			add_filter( 'wp_sitemaps_enabled', '__return_false' );
 		} else {
-			add_filter( 'wp_sitemaps_add_provider', array( $this, 'filter_sitemap_provider' ), 10, 2 );
-			add_filter( 'wp_sitemaps_post_types', array( $this, 'filter_sitemap_post_types' ) );
-			add_filter( 'wp_sitemaps_taxonomies', array( $this, 'filter_sitemap_taxonomies' ) );
+			// The settings page is the single source of truth: run last so another plugin, theme or
+			// code snippet that drops providers / taxonomies cannot silently hide what was ticked.
+			add_filter( 'wp_sitemaps_add_provider', array( $this, 'filter_sitemap_provider' ), PHP_INT_MAX, 2 );
+			add_filter( 'wp_sitemaps_post_types', array( $this, 'filter_sitemap_post_types' ), PHP_INT_MAX );
+			add_filter( 'wp_sitemaps_taxonomies', array( $this, 'filter_sitemap_taxonomies' ), PHP_INT_MAX );
+			add_filter( 'wp_sitemaps_posts_pre_max_num_pages', array( $this, 'filter_sitemap_pre_max_pages' ), PHP_INT_MAX, 2 );
+			add_filter( 'wp_sitemaps_taxonomies_pre_max_num_pages', array( $this, 'filter_sitemap_pre_max_pages' ), PHP_INT_MAX, 2 );
 			add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_posts_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_taxonomies_query_args', array( $this, 'filter_sitemap_terms_query' ), 10, 2 );
 			add_filter( 'wp_sitemaps_posts_entry', array( $this, 'filter_sitemap_post_entry' ), 10, 2 );
@@ -113,50 +117,119 @@ class WPST_SEO_Site {
 	// ---------------------------------------------------------------------
 
 	/**
-	 * Drop the users provider unless author sitemaps are on.
+	 * Whether a post type / taxonomy is ticked in the sitemap settings and not noindex as a whole.
+	 *
+	 * @param string $kind 'pt' or 'tax'.
+	 * @param string $slug Post type or taxonomy.
+	 * @return bool
+	 */
+	public function sitemap_wants( string $kind, string $slug ): bool {
+		if ( ( 'pt' === $kind && 'attachment' === $slug ) || ( 'tax' === $kind && 'post_format' === $slug ) ) {
+			return false;
+		}
+		$s   = $this->seo->get_settings();
+		$key = $kind . '_' . $slug;
+		$on  = array_key_exists( 'sitemap_' . $key, $s ) ? ! empty( $s[ 'sitemap_' . $key ] ) : WPST_SEO::sitemap_default( $kind, $slug );
+		return $on && empty( $s[ 'noindex_' . $key ] );
+	}
+
+	/**
+	 * Whether this plugin's own "block user enumeration" switch is on (it removes the author sitemap).
+	 *
+	 * @return bool
+	 */
+	public static function user_enum_blocked(): bool {
+		$modules = get_option( 'wpst_modules_settings', array() );
+		$sec     = get_option( 'wpst_security_settings', array() );
+		return is_array( $modules ) && ! empty( $modules['security'] ) && is_array( $sec ) && ! empty( $sec['block_user_enum'] );
+	}
+
+	/**
+	 * Providers follow the settings: the author sitemap only when ticked (and user enumeration is
+	 * not blocked); post / taxonomy / author providers that another plugin or snippet removed are
+	 * put back when something in them is ticked.
 	 *
 	 * @param WP_Sitemaps_Provider|mixed $provider Provider.
 	 * @param string                     $name     Provider name.
 	 * @return mixed
 	 */
 	public function filter_sitemap_provider( $provider, $name ) {
-		if ( 'users' === $name && empty( $this->seo->get_settings()['sitemap_users'] ) ) {
-			return false;
+		if ( 'users' === $name ) {
+			if ( empty( $this->seo->get_settings()['sitemap_users'] ) || self::user_enum_blocked() ) {
+				return false;
+			}
+			return is_object( $provider ) ? $provider : ( class_exists( 'WP_Sitemaps_Users' ) ? new WP_Sitemaps_Users() : $provider );
+		}
+		if ( ! is_object( $provider ) ) {
+			if ( 'taxonomies' === $name && class_exists( 'WP_Sitemaps_Taxonomies' ) ) {
+				return new WP_Sitemaps_Taxonomies();
+			}
+			if ( 'posts' === $name && class_exists( 'WP_Sitemaps_Posts' ) ) {
+				return new WP_Sitemaps_Posts();
+			}
 		}
 		return $provider;
 	}
 
 	/**
-	 * Post types switched off in the sitemap settings.
+	 * Exactly the post types ticked in the settings (public, viewable, not noindex), whatever
+	 * other filters removed.
 	 *
 	 * @param array $post_types Post type objects keyed by name.
 	 * @return array
 	 */
 	public function filter_sitemap_post_types( $post_types ): array {
-		$s = $this->seo->get_settings();
-		foreach ( array_keys( (array) $post_types ) as $pt ) {
-			if ( 'attachment' === $pt || ! ( array_key_exists( 'sitemap_pt_' . $pt, $s ) ? ! empty( $s[ 'sitemap_pt_' . $pt ] ) : WPST_SEO::sitemap_default( 'pt', (string) $pt ) ) || ! empty( $s[ 'noindex_pt_' . $pt ] ) ) {
+		$post_types = (array) $post_types;
+		if ( function_exists( 'get_post_types' ) ) {
+			foreach ( (array) get_post_types( array( 'public' => true ), 'objects' ) as $pt => $obj ) {
+				if ( ! isset( $post_types[ $pt ] ) && ( ! function_exists( 'is_post_type_viewable' ) || is_post_type_viewable( $obj ) ) ) {
+					$post_types[ $pt ] = $obj;
+				}
+			}
+		}
+		foreach ( array_keys( $post_types ) as $pt ) {
+			if ( ! $this->sitemap_wants( 'pt', (string) $pt ) ) {
 				unset( $post_types[ $pt ] );
 			}
 		}
-		return (array) $post_types;
+		return $post_types;
 	}
 
 	/**
-	 * Taxonomies switched off in the sitemap settings (without Rank Math settings only
-	 * category and product_cat are in by default).
+	 * Exactly the taxonomies ticked in the settings (public, viewable, not noindex; without Rank
+	 * Math settings only category and product_cat are in by default), whatever other filters removed.
 	 *
 	 * @param array $taxonomies Taxonomy objects keyed by name.
 	 * @return array
 	 */
 	public function filter_sitemap_taxonomies( $taxonomies ): array {
-		$s = $this->seo->get_settings();
-		foreach ( array_keys( (array) $taxonomies ) as $tax ) {
-			if ( 'post_format' === $tax || ! ( array_key_exists( 'sitemap_tax_' . $tax, $s ) ? ! empty( $s[ 'sitemap_tax_' . $tax ] ) : WPST_SEO::sitemap_default( 'tax', (string) $tax ) ) || ! empty( $s[ 'noindex_tax_' . $tax ] ) ) {
+		$taxonomies = (array) $taxonomies;
+		if ( function_exists( 'get_taxonomies' ) ) {
+			foreach ( (array) get_taxonomies( array( 'public' => true ), 'objects' ) as $tax => $obj ) {
+				if ( ! isset( $taxonomies[ $tax ] ) && ( ! function_exists( 'is_taxonomy_viewable' ) || is_taxonomy_viewable( $obj ) ) ) {
+					$taxonomies[ $tax ] = $obj;
+				}
+			}
+		}
+		foreach ( array_keys( $taxonomies ) as $tax ) {
+			if ( ! $this->sitemap_wants( 'tax', (string) $tax ) ) {
 				unset( $taxonomies[ $tax ] );
 			}
 		}
-		return (array) $taxonomies;
+		return $taxonomies;
+	}
+
+	/**
+	 * Undo another plugin's page-count short-circuit for a ticked type, so core counts the real
+	 * content (a forced 0 hides the sitemap from the index).
+	 *
+	 * @param int|null $max     Short-circuit value.
+	 * @param string   $subtype Post type or taxonomy.
+	 * @return int|null
+	 */
+	public function filter_sitemap_pre_max_pages( $max, $subtype = '' ) {
+		$kind = 'wp_sitemaps_taxonomies_pre_max_num_pages' === ( function_exists( 'current_filter' ) ? current_filter() : '' ) ? 'tax' : 'pt';
+		return null !== $max && '' !== (string) $subtype && $this->sitemap_wants( $kind, (string) $subtype ) ? null : $max;
 	}
 
 	/**
@@ -176,6 +249,9 @@ class WPST_SEO_Site {
 		}
 		if ( ! empty( $s[ 'noindex_' . $key ] ) ) {
 			return 'noindex';
+		}
+		if ( ! $this->sitemap_wants( $kind, $slug ) ) {
+			return 'off';
 		}
 		if ( 'tax' === $kind && function_exists( 'get_terms' ) ) {
 			// Same query core's taxonomy sitemap runs (empty terms are never listed).

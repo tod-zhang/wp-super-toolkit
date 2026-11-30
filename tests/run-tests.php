@@ -2692,6 +2692,17 @@ wpst_assert( false === $site->filter_sitemap_provider( 'p', 'users' ) && 'p' ===
 update_option( WPST_SEO::OPTION, array( 'sitemap_tax_post_tag' => true, 'noindex_tax_post_tag' => true, 'sitemap_pt_page' => false ) );
 $site_st = new WPST_SEO_Site( new WPST_SEO() );
 wpst_assert( 'noindex' === $site_st->sitemap_item_status( 'tax', 'post_tag' ) && 'off' === $site_st->sitemap_item_status( 'pt', 'page' ) && 'off' === $site_st->sitemap_item_status( 'tax', 'portfolio_cat' ), 'Sitemap settings explain why a ticked type is missing: whole-type noindex, or not ticked' );
+wpst_assert( null === $site_st->filter_sitemap_pre_max_pages( 0, 'post' ) && 0 === $site_st->filter_sitemap_pre_max_pages( 0, 'page' ) && null === $site_st->filter_sitemap_pre_max_pages( null, 'post' ), 'Another plugin forcing 0 pages cannot hide a ticked type; unticked types keep the short-circuit' );
+update_option( WPST_SEO::OPTION, array( 'sitemap_users' => true ) );
+$site_u = new WPST_SEO_Site( new WPST_SEO() );
+$wpst_saved_mods = get_option( 'wpst_modules_settings', array() );
+update_option( 'wpst_modules_settings', array( 'security' => true ) );
+update_option( 'wpst_security_settings', array( 'block_user_enum' => true ) );
+wpst_assert( false === $site_u->filter_sitemap_provider( 'p', 'users' ) && WPST_SEO_Site::user_enum_blocked(), 'Blocking user enumeration keeps the author sitemap off even when ticked' );
+update_option( 'wpst_security_settings', array( 'block_user_enum' => false ) );
+wpst_assert( 'p' === $site_u->filter_sitemap_provider( 'p', 'users' ), 'Ticked author sitemap is kept' );
+delete_option( 'wpst_security_settings' );
+update_option( 'wpst_modules_settings', $wpst_saved_mods );
 wpst_assert( array( 'sitemap_index.xml', 'post-sitemap', 'category-sitemap', 'author-sitemap' ) === WPST_SEO_Sitemap::settings_purge_paths( array( 'post', 'category', 'post', 'author', '' ) ), 'Saving sitemap settings purges the index and every sitemap prefix' );
 if ( class_exists( 'WPST_Admin' ) ) {
 	wpst_assert( WPST_Admin::sitemap_settings_changed( array( 'sitemap_tax_category' => false ), array( 'sitemap_tax_category' => true ) ) && WPST_Admin::sitemap_settings_changed( array(), array( 'noindex_tax_category' => true ) ) && ! WPST_Admin::sitemap_settings_changed( array( 'separator' => '-' ), array( 'separator' => '|' ) ), 'Only sitemap / noindex changes trigger a sitemap purge' );

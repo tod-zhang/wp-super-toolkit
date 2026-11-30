@@ -2046,14 +2046,18 @@ $nav_sections = array(
 									$sm_status = '';
 								}
 								?>
-								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_' . $sm_key ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_' . $sm_key ] ) ); ?> /> <?php echo esc_html( $sm_label ); ?> <code><?php echo esc_html( $sm_slug ); ?></code>
+								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_' . $sm_key ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_' . $sm_key ] ) ); ?> /> <span class="wpst-check-text"><?php echo esc_html( $sm_label ); ?></span> <code><?php echo esc_html( $sm_slug ); ?></code>
 									<span class="wpst-badge is-warning" data-wpst-depends="<?php echo esc_attr( 'noindex_' . $sm_key ); ?>" title="<?php echo esc_attr( '「标题与 Meta」里把这一类设成了整类 noindex，勾选了也不会进 Sitemap。' ); ?>" <?php echo $sm_noindex ? '' : 'hidden'; ?>>已整类 noindex，不会收录</span>
 									<?php if ( 'empty' === $sm_status ) : ?>
 										<span class="wpst-badge" title="<?php echo esc_attr( 'tax' === $sm_kind ? '没有任何分类下有已发布的文章（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项，有内容后会自动出现。' : '没有可收录的已发布内容（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项。' ); ?>">暂无可收录内容</span>
 									<?php endif; ?>
 								</label>
 							<?php endforeach; ?>
-							<label class="wpst-check"><input type="checkbox" name="sitemap_users" <?php checked( ! empty( $seo_settings['sitemap_users'] ) ); ?> /> 作者页</label>
+							<label class="wpst-check"><input type="checkbox" name="sitemap_users" <?php checked( ! empty( $seo_settings['sitemap_users'] ) ); ?> /> <span class="wpst-check-text">作者页</span>
+								<?php if ( WPST_SEO_Site::user_enum_blocked() ) : ?>
+									<span class="wpst-badge is-warning" title="<?php echo esc_attr( '「安全」里开了「阻止用户枚举」，作者 sitemap 会列出作者的登录名，所以不会生成。要收录作者页，先关掉那个开关。' ); ?>">已开阻止用户枚举，不会生成</span>
+								<?php endif; ?>
+							</label>
 						</div>
 						<div class="wpst-form-grid">
 							<div class="wpst-field">

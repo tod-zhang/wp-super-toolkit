@@ -1643,6 +1643,15 @@ body.wpst-drawer-open {
 .wpst-app .wpst-check code {
 	font-size: 11px;
 	color: var(--wpst-muted);
+	white-space: nowrap;
+}
+/* Long labels and status badges wrap as whole pieces instead of squeezing the label one character per line. */
+.wpst-app .wpst-check-grid .wpst-check {
+	flex-wrap: wrap;
+	row-gap: 4px;
+}
+.wpst-app .wpst-check-text {
+	white-space: nowrap;
 }
 .wpst-app #wpst-htaccess-content {
 	width: 100%;

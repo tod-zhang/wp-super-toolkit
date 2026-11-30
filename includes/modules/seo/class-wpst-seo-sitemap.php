@@ -315,6 +315,10 @@ class WPST_SEO_Sitemap {
 		header( 'Cache-Control: no-cache, no-store, must-revalidate, max-age=0, private', true );
 		header( 'Content-Type: ' . $type . '; charset=UTF-8' );
 		header( 'X-Robots-Tag: noindex, follow', true );
+		if ( 'application/xml' === $type ) {
+			// Shows whether a copy is fresh or came out of a cache (SiteGround, Cloudflare, a CDN).
+			$body .= '<!-- Generated ' . gmdate( 'Y-m-d H:i:s' ) . " UTC -->\n";
+		}
 		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the builders.
 		exit;
 	}
