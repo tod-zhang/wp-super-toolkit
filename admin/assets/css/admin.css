@@ -1653,6 +1653,12 @@ body.wpst-drawer-open {
 .wpst-app .wpst-check-text {
 	white-space: nowrap;
 }
+.wpst-app a.wpst-badge {
+	text-decoration: none;
+}
+.wpst-app a.wpst-badge:hover {
+	text-decoration: underline;
+}
 .wpst-app #wpst-htaccess-content {
 	width: 100%;
 }

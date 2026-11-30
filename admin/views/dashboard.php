@@ -2048,14 +2048,35 @@ $nav_sections = array(
 								?>
 								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_' . $sm_key ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_' . $sm_key ] ) ); ?> /> <span class="wpst-check-text"><?php echo esc_html( $sm_label ); ?></span> <code><?php echo esc_html( $sm_slug ); ?></code>
 									<span class="wpst-badge is-warning" data-wpst-depends="<?php echo esc_attr( 'noindex_' . $sm_key ); ?>" title="<?php echo esc_attr( '「标题与 Meta」里把这一类设成了整类 noindex，勾选了也不会进 Sitemap。' ); ?>" <?php echo $sm_noindex ? '' : 'hidden'; ?>>已整类 noindex，不会收录</span>
+									<?php
+									if ( 'terms_hidden' === $sm_status ) :
+										$sm_hidden = $sm_site->sitemap_hidden_terms( $sm_slug );
+										$sm_names  = implode( '、', array_map( static fn( $h ) => $h['name'], $sm_hidden ) );
+										$sm_noidx  = count( array_filter( $sm_hidden, static fn( $h ) => 'noindex' === $h['reason'] ) );
+										?>
+										<a class="wpst-badge is-warning" href="<?php echo esc_url( admin_url( 'edit-tags.php?taxonomy=' . rawurlencode( $sm_slug ) ) ); ?>" target="_blank" rel="noopener" title="<?php echo esc_attr( '有文章的「' . $sm_names . '」' . ( $sm_noidx ? '各自的 SEO 设置里勾了 noindex（前台也是 noindex）' : '都在下面的「排除的分类 ID」里' ) . '，所以不进 Sitemap。要收录：打开每个分类的编辑页，在 Robots 里取消 noindex 后保存' . ( $sm_noidx < count( $sm_hidden ) ? '，并把它从排除的分类 ID 里删掉' : '' ) . '。' ); ?>"><?php echo esc_html( $sm_noidx ? '有文章的分类都单独设了 noindex' : '有文章的分类都被排除了' ); ?></a>
+									<?php endif; ?>
 									<?php if ( 'empty' === $sm_status ) : ?>
 										<span class="wpst-badge" title="<?php echo esc_attr( 'tax' === $sm_kind ? '没有任何分类下有已发布的文章（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项，有内容后会自动出现。' : '没有可收录的已发布内容（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项。' ); ?>">暂无可收录内容</span>
 									<?php endif; ?>
 								</label>
 							<?php endforeach; ?>
 							<label class="wpst-check"><input type="checkbox" name="sitemap_users" <?php checked( ! empty( $seo_settings['sitemap_users'] ) ); ?> /> <span class="wpst-check-text">作者页</span>
-								<?php if ( WPST_SEO_Site::user_enum_blocked() ) : ?>
-									<span class="wpst-badge is-warning" title="<?php echo esc_attr( '「安全」里开了「阻止用户枚举」，作者 sitemap 会列出作者的登录名，所以不会生成。要收录作者页，先关掉那个开关。' ); ?>">已开阻止用户枚举，不会生成</span>
+								<?php
+								try {
+									$sm_author = ( ! empty( $seo_settings['sitemap'] ) && $sm_site instanceof WPST_SEO_Site ) ? $sm_site->author_sitemap_status() : '';
+								} catch ( Throwable $e ) {
+									$sm_author = '';
+								}
+								$sm_author_badges = array(
+									'disabled' => array( '已关闭作者归档，不会生成', '「基础设置」里开了「关闭作者归档」，作者页会 301 跳到首页，所以不生成作者 sitemap。要收录作者页，先关掉那个开关。' ),
+									'blocked'  => array( '已开阻止用户枚举，不会生成', '「安全」里开了「阻止用户枚举」，作者 sitemap 会列出作者的登录名，所以不会生成。要收录作者页，先关掉那个开关。' ),
+									'noindex'  => array( '作者归档是 noindex，不会生成', '「基础设置」里开了「作者归档 noindex」，只有单独标记为 index 的作者才会进 Sitemap，目前一个都没有。' ),
+									'empty'    => array( '暂无可收录内容', '没有发表过文章的作者，或作者都单独设了 noindex。' ),
+								);
+								if ( isset( $sm_author_badges[ $sm_author ] ) ) :
+									?>
+									<span class="wpst-badge<?php echo 'empty' === $sm_author ? '' : ' is-warning'; ?>" title="<?php echo esc_attr( $sm_author_badges[ $sm_author ][1] ); ?>"><?php echo esc_html( $sm_author_badges[ $sm_author ][0] ); ?></span>
 								<?php endif; ?>
 							</label>
 						</div>
