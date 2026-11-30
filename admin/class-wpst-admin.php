@@ -471,6 +471,14 @@ class WPST_Admin {
 		}
 		update_option( $opt_name, $merged );
 
+		// Sitemap settings changed: clear sitemap copies held by SiteGround / Cloudflare.
+		if ( 'seo' === $group && self::sitemap_settings_changed( is_array( $existing ) ? $existing : array(), $merged ) && empty( self::missing_files( array( 'includes/modules/seo/class-wpst-seo-sitemap.php' ) ) ) ) {
+			if ( ! class_exists( 'WPST_SEO_Sitemap' ) ) {
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-sitemap.php';
+			}
+			WPST_SEO_Sitemap::purge_all_upstream();
+		}
+
 		// Static cache hits are served without WordPress, so the drop-in config carries the security headers.
 		if ( in_array( $group, array( 'security', 'modules' ), true ) && isset( $this->loader->modules['page_cache'] ) ) {
 			if ( 'modules' === $group && empty( $merged['security'] ) && isset( $this->loader->modules['security'] ) ) {
@@ -546,6 +554,26 @@ class WPST_Admin {
 			$data['login_limit_whitelist'] = implode( "\n", array_unique( $lines ) );
 		}
 		return $data;
+	}
+
+	/**
+	 * Whether a save touched anything that decides what the sitemap lists (pure function for tests).
+	 *
+	 * @param array $before Saved settings before.
+	 * @param array $after  Saved settings after.
+	 * @return bool
+	 */
+	public static function sitemap_settings_changed( array $before, array $after ): bool {
+		foreach ( array_unique( array_merge( array_keys( $before ), array_keys( $after ) ) ) as $key ) {
+			$key = (string) $key;
+			if ( 0 !== strpos( $key, 'sitemap' ) && 0 !== strpos( $key, 'noindex_' ) ) {
+				continue;
+			}
+			if ( ( $before[ $key ] ?? null ) !== ( $after[ $key ] ?? null ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

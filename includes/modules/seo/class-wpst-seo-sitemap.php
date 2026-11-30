@@ -67,6 +67,47 @@ class WPST_SEO_Sitemap {
 	}
 
 	/**
+	 * Prefixes to purge when the sitemap settings change (pure function for tests): the index and
+	 * every page of every sitemap that could appear or disappear.
+	 *
+	 * @param array<int, string> $names Post types, taxonomies and "author".
+	 * @return array<int, string> Paths; each is purged with everything after it.
+	 */
+	public static function settings_purge_paths( array $names ): array {
+		$out = array( 'sitemap_index.xml' );
+		foreach ( array_unique( array_map( 'strval', $names ) ) as $name ) {
+			if ( '' !== $name ) {
+				$out[] = $name . '-sitemap';
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Sitemap settings saved: drop every sitemap copy SiteGround / Cloudflare may still hold, so a
+	 * newly ticked type shows up in sitemap_index.xml right away.
+	 *
+	 * @return void
+	 */
+	public static function purge_all_upstream(): void {
+		if ( ! defined( 'WPST_PLUGIN_DIR' ) || ! class_exists( 'WPST_SEO' ) || ! is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-siteground.php' ) || ! is_readable( WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-cloudflare.php' ) ) {
+			return;
+		}
+		require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-siteground.php';
+		require_once WPST_PLUGIN_DIR . 'includes/modules/performance/class-wpst-cloudflare.php';
+		$names = array_merge( array_keys( WPST_SEO::public_post_types() ), array_keys( WPST_SEO::public_taxonomies() ), array( 'author' ) );
+		$sg    = new WPST_SiteGround_Cache();
+		$cf    = new WPST_Cloudflare_Cache();
+		foreach ( self::settings_purge_paths( $names ) as $path ) {
+			$sg->queue_tree( home_url( '/' . $path ) );
+			$cf->queue_tree( home_url( '/' . $path ) );
+		}
+		// SiteGround first so Cloudflare never refills from a stale SiteGround copy.
+		$sg->flush();
+		$cf->flush();
+	}
+
+	/**
 	 * Sitemap URLs that list a post: the index, its post type's pages, its taxonomies' pages
 	 * and the author sitemap.
 	 *

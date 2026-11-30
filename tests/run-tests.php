@@ -2689,6 +2689,13 @@ wpst_assert( array( 9 ) === $tq['exclude'], 'Sitemap term query excludes term ID
 $entry = $site->filter_sitemap_post_entry( array( 'loc' => 'x' ), (object) array( 'post_modified_gmt' => '2026-03-04 05:06:07' ) );
 wpst_assert( '2026-03-04T05:06:07+00:00' === $entry['lastmod'], 'Sitemap entries carry lastmod' );
 wpst_assert( false === $site->filter_sitemap_provider( 'p', 'users' ) && 'p' === $site->filter_sitemap_provider( 'p', 'posts' ), 'Author sitemap is off by default' );
+update_option( WPST_SEO::OPTION, array( 'sitemap_tax_post_tag' => true, 'noindex_tax_post_tag' => true, 'sitemap_pt_page' => false ) );
+$site_st = new WPST_SEO_Site( new WPST_SEO() );
+wpst_assert( 'noindex' === $site_st->sitemap_item_status( 'tax', 'post_tag' ) && 'off' === $site_st->sitemap_item_status( 'pt', 'page' ) && 'off' === $site_st->sitemap_item_status( 'tax', 'portfolio_cat' ), 'Sitemap settings explain why a ticked type is missing: whole-type noindex, or not ticked' );
+wpst_assert( array( 'sitemap_index.xml', 'post-sitemap', 'category-sitemap', 'author-sitemap' ) === WPST_SEO_Sitemap::settings_purge_paths( array( 'post', 'category', 'post', 'author', '' ) ), 'Saving sitemap settings purges the index and every sitemap prefix' );
+if ( class_exists( 'WPST_Admin' ) ) {
+	wpst_assert( WPST_Admin::sitemap_settings_changed( array( 'sitemap_tax_category' => false ), array( 'sitemap_tax_category' => true ) ) && WPST_Admin::sitemap_settings_changed( array(), array( 'noindex_tax_category' => true ) ) && ! WPST_Admin::sitemap_settings_changed( array( 'separator' => '-' ), array( 'separator' => '|' ) ), 'Only sitemap / noindex changes trigger a sitemap purge' );
+}
 
 // Author sitemap: noindex authors are left out.
 $uq = $site->filter_sitemap_users_query( array() );
