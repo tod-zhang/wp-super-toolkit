@@ -1910,6 +1910,35 @@ body.wpst-drawer-open {
 	background: var(--wpst-warning-soft);
 }
 
+/* ---------- Local SEO branches ---------- */
+
+.wpst-branches {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	margin: 12px 0;
+}
+
+.wpst-branches:empty {
+	margin: 4px 0 0;
+}
+
+.wpst-branch {
+	padding: 14px 16px 16px;
+	border: 1px solid var(--wpst-border);
+	border-radius: var(--wpst-radius-sm);
+	background: var(--wpst-subtle);
+}
+
+.wpst-branch-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 12px;
+	color: var(--wpst-text);
+}
+
 @media (max-width: 960px) {
 	.wpst-form-grid,
 	.wpst-form-grid.is-3 {

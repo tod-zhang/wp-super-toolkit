@@ -37,6 +37,11 @@ class WPST_SEO {
 	);
 
 	/**
+	 * Fields of one Local SEO branch (LocalBusiness linked to the organization).
+	 */
+	public const BRANCH_FIELDS = array( 'name', 'id', 'type', 'url', 'phone', 'street', 'locality', 'region', 'postal', 'country', 'geo', 'area', 'hours' );
+
+	/**
 	 * Webmaster verification services: setting key => meta name.
 	 */
 	public const VERIFY = array(
@@ -145,6 +150,21 @@ class WPST_SEO {
 			'local_phones'             => '',
 			'local_price_range'        => '',
 			'local_geo'                => '',
+			'local_legal_name'         => '',
+			'local_alt_names'          => '',
+			'local_tax_id'             => '',
+			'local_tax_id_label'       => '',
+			'local_founding_date'      => '',
+			'local_description'        => '',
+			'local_slogan'             => '',
+			'local_area_served'        => '',
+			'local_contact_type'       => '',
+			'local_contact_phone'      => '',
+			'local_contact_option'     => '',
+			'local_contact_languages'  => '',
+			'local_contact_area'       => '',
+			'local_contact_hours'      => '',
+			'local_branches'           => '',
 			'local_about_page'         => 0,
 			'local_contact_page'       => 0,
 			// Breadcrumbs (rank_math_the_breadcrumbs(), [rank_math_breadcrumb], [wpst_breadcrumb]).
@@ -657,6 +677,48 @@ class WPST_SEO {
 	 * Settings keys added by each import version (for upgrades that import only new keys).
 	 */
 	public const IMPORT_VERSION = 3;
+
+	/**
+	 * Local SEO branches (JSON list from the settings form) → clean JSON, '' when empty.
+	 *
+	 * @param string|array $raw JSON text or decoded list.
+	 * @return string
+	 */
+	public static function branches_json( $raw ): string {
+		$list = is_array( $raw ) ? $raw : json_decode( (string) $raw, true );
+		if ( ! is_array( $list ) ) {
+			return '';
+		}
+		$out = array();
+		foreach ( $list as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			$clean = array();
+			foreach ( self::BRANCH_FIELDS as $field ) {
+				$value = trim( (string) ( $row[ $field ] ?? '' ) );
+				if ( 'hours' === $field ) {
+					$lines = preg_split( '/\r\n|\r|\n/', $value ) ?: array();
+					$value = implode( "\n", array_filter( array_map( static fn( $l ) => sanitize_text_field( (string) $l ), $lines ) ) );
+				} elseif ( 'url' === $field ) {
+					$value = esc_url_raw( $value );
+				} elseif ( 'type' === $field ) {
+					$value = (string) preg_replace( '/[^A-Za-z]/', '', $value );
+				} elseif ( 'id' === $field ) {
+					$value = strtolower( (string) preg_replace( '/[^A-Za-z0-9_-]/', '', $value ) );
+				} else {
+					$value = sanitize_text_field( $value );
+				}
+				if ( '' !== $value ) {
+					$clean[ $field ] = $value;
+				}
+			}
+			if ( ! empty( $clean ) ) {
+				$out[] = $clean;
+			}
+		}
+		return empty( $out ) ? '' : (string) wp_json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	}
 
 	/**
 	 * Normalize a comma/space separated list of IDs to "1,2,3".
