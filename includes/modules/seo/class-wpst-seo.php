@@ -321,6 +321,90 @@ class WPST_SEO {
 	 * @return array<string, mixed>
 	 */
 	public function preview_sample( string $key ): array {
+		if ( ! isset( self::template_groups()[ $key ] ) ) {
+			return array();
+		}
+		$real = $this->real_preview_sample( $key );
+		return ! empty( $real ) ? $real : $this->placeholder_preview_sample( $key );
+	}
+
+	/**
+	 * Neutral stand-in when the site has nothing of this kind yet: generic wording
+	 * (no other site's content) and this site's own URL shape for the type.
+	 *
+	 * @param string $key Template group key.
+	 * @return array<string, mixed>
+	 */
+	public function placeholder_preview_sample( string $key ): array {
+		$home   = function_exists( 'home_url' ) ? rtrim( (string) home_url( '/' ), '/' ) : '';
+		$groups = self::template_groups();
+		$label  = (string) ( $groups[ $key ] ?? '' );
+		$ctx    = array(
+			'title'            => '示例' . $label . '标题',
+			'excerpt'          => '这里会显示' . $label . '的摘要；还没有内容时用这段文字代替。',
+			'category'         => '示例分类',
+			'categories'       => '示例分类',
+			'tag'              => '示例标签',
+			'tags'             => '示例标签',
+			'term'             => '示例' . $label,
+			'term_description' => '这里会显示' . $label . '的描述。',
+			'name'             => '示例作者',
+			'date'             => 'date' !== $key ? self::format_date( time() ) : ( function_exists( 'date_i18n' ) ? (string) date_i18n( 'F Y', time() ) : gmdate( 'F Y' ) ),
+			'modified'         => self::format_date( time() ),
+			'search_query'     => '关键词',
+		);
+		$path = '';
+		if ( 0 === strpos( $key, 'pt_' ) ) {
+			$pt   = substr( $key, 3 );
+			$obj  = function_exists( 'get_post_type_object' ) ? get_post_type_object( $pt ) : null;
+			$base = 'post' === $pt || 'page' === $pt ? '' : ( is_object( $obj ) && ! empty( $obj->rewrite['slug'] ) ? (string) $obj->rewrite['slug'] : $pt );
+			$path = ltrim( $base . '/sample-' . $pt, '/' );
+		} elseif ( 0 === strpos( $key, 'tax_' ) ) {
+			$tax  = substr( $key, 4 );
+			$obj  = function_exists( 'get_taxonomy' ) ? get_taxonomy( $tax ) : null;
+			$base = is_object( $obj ) && ! empty( $obj->rewrite['slug'] ) ? (string) $obj->rewrite['slug'] : ( 'post_tag' === $tax ? 'tag' : $tax );
+			$path = $base . '/sample';
+		} elseif ( 'author' === $key ) {
+			$path = 'author/sample';
+		} elseif ( 'date' === $key ) {
+			$path = gmdate( 'Y/m' );
+		} elseif ( 'search' === $key ) {
+			$path = '?s=' . $ctx['search_query'];
+		}
+		$link = $home . '/' . $path;
+		return array(
+			'label'  => '',
+			'link'   => '',
+			'sample' => true,
+			'url'    => self::serp_breadcrumb( $link ),
+			'vars'   => $this->preview_vars( $ctx ),
+		);
+	}
+
+	/**
+	 * Every supported %var% rendered for a context (sep / sitename / sitedesc are left to the page).
+	 *
+	 * @param array $ctx Context.
+	 * @return array<string, string>
+	 */
+	private function preview_vars( array $ctx ): array {
+		$vars = array();
+		foreach ( self::supported_vars() as $var ) {
+			if ( in_array( $var, array( 'sep', 'sitename', 'sitedesc', 'customfield', 'customterm' ), true ) ) {
+				continue;
+			}
+			$vars[ '%' . $var . '%' ] = $this->replace_vars( '%' . $var . '%', $ctx );
+		}
+		return $vars;
+	}
+
+	/**
+	 * A random real object of a template group, or an empty array.
+	 *
+	 * @param string $key Template group key.
+	 * @return array<string, mixed>
+	 */
+	private function real_preview_sample( string $key ): array {
 		$pick = static function ( array $list ) {
 			return empty( $list ) ? null : $list[ array_rand( $list ) ];
 		};
@@ -391,15 +475,21 @@ class WPST_SEO {
 			if ( ! function_exists( 'get_terms' ) ) {
 				return array();
 			}
-			$terms = get_terms(
-				array(
-					'taxonomy'   => substr( $key, 4 ),
-					'hide_empty' => true,
-					'number'     => 50,
-					'orderby'    => 'count',
-					'order'      => 'DESC',
-				)
-			);
+			// Prefer terms that have posts; a site whose tags are all unused still has real tag names.
+			foreach ( array( true, false ) as $hide_empty ) {
+				$terms = get_terms(
+					array(
+						'taxonomy'   => substr( $key, 4 ),
+						'hide_empty' => $hide_empty,
+						'number'     => 50,
+						'orderby'    => 'count',
+						'order'      => 'DESC',
+					)
+				);
+				if ( is_array( $terms ) && ! empty( $terms ) ) {
+					break;
+				}
+			}
 			$term  = is_array( $terms ) ? $pick( array_values( $terms ) ) : null;
 			if ( ! is_object( $term ) || empty( $term->term_id ) ) {
 				return array();
@@ -444,18 +534,11 @@ class WPST_SEO {
 			return array();
 		}
 
-		$vars = array();
-		foreach ( self::supported_vars() as $var ) {
-			if ( in_array( $var, array( 'sep', 'sitename', 'sitedesc', 'customfield', 'customterm' ), true ) ) {
-				continue;
-			}
-			$vars[ '%' . $var . '%' ] = $this->replace_vars( '%' . $var . '%', $ctx );
-		}
 		return array(
 			'label' => $label,
 			'link'  => $link,
 			'url'   => self::serp_breadcrumb( $link ),
-			'vars'  => $vars,
+			'vars'  => $this->preview_vars( $ctx ),
 		);
 	}
 

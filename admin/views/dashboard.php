@@ -1626,6 +1626,7 @@ $nav_sections = array(
 										<div class="wpst-serp-title"></div>
 										<div class="wpst-serp-desc"></div>
 									</div>
+									<p class="wpst-log wpst-serp-hint" hidden>网站副标题是空的，模板里的 <code>%sitedesc%</code> 不会显示。可以到 <a href="<?php echo esc_url( admin_url( 'options-general.php' ) ); ?>">设置 → 常规</a> 填写「站点副标题」，或从模板里去掉它。</p>
 								</div>
 							</div>
 							<?php $tpl_first = false; ?>
