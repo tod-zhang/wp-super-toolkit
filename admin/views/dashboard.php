@@ -359,7 +359,10 @@ $nav_sections = array(
 				<div class="wpst-row">
 					<div class="wpst-row-label"><strong>当前版本 v<?php echo esc_html( WPST_VERSION ); ?></strong><span id="wpst-gh-update-status">点击右侧按钮立即检查是否有新版本。</span></div>
 					<!-- WPST_GH_UPDATER_BTN_START -->
-					<button type="button" class="wpst-btn" id="wpst-check-gh-update"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>检查新版本</button>
+					<div class="wpst-head-actions">
+						<button type="button" class="wpst-btn" id="wpst-check-gh-update"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>检查新版本</button>
+						<button type="button" class="wpst-btn is-primary" id="wpst-run-gh-update" hidden>立即更新</button>
+					</div>
 					<!-- WPST_GH_UPDATER_BTN_END -->
 				</div>
 			</section>

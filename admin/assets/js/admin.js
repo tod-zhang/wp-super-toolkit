@@ -1080,18 +1080,68 @@
 	 * ------------------------------------------------------------------ */
 
 	const ghCheckBtn = document.getElementById('wpst-check-gh-update');
+	const ghRunBtn = document.getElementById('wpst-run-gh-update');
+	const ghStatusEl = document.getElementById('wpst-gh-update-status');
+	function ghShowError(message, pluginsUrl) {
+		if (!ghStatusEl) return;
+		ghStatusEl.textContent = message + ' ';
+		if (pluginsUrl) {
+			const a = document.createElement('a');
+			a.href = pluginsUrl;
+			a.textContent = '去「插件」页面更新';
+			ghStatusEl.appendChild(a);
+		}
+	}
 	if (ghCheckBtn) {
 		ghCheckBtn.addEventListener('click', async function () {
-			const statusEl = document.getElementById('wpst-gh-update-status');
-			if (statusEl) statusEl.textContent = '正在检查 GitHub 最新版本…';
+			if (ghStatusEl) ghStatusEl.textContent = '正在检查 GitHub 最新版本…';
+			if (ghRunBtn) ghRunBtn.hidden = true;
 			await withBusy(ghCheckBtn, async function () {
 				try {
 					const res = await ajaxCall('wpst_check_github_update', {});
-					if (statusEl) statusEl.textContent = res.message || '';
+					if (ghStatusEl) ghStatusEl.textContent = res.message || '';
+					if (ghRunBtn && res.can_update) {
+						ghRunBtn.textContent = '立即更新到 v' + res.latest_version;
+						ghRunBtn.hidden = false;
+					} else if (res.has_update && cfg.pluginsUrl) {
+						ghShowError(res.message || '', cfg.pluginsUrl);
+					}
 					toast(res.message || '检查完成');
 				} catch (err) {
-					if (statusEl) statusEl.textContent = err.message;
+					if (ghStatusEl) ghStatusEl.textContent = err.message;
 					toast(err.message, true);
+				}
+			});
+		});
+	}
+	if (ghRunBtn) {
+		ghRunBtn.addEventListener('click', async function () {
+			if (ghStatusEl) ghStatusEl.textContent = '正在下载并安装新版本，请勿关闭页面…';
+			ghCheckBtn && (ghCheckBtn.disabled = true);
+			await withBusy(ghRunBtn, async function () {
+				try {
+					const fd = new FormData();
+					fd.append('action', 'wpst_update_self');
+					fd.append('nonce', cfg.ajaxNonce);
+					const resp = await fetch(cfg.ajaxUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
+					let json = null;
+					try { json = await resp.json(); } catch (e) { json = null; }
+					if (!json) {
+						throw Object.assign(new Error('更新请求没有返回结果（HTTP ' + resp.status + '），新版本可能已装好，请刷新页面确认。'), { pluginsUrl: cfg.pluginsUrl });
+					}
+					if (!json.success) {
+						const d = json.data || {};
+						throw Object.assign(new Error(d.message || '更新失败'), { pluginsUrl: d.plugins_url || cfg.pluginsUrl });
+					}
+					if (ghStatusEl) ghStatusEl.textContent = json.data.message || '更新完成，正在刷新…';
+					toast(json.data.message || '更新完成');
+					ghRunBtn.hidden = true;
+					setTimeout(function () { window.location.reload(); }, 1200);
+				} catch (err) {
+					ghShowError(err.message, err.pluginsUrl || cfg.pluginsUrl);
+					toast(err.message, true);
+				} finally {
+					ghCheckBtn && (ghCheckBtn.disabled = false);
 				}
 			});
 		});

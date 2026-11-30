@@ -47,6 +47,7 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
 		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
+		add_action( 'wp_ajax_wpst_update_self', array( $this, 'ajax_update_self' ) );
 		add_action( 'wp_ajax_wpst_security_action', array( $this, 'ajax_security_action' ) );
 		add_action( 'wp_ajax_wpst_seo_action', array( $this, 'ajax_seo_action' ) );
 	}
@@ -136,6 +137,7 @@ class WPST_Admin {
 				'restBase'     => esc_url_raw( rest_url() ),
 				'restNonce'    => wp_create_nonce( 'wp_rest' ),
 				'ajaxNonce'    => wp_create_nonce( 'wpst_admin_nonce' ),
+				'pluginsUrl'   => admin_url( 'plugins.php' ),
 				'codeMirror'   => $cm_settings,
 				'conflicts'    => $this->loader->conflicts,
 				'activeTab'    => $this->resolve_active_tab(),
@@ -1126,11 +1128,96 @@ class WPST_Admin {
 				'current_version' => WPST_VERSION,
 				'latest_version'  => $latest,
 				'has_update'      => $has_update,
+				'can_update'      => $has_update && current_user_can( 'update_plugins' ),
 				'html_url'        => (string) $release['html_url'],
 				'published_at'    => (string) $release['published_at'],
 				'message'         => $has_update
-					? sprintf( __( '发现新版本 v%s！请前往「插件」页面点击「立即更新」即可一键升级。', 'wp-super-toolkit' ), $latest )
+					? sprintf( __( '发现新版本 v%s。', 'wp-super-toolkit' ), $latest )
 					: sprintf( __( '当前已是最新版本 (v%s)。', 'wp-super-toolkit' ), WPST_VERSION ),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: install the newest GitHub release of this plugin right away, the same way core's
+	 * "Update now" link on the Plugins screen does (Plugin_Upgrader with the AJAX skin).
+	 *
+	 * @return void
+	 */
+	public function ajax_update_self(): void {
+		$this->verify_ajax();
+		$plugins_url = admin_url( 'plugins.php' );
+		if ( ! current_user_can( 'update_plugins' ) ) {
+			wp_send_json_error(
+				array(
+					'message'     => __( '当前账号没有更新插件的权限。', 'wp-super-toolkit' ),
+					'plugins_url' => $plugins_url,
+				),
+				403
+			);
+		}
+		if ( ! isset( $this->loader->modules['github_updater'] ) ) {
+			wp_send_json_error(
+				array(
+					'message'     => __( 'GitHub 自动更新模块未加载。', 'wp-super-toolkit' ),
+					'plugins_url' => $plugins_url,
+				)
+			);
+		}
+
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/misc.php';
+
+		// Make sure WordPress's update list carries the latest GitHub release before upgrading.
+		$plugins = get_site_transient( 'update_plugins' );
+		if ( ! is_object( $plugins ) || empty( $plugins->response[ WPST_PLUGIN_BASENAME ] ) ) {
+			$this->loader->modules['github_updater']->clear_cache();
+			delete_site_transient( 'update_plugins' );
+			wp_update_plugins();
+			$plugins = get_site_transient( 'update_plugins' );
+		}
+		$item = is_object( $plugins ) && isset( $plugins->response[ WPST_PLUGIN_BASENAME ] ) ? $plugins->response[ WPST_PLUGIN_BASENAME ] : null;
+		if ( ! is_object( $item ) || empty( $item->new_version ) || ! version_compare( (string) $item->new_version, WPST_VERSION, '>' ) ) {
+			wp_send_json_error(
+				array(
+					'message'     => sprintf( __( '没有找到比 v%s 更新的版本，请先点「检查新版本」。', 'wp-super-toolkit' ), WPST_VERSION ),
+					'plugins_url' => $plugins_url,
+				)
+			);
+		}
+
+		$skin     = new WP_Ajax_Upgrader_Skin();
+		$upgrader = new Plugin_Upgrader( $skin );
+		$result   = $upgrader->bulk_upgrade( array( WPST_PLUGIN_BASENAME ) );
+
+		$error = '';
+		if ( is_wp_error( $skin->result ) ) {
+			$error = $skin->result->get_error_message();
+		} elseif ( $skin->get_errors()->has_errors() ) {
+			$error = $skin->get_error_messages();
+		} elseif ( is_array( $result ) && ! empty( $result[ WPST_PLUGIN_BASENAME ] ) && ! is_wp_error( $result[ WPST_PLUGIN_BASENAME ] ) ) {
+			wp_send_json_success(
+				array(
+					'new_version' => (string) $item->new_version,
+					'message'     => sprintf( __( '已更新到 v%s，正在刷新页面…', 'wp-super-toolkit' ), (string) $item->new_version ),
+				)
+			);
+		} elseif ( false === $result ) {
+			global $wp_filesystem;
+			$error = __( '无法写入插件目录，WordPress 需要 FTP 凭据才能更新。', 'wp-super-toolkit' );
+			if ( $wp_filesystem instanceof WP_Filesystem_Base && is_wp_error( $wp_filesystem->errors ) && $wp_filesystem->errors->has_errors() ) {
+				$error = $wp_filesystem->errors->get_error_message();
+			}
+		} elseif ( is_array( $result ) && is_wp_error( $result[ WPST_PLUGIN_BASENAME ] ?? null ) ) {
+			$error = $result[ WPST_PLUGIN_BASENAME ]->get_error_message();
+		}
+
+		wp_send_json_error(
+			array(
+				'message'     => sprintf( __( '更新失败：%s', 'wp-super-toolkit' ), '' !== $error ? wp_strip_all_tags( $error ) : __( '未知错误', 'wp-super-toolkit' ) ),
+				'plugins_url' => $plugins_url,
 			)
 		);
 	}
