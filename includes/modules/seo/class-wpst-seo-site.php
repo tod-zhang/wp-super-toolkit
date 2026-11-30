@@ -155,7 +155,9 @@ class WPST_SEO_Site {
 	 */
 	public function filter_sitemap_provider( $provider, $name ) {
 		if ( 'users' === $name ) {
-			if ( empty( $this->seo->get_settings()['sitemap_users'] ) || self::user_enum_blocked() ) {
+			$s = $this->seo->get_settings();
+			// Disabled author archives 301 to the home page: listing them would only send crawlers to redirects.
+			if ( empty( $s['sitemap_users'] ) || ! empty( $s['disable_author_archives'] ) || self::user_enum_blocked() ) {
 				return false;
 			}
 			return is_object( $provider ) ? $provider : ( class_exists( 'WP_Sitemaps_Users' ) ? new WP_Sitemaps_Users() : $provider );
@@ -268,7 +270,11 @@ class WPST_SEO_Site {
 					$slug
 				)
 			);
-			return is_array( $ids ) && ! empty( $ids ) ? 'ok' : 'empty';
+			if ( is_array( $ids ) && ! empty( $ids ) ) {
+				return 'ok';
+			}
+			// Terms with posts exist, but each is excluded or set to noindex on its own edit screen.
+			return ! empty( $this->sitemap_hidden_terms( $slug ) ) ? 'terms_hidden' : 'empty';
 		}
 		if ( 'pt' === $kind && class_exists( 'WP_Query' ) ) {
 			$q = new WP_Query(
@@ -289,6 +295,79 @@ class WPST_SEO_Site {
 			return empty( $q->posts ) ? 'empty' : 'ok';
 		}
 		return 'ok';
+	}
+
+	/**
+	 * Terms that have posts but are kept out of the sitemap: in the excluded IDs, or noindex in their
+	 * own SEO settings (Rank Math's per-term robots).
+	 *
+	 * @param string $taxonomy Taxonomy.
+	 * @return array<int, array{name: string, reason: string}> Keyed by term ID; reason: excluded | noindex.
+	 */
+	public function sitemap_hidden_terms( string $taxonomy ): array {
+		if ( ! function_exists( 'get_terms' ) ) {
+			return array();
+		}
+		$terms = get_terms(
+			array(
+				'taxonomy'   => $taxonomy,
+				'hide_empty' => true,
+				'number'     => 200,
+			)
+		);
+		if ( ! is_array( $terms ) ) {
+			return array();
+		}
+		$excluded = self::ids( (string) $this->seo->get_settings()['sitemap_exclude_terms'] );
+		$out      = array();
+		foreach ( $terms as $term ) {
+			$tid = (int) ( $term->term_id ?? 0 );
+			if ( in_array( $tid, $excluded, true ) ) {
+				$out[ $tid ] = array( 'name' => (string) $term->name, 'reason' => 'excluded' );
+			} elseif ( in_array( 'noindex', WPST_SEO::normalize_robots( function_exists( 'get_term_meta' ) ? get_term_meta( $tid, 'rank_math_robots', true ) : '' ), true ) ) {
+				$out[ $tid ] = array( 'name' => (string) $term->name, 'reason' => 'noindex' );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Why the author sitemap is (not) in sitemap_index.xml.
+	 *
+	 * @return string off | disabled (author archives switched off) | blocked (user enumeration blocked)
+	 *                | noindex (author archives noindex and no author marked index) | empty | ok
+	 */
+	public function author_sitemap_status(): string {
+		$s = $this->seo->get_settings();
+		if ( empty( $s['sitemap_users'] ) ) {
+			return 'off';
+		}
+		if ( ! empty( $s['disable_author_archives'] ) ) {
+			return 'disabled';
+		}
+		if ( self::user_enum_blocked() ) {
+			return 'blocked';
+		}
+		if ( ! class_exists( 'WP_User_Query' ) || ! function_exists( 'get_post_types' ) ) {
+			return 'ok';
+		}
+		$types = get_post_types( array( 'public' => true ) );
+		unset( $types['attachment'], $types['page'] );
+		$args  = array(
+			'has_published_posts' => array_keys( $types ),
+			'number'              => 1,
+			'fields'              => 'ID',
+			'count_total'         => false,
+		);
+		$all   = new WP_User_Query( $args );
+		if ( empty( $all->get_results() ) ) {
+			return 'empty';
+		}
+		$kept = new WP_User_Query( $this->filter_sitemap_users_query( $args ) );
+		if ( ! empty( $kept->get_results() ) ) {
+			return 'ok';
+		}
+		return ! empty( $s['noindex_author'] ) ? 'noindex' : 'empty';
 	}
 
 	/**
