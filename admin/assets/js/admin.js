@@ -1216,8 +1216,17 @@
 			'%search_query%': '法兰'
 		};
 		const sep = function () { return sepInput ? sepInput.value : '-'; };
-		const render = function (tpl) {
-			const vals = Object.assign({}, sample, {
+		// Each pane carries a random real page of its type from this site; the sample above is only the fallback.
+		const paneSample = function (pane) {
+			if (!pane.wpstSample) {
+				let data = null;
+				try { data = JSON.parse(pane.getAttribute('data-sample') || 'null'); } catch (e) { data = null; }
+				pane.wpstSample = data && data.vars ? data : false;
+			}
+			return pane.wpstSample || null;
+		};
+		const render = function (tpl, real) {
+			const vals = Object.assign({}, real ? real.vars : sample, {
 				'%sep%': sep(),
 				'%sitename%': tplCard ? tplCard.getAttribute('data-sitename') : '',
 				'%sitedesc%': tplCard ? tplCard.getAttribute('data-sitedesc') : ''
@@ -1233,24 +1242,40 @@
 				b.classList.toggle('is-active', on);
 				b.setAttribute('aria-pressed', on ? 'true' : 'false');
 			});
-			if (sepPreview) sepPreview.textContent = sample['%title%'] + ' ' + sep() + ' ' + (sepPreview.getAttribute('data-site') || '');
+			const postPane = seoForm.querySelector('.wpst-tpl-pane[data-pane="tpl-pt_post"]');
+			const postSample = postPane ? paneSample(postPane) : null;
+			const sepTitle = postSample && postSample.vars['%title%'] ? postSample.vars['%title%'] : sample['%title%'];
+			if (sepPreview) sepPreview.textContent = sepTitle + ' ' + sep() + ' ' + (sepPreview.getAttribute('data-site') || '');
 		};
 		const syncPreview = function (pane) {
 			const t = pane.querySelector('.wpst-tpl-title');
 			const d = pane.querySelector('.wpst-tpl-desc');
-			const title = render(t ? t.value : '');
+			const real = paneSample(pane);
+			const title = render(t ? t.value : '', real);
 			const count = pane.querySelector('.wpst-tpl-count');
 			if (count) count.textContent = '预览约 ' + title.length + ' 字';
 			const key = (pane.getAttribute('data-pane') || '').replace('tpl-', '');
-			let path = 'stainless-flange-size-chart';
-			if (key === 'home') path = '';
-			else if (key.indexOf('tax_') === 0) path = 'category › tech';
-			else if (key === 'author') path = 'author › zhang';
-			else if (key === 'search') path = '?s=法兰';
 			const host = tplCard ? tplCard.getAttribute('data-home') : '';
-			pane.querySelector('.wpst-serp-url').textContent = host + (path ? ' › ' + path : '');
+			const source = pane.querySelector('.wpst-serp-source');
+			if (real) {
+				pane.querySelector('.wpst-serp-url').textContent = real.url || host;
+				if (source && source.getAttribute('data-for') !== real.link + '|' + real.label) {
+					source.setAttribute('data-for', real.link + '|' + real.label);
+					source.innerHTML = '随机取自本站：' + (real.link && key !== '404'
+						? '<a href="' + escapeHtml(real.link) + '" target="_blank" rel="noopener">' + escapeHtml(real.label) + '</a>'
+						: escapeHtml(real.label));
+				}
+			} else {
+				let path = 'stainless-flange-size-chart';
+				if (key === 'home') path = '';
+				else if (key.indexOf('tax_') === 0) path = 'category › tech';
+				else if (key === 'author') path = 'author › zhang';
+				else if (key === 'search') path = '?s=法兰';
+				pane.querySelector('.wpst-serp-url').textContent = host + (path ? ' › ' + path : '');
+				if (source) { source.removeAttribute('data-for'); source.textContent = '站内还没有这类内容，使用示例数据'; }
+			}
 			pane.querySelector('.wpst-serp-title').textContent = title || '（标题为空）';
-			const desc = d ? render(d.value) : '';
+			const desc = d ? render(d.value, real) : '';
 			const descEl = pane.querySelector('.wpst-serp-desc');
 			descEl.textContent = desc || '描述为空时，搜索引擎会从页面正文里自动摘取。';
 			descEl.classList.toggle('is-empty', !desc);
@@ -1287,6 +1312,23 @@
 					target.focus();
 					try { target.setSelectionRange(pos, pos); } catch (e) { /* not a text field */ }
 					target.dispatchEvent(new Event('input', { bubbles: true }));
+				});
+			});
+		});
+
+		seoForm.querySelectorAll('[data-wpst-serp-shuffle]').forEach(function (btn) {
+			const pane = btn.closest('.wpst-tpl-pane');
+			if (!paneSample(pane)) btn.hidden = true;
+			btn.addEventListener('click', async function () {
+				await withBusy(btn, async function () {
+					try {
+						const key = (pane.getAttribute('data-pane') || '').replace('tpl-', '');
+						const res = await ajaxCall('wpst_seo_action', { op: 'preview_sample', key: key });
+						if (res.sample && res.sample.vars) {
+							pane.wpstSample = res.sample;
+							syncAll();
+						}
+					} catch (e) { /* keep the current sample */ }
 				});
 			});
 		});

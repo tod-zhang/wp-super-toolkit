@@ -657,6 +657,14 @@ class WPST_Admin {
 			wp_send_json_success( $this->seo_compare( $seo ) );
 		}
 
+		if ( 'preview_sample' === $op ) {
+			$key = sanitize_key( (string) ( $_POST['key'] ?? '' ) );
+			if ( ! isset( WPST_SEO::template_groups()[ $key ] ) ) {
+				wp_send_json_error( array( 'message' => __( '未知的页面类型。', 'wp-super-toolkit' ) ) );
+			}
+			wp_send_json_success( array( 'sample' => $seo->preview_sample( $key ) ) );
+		}
+
 		if ( in_array( $op, array( 'import_redirects', 'export', 'import_settings' ), true ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-tools.php';
 		}

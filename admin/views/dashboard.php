@@ -1596,7 +1596,8 @@ $nav_sections = array(
 						</nav>
 						<?php $tpl_first = true; ?>
 						<?php foreach ( WPST_SEO::template_groups() as $tpl_key => $tpl_label ) : ?>
-							<div class="wpst-pane wpst-tpl-pane" data-pane-group="seotpl" data-pane="<?php echo esc_attr( 'tpl-' . $tpl_key ); ?>" data-label="<?php echo esc_attr( $tpl_label ); ?>" <?php echo $tpl_first ? '' : 'hidden'; ?>>
+							<?php $tpl_sample = $seo_module->preview_sample( (string) $tpl_key ); ?>
+							<div class="wpst-pane wpst-tpl-pane" data-pane-group="seotpl" data-pane="<?php echo esc_attr( 'tpl-' . $tpl_key ); ?>" data-label="<?php echo esc_attr( $tpl_label ); ?>" data-sample="<?php echo esc_attr( $tpl_sample ? (string) wp_json_encode( $tpl_sample ) : '' ); ?>" <?php echo $tpl_first ? '' : 'hidden'; ?>>
 								<div class="wpst-field">
 									<label for="wpst-seo-t-<?php echo esc_attr( $tpl_key ); ?>">标题模板 <small class="wpst-tpl-count"></small></label>
 									<input type="text" id="wpst-seo-t-<?php echo esc_attr( $tpl_key ); ?>" name="title_<?php echo esc_attr( $tpl_key ); ?>" class="wpst-input wpst-tpl-title" value="<?php echo esc_attr( (string) ( $seo_settings[ 'title_' . $tpl_key ] ?? '' ) ); ?>" />
@@ -1619,7 +1620,7 @@ $nav_sections = array(
 									</div>
 								<?php endif; ?>
 								<div class="wpst-field">
-									<label>搜索结果预览 <small>示例数据</small></label>
+									<label>搜索结果预览 <small class="wpst-serp-source"></small> <?php if ( '404' !== $tpl_key && 'home' !== $tpl_key ) : ?><button type="button" class="wpst-link wpst-serp-shuffle" data-wpst-serp-shuffle>换一个</button><?php endif; ?></label>
 									<div class="wpst-serp" aria-live="polite">
 										<div class="wpst-serp-url"></div>
 										<div class="wpst-serp-title"></div>

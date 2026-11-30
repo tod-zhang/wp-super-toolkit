@@ -1889,6 +1889,30 @@ body.wpst-drawer-open {
 	font-style: italic;
 }
 
+.wpst-serp-source a {
+	color: inherit;
+	text-decoration: underline dotted;
+}
+
+.wpst-serp-shuffle {
+	padding: 0;
+	margin-left: 6px;
+	border: 0;
+	background: none;
+	color: var(--wpst-accent);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.wpst-serp-shuffle:hover {
+	color: var(--wpst-accent-hover);
+}
+
+.wpst-serp-shuffle:disabled {
+	opacity: .5;
+	cursor: default;
+}
+
 /* SEO compare table. */
 .wpst-compare td {
 	vertical-align: top;

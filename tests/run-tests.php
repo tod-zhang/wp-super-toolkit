@@ -2489,6 +2489,34 @@ wpst_assert( 'Hello - My WP Site' === $seo->replace_vars( '%title% %sep% %catego
 wpst_assert( 'Hello' === $seo->replace_vars( '%title% %unknown_var% %sep%', array( 'title' => 'Hello' ) ), 'Unknown variables are removed along with dangling separators' );
 wpst_assert( 'X 2026' === $seo->replace_vars( '%title% %customfield(year)%', array( 'title' => 'X', 'customfield' => static fn( $k ) => 'year' === $k ? '2026' : '' ) ), '%customfield(name)% reads the custom field' );
 wpst_assert( str_contains( $seo->replace_vars( '%title% %page%', array( 'title' => 'T', 'pagenumber' => 2, 'pagetotal' => 5 ) ), '第 2 页，共 5 页' ), '%page% renders the page number on page 2' );
+
+// Search-result preview samples: a random real object of each template group.
+wpst_assert( 'example.com › blog › 中文-slug' === WPST_SEO::serp_breadcrumb( 'https://example.com/blog/%E4%B8%AD%E6%96%87-slug/' ), 'serp_breadcrumb decodes the path into Google-style segments' );
+wpst_assert( 'example.com › ?s=flange size' === WPST_SEO::serp_breadcrumb( 'https://example.com/?s=flange+size' ), 'serp_breadcrumb keeps the search query' );
+$home_sample = $seo->preview_sample( 'home' );
+wpst_assert( 'https://example.com/' === $home_sample['link'] && 'example.com' === $home_sample['url'] && ! isset( $home_sample['vars']['%sep%'] ), 'Home preview uses the real home URL and leaves %sep% to the page' );
+wpst_assert( array() === $seo->preview_sample( 'nope' ), 'Unknown template group gives no sample' );
+if ( ! function_exists( 'get_posts' ) ) {
+	function get_posts( array $args = array() ): array {
+		$ids = array();
+		foreach ( $GLOBALS['wpst_mock_posts'] as $p ) {
+			if ( ( $p->post_type ?? 'post' ) === ( $args['post_type'] ?? 'post' ) && 'publish' === ( $p->post_status ?? 'publish' ) ) {
+				$ids[] = (int) $p->ID;
+			}
+		}
+		return $ids;
+	}
+}
+$wpst_saved_posts = $GLOBALS['wpst_mock_posts'];
+$GLOBALS['wpst_mock_posts'] = array(
+	901 => (object) array( 'ID' => 901, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Flange &amp; Gasket Guide', 'post_name' => 'flange-guide', 'post_excerpt' => 'All about flanges.', 'post_content' => '', 'post_date' => '2026-10-05 10:00:00', 'post_modified' => '2026-10-06 10:00:00', 'post_author' => 0, 'post_parent' => 0 ),
+);
+$post_sample = $seo->preview_sample( 'pt_post' );
+wpst_assert( 'Flange & Gasket Guide' === $post_sample['vars']['%title%'] && 'All about flanges.' === $post_sample['vars']['%excerpt%'] && 'example.com › flange-guide' === $post_sample['url'], 'Post preview renders a real post of the site' );
+$search_sample = $seo->preview_sample( 'search' );
+wpst_assert( '' !== $search_sample['vars']['%search_query%'], 'Search preview builds a query from site content' );
+wpst_assert( array() === $seo->preview_sample( 'pt_page' ), 'Post type without content falls back to the built-in sample' );
+$GLOBALS['wpst_mock_posts'] = $wpst_saved_posts;
 wpst_assert( array( 'wc_price' ) === WPST_SEO::unsupported_vars( '%title% %wc_price% %customfield(a)% %sep%' ), 'unsupported_vars lists only unknown variables' );
 wpst_assert( 'First sentence.' === WPST_SEO::auto_excerpt( '', '<p>First sentence.</p><!-- wp:x --> [gallery]' ), 'auto_excerpt strips tags, comments and shortcodes' );
 
