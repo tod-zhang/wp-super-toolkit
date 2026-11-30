@@ -2019,17 +2019,36 @@ $nav_sections = array(
 				<section class="wpst-card">
 					<div class="wpst-card-head">
 						<h2>Sitemap</h2>
-						<p>网址沿用 Rank Math 的格式：<a class="wpst-link" href="<?php echo esc_url( home_url( '/sitemap_index.xml' ) ); ?>" target="_blank" rel="noopener">sitemap_index.xml</a>、post-sitemap.xml 等，从 Rank Math 切换过来时 Search Console 不用改。带 lastmod，自动去掉 noindex 和密码保护的内容；WordPress 自带的 /wp-sitemap.xml 会 301 跳到这里。</p>
+						<p>网址沿用 Rank Math 的格式：<a class="wpst-link" href="<?php echo esc_url( home_url( '/sitemap_index.xml' ) ); ?>" target="_blank" rel="noopener">sitemap_index.xml</a>、post-sitemap.xml 等，从 Rank Math 切换过来时 Search Console 不用改。带 lastmod，自动去掉 noindex 和密码保护的内容；WordPress 自带的 /wp-sitemap.xml 会 301 跳到这里。勾选的类型如果整类 noindex 或还没有内容，不会出现在索引里，旁边会标出原因。</p>
 					</div>
 					<?php $wpst_toggle_row( 'sitemap', ! empty( $seo_settings['sitemap'] ), '启用 Sitemap' ); ?>
 					<div data-wpst-depends="sitemap" class="wpst-sub">
 						<div class="wpst-subhead">包含的内容</div>
 						<div class="wpst-check-grid">
-							<?php foreach ( WPST_SEO::public_post_types() as $sm_pt => $sm_label ) : ?>
-								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_pt_' . $sm_pt ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_pt_' . $sm_pt ] ) ); ?> /> <?php echo esc_html( $sm_label ); ?> <code><?php echo esc_html( $sm_pt ); ?></code></label>
-							<?php endforeach; ?>
-							<?php foreach ( WPST_SEO::public_taxonomies() as $sm_tax => $sm_label ) : ?>
-								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_tax_' . $sm_tax ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_tax_' . $sm_tax ] ) ); ?> /> <?php echo esc_html( $sm_label ); ?> <code><?php echo esc_html( $sm_tax ); ?></code></label>
+							<?php
+							$sm_site  = $loader->modules['seo_site'] ?? null;
+							$sm_items = array();
+							foreach ( WPST_SEO::public_post_types() as $sm_slug => $sm_label ) {
+								$sm_items[] = array( 'pt_' . $sm_slug, (string) $sm_slug, (string) $sm_label, 'pt' );
+							}
+							foreach ( WPST_SEO::public_taxonomies() as $sm_slug => $sm_label ) {
+								$sm_items[] = array( 'tax_' . $sm_slug, (string) $sm_slug, (string) $sm_label, 'tax' );
+							}
+							foreach ( $sm_items as $sm_item ) :
+								list( $sm_key, $sm_slug, $sm_label, $sm_kind ) = $sm_item;
+								$sm_noindex = ! empty( $seo_settings[ 'noindex_' . $sm_key ] );
+								try {
+									$sm_status = ( ! empty( $seo_settings['sitemap'] ) && ! $sm_noindex && $sm_site instanceof WPST_SEO_Site ) ? $sm_site->sitemap_item_status( $sm_kind, $sm_slug ) : '';
+								} catch ( Throwable $e ) {
+									$sm_status = '';
+								}
+								?>
+								<label class="wpst-check"><input type="checkbox" name="<?php echo esc_attr( 'sitemap_' . $sm_key ); ?>" <?php checked( ! empty( $seo_settings[ 'sitemap_' . $sm_key ] ) ); ?> /> <?php echo esc_html( $sm_label ); ?> <code><?php echo esc_html( $sm_slug ); ?></code>
+									<span class="wpst-badge is-warning" data-wpst-depends="<?php echo esc_attr( 'noindex_' . $sm_key ); ?>" title="<?php echo esc_attr( '「标题与 Meta」里把这一类设成了整类 noindex，勾选了也不会进 Sitemap。' ); ?>" <?php echo $sm_noindex ? '' : 'hidden'; ?>>已整类 noindex，不会收录</span>
+									<?php if ( 'empty' === $sm_status ) : ?>
+										<span class="wpst-badge" title="<?php echo esc_attr( 'tax' === $sm_kind ? '没有任何分类下有已发布的文章（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项，有内容后会自动出现。' : '没有可收录的已发布内容（或都被排除 / 设为 noindex），所以 sitemap_index.xml 里暂时没有这一项。' ); ?>">暂无可收录内容</span>
+									<?php endif; ?>
+								</label>
 							<?php endforeach; ?>
 							<label class="wpst-check"><input type="checkbox" name="sitemap_users" <?php checked( ! empty( $seo_settings['sitemap_users'] ) ); ?> /> 作者页</label>
 						</div>

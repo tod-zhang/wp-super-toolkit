@@ -160,6 +160,62 @@ class WPST_SEO_Site {
 	}
 
 	/**
+	 * Why a post type / taxonomy ticked in the sitemap settings is (not) in sitemap_index.xml, so the
+	 * settings page can say so instead of the sub-sitemap silently not appearing.
+	 *
+	 * @param string $kind 'pt' or 'tax'.
+	 * @param string $slug Post type or taxonomy.
+	 * @return string off (not ticked) | noindex (whole type is noindex) | empty (nothing to list:
+	 *                no published posts / no term with posts, or all excluded) | ok
+	 */
+	public function sitemap_item_status( string $kind, string $slug ): string {
+		$s   = $this->seo->get_settings();
+		$key = $kind . '_' . $slug;
+		if ( ! ( array_key_exists( 'sitemap_' . $key, $s ) ? ! empty( $s[ 'sitemap_' . $key ] ) : WPST_SEO::sitemap_default( $kind, $slug ) ) ) {
+			return 'off';
+		}
+		if ( ! empty( $s[ 'noindex_' . $key ] ) ) {
+			return 'noindex';
+		}
+		if ( 'tax' === $kind && function_exists( 'get_terms' ) ) {
+			// Same query core's taxonomy sitemap runs (empty terms are never listed).
+			$ids = get_terms(
+				$this->filter_sitemap_terms_query(
+					array(
+						'taxonomy'               => $slug,
+						'hide_empty'             => true,
+						'hierarchical'           => false,
+						'fields'                 => 'ids',
+						'number'                 => 1,
+						'update_term_meta_cache' => false,
+					),
+					$slug
+				)
+			);
+			return is_array( $ids ) && ! empty( $ids ) ? 'ok' : 'empty';
+		}
+		if ( 'pt' === $kind && class_exists( 'WP_Query' ) ) {
+			$q = new WP_Query(
+				$this->filter_sitemap_posts_query(
+					array(
+						'post_type'              => $slug,
+						'post_status'            => array( 'publish' ),
+						'posts_per_page'         => 1,
+						'fields'                 => 'ids',
+						'no_found_rows'          => true,
+						'ignore_sticky_posts'    => true,
+						'update_post_meta_cache' => false,
+						'update_post_term_cache' => false,
+					),
+					$slug
+				)
+			);
+			return empty( $q->posts ) ? 'empty' : 'ok';
+		}
+		return 'ok';
+	}
+
+	/**
 	 * Leave out excluded IDs, noindex posts and password-protected posts.
 	 *
 	 * @param array  $args      WP_Query args.
