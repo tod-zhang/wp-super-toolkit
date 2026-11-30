@@ -310,6 +310,174 @@ class WPST_SEO {
 	}
 
 	/**
+	 * A random real object of a template group, for the admin search-result preview.
+	 *
+	 * Returns array( 'label' => object name, 'link' => full URL, 'url' => Google-style
+	 * breadcrumb, 'vars' => %var% => value ), or an empty array when the site has nothing
+	 * of that kind (the preview then falls back to its built-in sample). %sep%, %sitename%
+	 * and %sitedesc% are left to the page, which updates them live.
+	 *
+	 * @param string $key Template group key (home, pt_post, tax_category, author, ...).
+	 * @return array<string, mixed>
+	 */
+	public function preview_sample( string $key ): array {
+		$pick = static function ( array $list ) {
+			return empty( $list ) ? null : $list[ array_rand( $list ) ];
+		};
+		$home  = function_exists( 'home_url' ) ? (string) home_url( '/' ) : '';
+		$ctx   = array();
+		$label = '';
+		$link  = '';
+
+		if ( 'home' === $key ) {
+			$label = '首页';
+			$link  = $home;
+		} elseif ( 0 === strpos( $key, 'pt_' ) || 'date' === $key || 'search' === $key ) {
+			if ( ! function_exists( 'get_posts' ) ) {
+				return array();
+			}
+			$ids  = get_posts(
+				array(
+					'post_type'        => 0 === strpos( $key, 'pt_' ) ? substr( $key, 3 ) : 'post',
+					'post_status'      => 'publish',
+					'has_password'     => false,
+					'numberposts'      => 50,
+					'orderby'          => 'date',
+					'order'            => 'DESC',
+					'fields'           => 'ids',
+					'no_found_rows'    => true,
+					'suppress_filters' => true,
+				)
+			);
+			$post = get_post( (int) $pick( array_values( (array) $ids ) ) );
+			if ( ! is_object( $post ) || empty( $post->ID ) ) {
+				return array();
+			}
+			if ( 0 === strpos( $key, 'pt_' ) ) {
+				$ctx   = $this->post_context( $post );
+				$label = (string) $ctx['title'];
+				$link  = (string) get_permalink( $post );
+			} elseif ( 'date' === $key ) {
+				$ts = (int) strtotime( (string) ( $post->post_date ?? '' ) );
+				if ( $ts <= 0 ) {
+					return array();
+				}
+				$ctx['date'] = function_exists( 'date_i18n' ) ? (string) date_i18n( 'F Y', $ts ) : gmdate( 'F Y', $ts );
+				$label       = $ctx['date'];
+				$link        = function_exists( 'get_month_link' ) ? (string) get_month_link( (int) gmdate( 'Y', $ts ), (int) gmdate( 'n', $ts ) ) : $home;
+			} else {
+				// A real word people could search for: one of the post's terms, else the start of its title.
+				$words = array();
+				foreach ( array( 'post_tag', 'category' ) as $tax ) {
+					foreach ( function_exists( 'get_the_terms' ) ? (array) get_the_terms( (int) $post->ID, $tax ) : array() as $t ) {
+						if ( is_object( $t ) && ! in_array( (string) $t->slug, array( 'uncategorized', '' ), true ) ) {
+							$words[] = html_entity_decode( (string) $t->name, ENT_QUOTES, 'UTF-8' );
+						}
+					}
+				}
+				$query = (string) $pick( $words );
+				if ( '' === $query ) {
+					$title = trim( html_entity_decode( (string) ( $post->post_title ?? '' ), ENT_QUOTES, 'UTF-8' ) );
+					$query = self::is_chinese_site() || preg_match( '/\p{Han}/u', $title ) ? mb_substr( $title, 0, 4 ) : implode( ' ', array_slice( preg_split( '/\s+/', $title ) ?: array(), 0, 2 ) );
+				}
+				if ( '' === $query ) {
+					return array();
+				}
+				$ctx['search_query'] = $query;
+				$label               = '搜索「' . $query . '」';
+				$link                = function_exists( 'get_search_link' ) ? (string) get_search_link( $query ) : $home . '?s=' . rawurlencode( $query );
+			}
+		} elseif ( 0 === strpos( $key, 'tax_' ) ) {
+			if ( ! function_exists( 'get_terms' ) ) {
+				return array();
+			}
+			$terms = get_terms(
+				array(
+					'taxonomy'   => substr( $key, 4 ),
+					'hide_empty' => true,
+					'number'     => 50,
+					'orderby'    => 'count',
+					'order'      => 'DESC',
+				)
+			);
+			$term  = is_array( $terms ) ? $pick( array_values( $terms ) ) : null;
+			if ( ! is_object( $term ) || empty( $term->term_id ) ) {
+				return array();
+			}
+			$ctx   = array(
+				'id'               => (int) $term->term_id,
+				'term'             => html_entity_decode( (string) $term->name, ENT_QUOTES, 'UTF-8' ),
+				'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( (string) ( $term->description ?? '' ) ) ) ),
+				'count'            => (int) ( $term->count ?? 0 ),
+			);
+			$label = $ctx['term'];
+			$tl    = function_exists( 'get_term_link' ) ? get_term_link( $term ) : '';
+			$link  = is_string( $tl ) ? $tl : '';
+		} elseif ( 'author' === $key ) {
+			if ( ! function_exists( 'get_users' ) ) {
+				return array();
+			}
+			$user = $pick(
+				array_values(
+					(array) get_users(
+						array(
+							'has_published_posts' => true,
+							'number'              => 50,
+							'fields'              => array( 'ID', 'display_name' ),
+						)
+					)
+				)
+			);
+			if ( ! is_object( $user ) || empty( $user->ID ) ) {
+				return array();
+			}
+			$ctx   = array(
+				'id'   => (int) $user->ID,
+				'name' => (string) $user->display_name,
+			);
+			$label = $ctx['name'];
+			$link  = function_exists( 'get_author_posts_url' ) ? (string) get_author_posts_url( (int) $user->ID ) : '';
+		} elseif ( '404' === $key ) {
+			$label = '不存在的网址';
+			$link  = $home;
+		} else {
+			return array();
+		}
+
+		$vars = array();
+		foreach ( self::supported_vars() as $var ) {
+			if ( in_array( $var, array( 'sep', 'sitename', 'sitedesc', 'customfield', 'customterm' ), true ) ) {
+				continue;
+			}
+			$vars[ '%' . $var . '%' ] = $this->replace_vars( '%' . $var . '%', $ctx );
+		}
+		return array(
+			'label' => $label,
+			'link'  => $link,
+			'url'   => self::serp_breadcrumb( $link ),
+			'vars'  => $vars,
+		);
+	}
+
+	/**
+	 * Google-style display URL: "example.com › blog › post-slug".
+	 *
+	 * @param string $url URL.
+	 * @return string
+	 */
+	public static function serp_breadcrumb( string $url ): string {
+		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return $url;
+		}
+		$segs = array_values( array_filter( explode( '/', rawurldecode( (string) ( $parts['path'] ?? '' ) ) ), 'strlen' ) );
+		if ( ! empty( $parts['query'] ) ) {
+			$segs[] = '?' . rawurldecode( str_replace( '+', ' ', (string) $parts['query'] ) );
+		}
+		return implode( ' › ', array_merge( array( (string) $parts['host'] ), $segs ) );
+	}
+
+	/**
 	 * Default title / description per template group (Rank Math's defaults).
 	 *
 	 * @return array<string, mixed>
