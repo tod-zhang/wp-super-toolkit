@@ -130,6 +130,307 @@
 	});
 
 	/* ------------------------------------------------------------------
+	 * Styled select controls. Every <select class="wpst-input"> on the
+	 * plugin screen is enhanced in place: short choices in a settings row
+	 * become a segmented control, everything else a custom dropdown. The
+	 * native <select> stays in the form (hidden) and remains the source of
+	 * truth, so serialization, show-when rules, reset and code that sets
+	 * `.value` directly keep working unchanged.
+	 * ------------------------------------------------------------------ */
+
+	(function enhanceSelects() {
+		const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+		const indexDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+		const chevron = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 7.5 10 12l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+		const check = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+		const renderers = [];
+		let uid = 0;
+		let open = null;
+
+		function optText(o) {
+			return (o.textContent || '').replace(/\s+/g, ' ').trim();
+		}
+
+		function labelFor(sel) {
+			if (!sel.id) return null;
+			const label = document.querySelector('label[for="' + sel.id + '"]');
+			if (label && !label.id) label.id = 'wpst-lbl-' + (++uid);
+			return label;
+		}
+
+		function choose(sel, value) {
+			if (valueDesc.get.call(sel) === value) return;
+			valueDesc.set.call(sel, value);
+			sel.dispatchEvent(new Event('input', { bubbles: true }));
+			sel.dispatchEvent(new Event('change', { bubbles: true }));
+		}
+
+		function watch(sel, render) {
+			Object.defineProperty(sel, 'value', {
+				configurable: true,
+				get: function () { return valueDesc.get.call(this); },
+				set: function (v) { valueDesc.set.call(this, v); render(); }
+			});
+			Object.defineProperty(sel, 'selectedIndex', {
+				configurable: true,
+				get: function () { return indexDesc.get.call(this); },
+				set: function (v) { indexDesc.set.call(this, v); render(); }
+			});
+			sel.addEventListener('change', render);
+			renderers.push(render);
+		}
+
+		function useSegments(sel) {
+			const parent = sel.parentElement;
+			if (!parent || !(parent.classList.contains('wpst-row') || parent.classList.contains('wpst-row-control'))) return false;
+			if (sel.querySelector('optgroup') || sel.options.length < 2 || sel.options.length > 3) return false;
+			let total = 0;
+			Array.prototype.forEach.call(sel.options, function (o) { total += optText(o).length; });
+			return total <= 14;
+		}
+
+		function buildSegments(sel, label) {
+			const group = document.createElement('div');
+			group.className = 'wpst-seg';
+			group.setAttribute('role', 'radiogroup');
+			if (label) group.setAttribute('aria-labelledby', label.id);
+
+			const buttons = Array.prototype.map.call(sel.options, function (o) {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'wpst-seg-opt';
+				b.setAttribute('role', 'radio');
+				b.textContent = optText(o);
+				b.addEventListener('click', function () { choose(sel, o.value); });
+				group.appendChild(b);
+				return b;
+			});
+
+			group.addEventListener('keydown', function (e) {
+				const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+				if (!step) return;
+				e.preventDefault();
+				const n = buttons.length;
+				const next = (indexDesc.get.call(sel) + step + n) % n;
+				choose(sel, sel.options[next].value);
+				buttons[next].focus();
+			});
+
+			function render() {
+				const idx = indexDesc.get.call(sel);
+				buttons.forEach(function (b, i) {
+					const on = i === idx;
+					b.classList.toggle('is-active', on);
+					b.setAttribute('aria-checked', on ? 'true' : 'false');
+					b.tabIndex = on || (idx < 0 && i === 0) ? 0 : -1;
+					b.disabled = sel.disabled;
+				});
+			}
+
+			if (label) label.addEventListener('click', function (e) {
+				e.preventDefault();
+				(buttons[indexDesc.get.call(sel)] || buttons[0]).focus();
+			});
+			watch(sel, render);
+			render();
+			return group;
+		}
+
+		function closeMenu(focusBtn) {
+			if (!open) return;
+			const o = open;
+			open = null;
+			o.menu.remove();
+			o.btn.setAttribute('aria-expanded', 'false');
+			o.btn.removeAttribute('aria-activedescendant');
+			o.wrap.classList.remove('is-open');
+			if (focusBtn) o.btn.focus();
+		}
+
+		function placeMenu() {
+			if (!open) return;
+			const r = open.btn.getBoundingClientRect();
+			const m = open.menu;
+			m.style.minWidth = r.width + 'px';
+			m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + 'px';
+			const below = window.innerHeight - r.bottom - 8;
+			const h = m.offsetHeight;
+			if (h > below && r.top - 8 > below) {
+				m.style.top = Math.max(8, r.top - 6 - h) + 'px';
+				m.classList.add('is-up');
+			} else {
+				m.style.top = (r.bottom + 6) + 'px';
+				m.classList.remove('is-up');
+			}
+		}
+
+		function setActive(i) {
+			if (!open) return;
+			const items = open.items;
+			if (!items.length) return;
+			open.active = Math.max(0, Math.min(items.length - 1, i));
+			items.forEach(function (li, k) { li.classList.toggle('is-active', k === open.active); });
+			const li = items[open.active];
+			open.btn.setAttribute('aria-activedescendant', li.id);
+			li.scrollIntoView({ block: 'nearest' });
+		}
+
+		function openMenu(sel, wrap, btn) {
+			closeMenu(false);
+			const menu = document.createElement('ul');
+			menu.className = 'wpst-dd-menu';
+			menu.id = 'wpst-dd-menu-' + (++uid);
+			menu.setAttribute('role', 'listbox');
+			menu.tabIndex = -1;
+			const lbl = btn.getAttribute('aria-labelledby');
+			if (lbl) menu.setAttribute('aria-labelledby', lbl.split(' ')[0]);
+
+			const items = [];
+			const current = indexDesc.get.call(sel);
+			Array.prototype.forEach.call(sel.children, function (node) {
+				const opts = node.tagName === 'OPTGROUP' ? node.children : [node];
+				if (node.tagName === 'OPTGROUP') {
+					const g = document.createElement('li');
+					g.className = 'wpst-dd-group';
+					g.setAttribute('role', 'presentation');
+					g.textContent = node.label;
+					menu.appendChild(g);
+				}
+				Array.prototype.forEach.call(opts, function (o) {
+					if (o.tagName !== 'OPTION') return;
+					const li = document.createElement('li');
+					li.className = 'wpst-dd-opt';
+					li.id = menu.id + '-' + items.length;
+					li.setAttribute('role', 'option');
+					const on = o.index === current;
+					li.setAttribute('aria-selected', on ? 'true' : 'false');
+					if (on) li.classList.add('is-selected');
+					if (o.disabled) li.setAttribute('aria-disabled', 'true');
+					li.innerHTML = '<span class="wpst-dd-text"></span><span class="wpst-dd-check">' + check + '</span>';
+					li.firstChild.textContent = optText(o);
+					li._value = o.value;
+					li.addEventListener('mousedown', function (e) { e.preventDefault(); });
+					li.addEventListener('mousemove', function () { setActive(items.indexOf(li)); });
+					li.addEventListener('click', function () {
+						if (o.disabled) return;
+						choose(sel, o.value);
+						closeMenu(true);
+					});
+					menu.appendChild(li);
+					items.push(li);
+				});
+			});
+
+			document.body.appendChild(menu);
+			open = { sel: sel, wrap: wrap, btn: btn, menu: menu, items: items, active: -1 };
+			btn.setAttribute('aria-expanded', 'true');
+			btn.setAttribute('aria-controls', menu.id);
+			wrap.classList.add('is-open');
+			placeMenu();
+			setActive(Math.max(0, items.findIndex(function (li) { return li.classList.contains('is-selected'); })));
+		}
+
+		function buildDropdown(sel, label) {
+			const wrap = document.createElement('div');
+			wrap.className = 'wpst-dd';
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'wpst-input wpst-dd-btn';
+			btn.setAttribute('aria-haspopup', 'listbox');
+			btn.setAttribute('aria-expanded', 'false');
+			btn.innerHTML = '<span class="wpst-dd-value"></span><span class="wpst-dd-chevron">' + chevron + '</span>';
+			const valueEl = btn.firstChild;
+			valueEl.id = 'wpst-dd-val-' + (++uid);
+			btn.setAttribute('aria-labelledby', (label ? label.id + ' ' : '') + valueEl.id);
+			wrap.appendChild(btn);
+
+			btn.addEventListener('click', function () {
+				if (open && open.btn === btn) closeMenu(false);
+				else openMenu(sel, wrap, btn);
+			});
+
+			btn.addEventListener('keydown', function (e) {
+				const isOpen = open && open.btn === btn;
+				if (!isOpen) {
+					if (['ArrowDown', 'ArrowUp', 'Enter', ' '].indexOf(e.key) !== -1) {
+						e.preventDefault();
+						openMenu(sel, wrap, btn);
+					}
+					return;
+				}
+				const map = { ArrowDown: open.active + 1, ArrowUp: open.active - 1, Home: 0, End: open.items.length - 1, PageDown: open.active + 8, PageUp: open.active - 8 };
+				if (e.key in map) {
+					e.preventDefault();
+					setActive(map[e.key]);
+				} else if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					const li = open.items[open.active];
+					if (li && li.getAttribute('aria-disabled') !== 'true') choose(sel, li._value);
+					closeMenu(true);
+				} else if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					closeMenu(true);
+				} else if (e.key === 'Tab') {
+					closeMenu(false);
+				} else if (e.key.length === 1 && /\S/.test(e.key)) {
+					const k = e.key.toLowerCase();
+					const n = open.items.length;
+					for (let i = 1; i <= n; i++) {
+						const j = (open.active + i) % n;
+						if ((open.items[j].textContent || '').trim().toLowerCase().indexOf(k) === 0) { setActive(j); break; }
+					}
+				}
+			});
+
+			btn.addEventListener('blur', function () {
+				setTimeout(function () {
+					if (open && open.btn === btn && document.activeElement !== btn) closeMenu(false);
+				}, 0);
+			});
+
+			function render() {
+				const o = sel.options[indexDesc.get.call(sel)];
+				valueEl.textContent = o ? optText(o) : '';
+				btn.disabled = sel.disabled;
+			}
+
+			if (label) label.addEventListener('click', function (e) {
+				e.preventDefault();
+				btn.focus();
+			});
+			watch(sel, render);
+			render();
+			return wrap;
+		}
+
+		document.querySelectorAll('.wpst-app select.wpst-input:not([multiple]):not([data-wpst-native])').forEach(function (sel) {
+			const label = labelFor(sel);
+			const ui = useSegments(sel) ? buildSegments(sel, label) : buildDropdown(sel, label);
+			sel.classList.add('wpst-select-native');
+			sel.tabIndex = -1;
+			sel.setAttribute('aria-hidden', 'true');
+			sel.parentNode.insertBefore(ui, sel);
+			ui.appendChild(sel);
+			const form = sel.form;
+			if (form && !form._wpstSelectReset) {
+				form._wpstSelectReset = true;
+				form.addEventListener('reset', function () {
+					setTimeout(function () { renderers.forEach(function (r) { r(); }); }, 0);
+				});
+			}
+		});
+
+		document.addEventListener('mousedown', function (e) {
+			if (open && !open.menu.contains(e.target) && !open.btn.contains(e.target)) closeMenu(false);
+		});
+		window.addEventListener('resize', function () { closeMenu(false); });
+		window.addEventListener('scroll', function (e) {
+			if (open && !open.menu.contains(e.target)) placeMenu();
+		}, true);
+	})();
+
+	/* ------------------------------------------------------------------
 	 * 2. Dependent sub-options: [data-wpst-depends="field"] shows only when
 	 *    the checkbox named `field` in the same form is on.
 	 * ------------------------------------------------------------------ */
