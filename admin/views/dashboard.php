@@ -1817,6 +1817,7 @@ $nav_sections = array(
 					$local_groups = array(
 						'基本信息' => array(
 							'local_name'          => array( '名称', '留空使用网站标题' ),
+							'local_legal_name'    => array( '法定名称', '营业登记的全称，例如 XX 有限公司' ),
 							'local_alt_name'      => array( '别名 / 简介', '例如 Mechanical seals Manufacturer' ),
 							'local_business_type' => array( '商家类型', 'Organization、LocalBusiness、Store、Manufacturer 等' ),
 							'local_logo'          => array( 'Logo 网址', '' ),
@@ -1824,8 +1825,13 @@ $nav_sections = array(
 							'local_email'         => array( '邮箱', '' ),
 							'local_phone'         => array( '电话', '' ),
 							'local_price_range'   => array( '价格区间', '例如 $$' ),
+							'local_slogan'        => array( '标语', '' ),
+							'local_founding_date' => array( '成立日期', 'YYYY-MM-DD' ),
+							'local_tax_id'        => array( '税号 / 统一编号', '' ),
+							'local_tax_id_label'  => array( '编号名称', '例如 統一編號，填了才输出 identifier' ),
 						),
 						'地址'   => array(
+							'_note'                => '组织本身的地址。只有分店地址时留空，在下方「分店」里填。',
 							'local_street'         => array( '街道地址', '' ),
 							'local_locality'       => array( '城市', '' ),
 							'local_region'         => array( '省 / 州', '' ),
@@ -1839,6 +1845,10 @@ $nav_sections = array(
 						?>
 						<div class="wpst-card-body is-divided">
 							<h3 class="wpst-subhead"><?php echo esc_html( $lg_title ); ?></h3>
+							<?php if ( isset( $lg_rows['_note'] ) ) : ?>
+								<p class="wpst-log"><?php echo esc_html( $lg_rows['_note'] ); ?></p>
+								<?php unset( $lg_rows['_note'] ); ?>
+							<?php endif; ?>
 							<div class="wpst-form-grid">
 								<?php foreach ( $lg_rows as $lk => $ll ) : ?>
 									<div class="wpst-field">
@@ -1849,6 +1859,24 @@ $nav_sections = array(
 							</div>
 						</div>
 					<?php endforeach; ?>
+					<div class="wpst-card-body is-divided">
+						<h3 class="wpst-subhead">介绍与服务地区</h3>
+						<div class="wpst-form-grid">
+							<div class="wpst-field">
+								<label for="wpst-seo-local_description">简介 <small>description</small></label>
+								<textarea id="wpst-seo-local_description" name="local_description" rows="4" class="wpst-textarea"><?php echo esc_textarea( (string) $seo_settings['local_description'] ); ?></textarea>
+							</div>
+							<div class="wpst-field">
+								<label for="wpst-seo-local_alt_names">其他别名 <small>每行一个，和上面的别名一起输出</small></label>
+								<textarea id="wpst-seo-local_alt_names" name="local_alt_names" rows="4" class="wpst-textarea" placeholder="LUMINA&#10;LUMINA Investigations"><?php echo esc_textarea( (string) $seo_settings['local_alt_names'] ); ?></textarea>
+							</div>
+							<div class="wpst-field">
+								<label for="wpst-seo-local_area_served">服务地区 <small>每行一个，可写「类型 | 名称」</small></label>
+								<textarea id="wpst-seo-local_area_served" name="local_area_served" rows="3" class="wpst-textarea is-code" placeholder="Country | 台灣"><?php echo esc_textarea( (string) $seo_settings['local_area_served'] ); ?></textarea>
+							</div>
+						</div>
+						<p class="wpst-log">类型可用 Country、State、City、AdministrativeArea、Place；只写名称也可以。</p>
+					</div>
 					<div class="wpst-card-body is-divided">
 						<h3 class="wpst-subhead">营业时间与电话</h3>
 						<div class="wpst-form-grid">
@@ -1861,7 +1889,82 @@ $nav_sections = array(
 								<textarea id="wpst-seo-phones" name="local_phones" rows="4" class="wpst-textarea is-code" placeholder="customer support | +86 21 1234 5678"><?php echo esc_textarea( (string) $seo_settings['local_phones'] ); ?></textarea>
 							</div>
 						</div>
-						<p class="wpst-log">商家类型不是 Organization 时会输出营业时间、价格区间和坐标。在页面里插入 <code>[rank_math_contact_info]</code> 显示联系信息，可用 show="name,address,hours,phone,email,social"。</p>
+						<p class="wpst-log">商家类型不是 Organization 时会输出营业时间、价格区间和坐标。营业时间也可写成 <code>Monday-Sunday 00:00-23:59</code>。在页面里插入 <code>[rank_math_contact_info]</code> 显示联系信息，可用 show="name,address,hours,phone,email,social"。</p>
+					</div>
+					<div class="wpst-card-body is-divided">
+						<h3 class="wpst-subhead">客服联系点</h3>
+						<p class="wpst-log">填了电话才输出，会排在「其他电话」前面。</p>
+						<div class="wpst-form-grid">
+							<?php
+							$cp_rows = array(
+								'local_contact_type'      => array( '类型', '留空为 customer service' ),
+								'local_contact_phone'     => array( '电话', '建议用国际格式，例如 +886-809-083-669' ),
+								'local_contact_languages' => array( '语言', '逗号分隔，例如 zh-TW, en' ),
+								'local_contact_area'      => array( '服务地区', '例如 TW，或 Country | 台灣' ),
+							);
+							foreach ( $cp_rows as $lk => $ll ) :
+								?>
+								<div class="wpst-field">
+									<label for="wpst-seo-<?php echo esc_attr( $lk ); ?>"><?php echo esc_html( $ll[0] ); ?> <small><?php echo esc_html( $ll[1] ); ?></small></label>
+									<input type="text" id="wpst-seo-<?php echo esc_attr( $lk ); ?>" name="<?php echo esc_attr( $lk ); ?>" class="wpst-input" value="<?php echo esc_attr( (string) $seo_settings[ $lk ] ); ?>" />
+								</div>
+							<?php endforeach; ?>
+							<div class="wpst-field">
+								<label for="wpst-seo-local_contact_option">联系选项</label>
+								<select id="wpst-seo-local_contact_option" name="local_contact_option" class="wpst-input">
+									<?php foreach ( array( '' => '不指定', 'TollFree' => '免付费电话（TollFree）', 'HearingImpairedSupported' => '支持听障人士（HearingImpairedSupported）' ) as $co_v => $co_l ) : ?>
+										<option value="<?php echo esc_attr( $co_v ); ?>" <?php selected( (string) $seo_settings['local_contact_option'], $co_v ); ?>><?php echo esc_html( $co_l ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							</div>
+							<div class="wpst-field">
+								<label for="wpst-seo-local_contact_hours">服务时间 <small>每行一段</small></label>
+								<textarea id="wpst-seo-local_contact_hours" name="local_contact_hours" rows="3" class="wpst-textarea is-code" placeholder="Monday-Sunday 00:00-23:59"><?php echo esc_textarea( (string) $seo_settings['local_contact_hours'] ); ?></textarea>
+							</div>
+						</div>
+					</div>
+					<div class="wpst-card-body is-divided">
+						<h3 class="wpst-subhead">分店 / 办公室</h3>
+						<p class="wpst-log">每个分店输出一个 LocalBusiness，并用 parentOrganization 连到组织，组织的 location 会列出全部分店。电话、网址留空时沿用上面的设置。锚点决定 @id，例如填 office-north 得到 首页网址#office-north。</p>
+						<textarea name="local_branches" class="wpst-branches-data" hidden><?php echo esc_textarea( (string) $seo_settings['local_branches'] ); ?></textarea>
+						<div class="wpst-branches" data-wpst-branches></div>
+						<button type="button" class="wpst-btn" data-wpst-branch-add><?php echo $wpst_icon( 'plus' ); // phpcs:ignore ?>添加分店</button>
+						<template id="wpst-branch-tpl">
+							<div class="wpst-branch">
+								<div class="wpst-branch-head">
+									<strong class="wpst-branch-title">分店</strong>
+									<button type="button" class="wpst-icon-btn is-danger" data-wpst-branch-remove aria-label="删除分店"><?php echo $wpst_icon( 'trash' ); // phpcs:ignore ?></button>
+								</div>
+								<div class="wpst-form-grid is-3">
+									<?php
+									$branch_fields = array(
+										'name'     => array( '名称', '例如 XX－北部辦公室' ),
+										'id'       => array( '锚点', '例如 office-north' ),
+										'type'     => array( '类型', '留空为 LocalBusiness' ),
+										'url'      => array( '网址', '' ),
+										'phone'    => array( '电话', '' ),
+										'street'   => array( '街道地址', '' ),
+										'locality' => array( '城市 / 区', '' ),
+										'region'   => array( '省 / 州 / 市', '' ),
+										'postal'   => array( '邮编', '' ),
+										'country'  => array( '国家', '例如 TW' ),
+										'geo'      => array( '坐标', '纬度,经度' ),
+										'area'     => array( '服务地区', '例如 AdministrativeArea | 台灣北部' ),
+									);
+									foreach ( $branch_fields as $bf => $bl ) :
+										?>
+										<div class="wpst-field">
+											<label><?php echo esc_html( $bl[0] ); ?><?php if ( '' !== $bl[1] ) : ?> <small><?php echo esc_html( $bl[1] ); ?></small><?php endif; ?></label>
+											<input type="text" class="wpst-input" data-branch-field="<?php echo esc_attr( $bf ); ?>" />
+										</div>
+									<?php endforeach; ?>
+									<div class="wpst-field">
+										<label>营业时间 <small>每行一段</small></label>
+										<textarea rows="2" class="wpst-textarea is-code" data-branch-field="hours" placeholder="Monday-Friday 09:00-18:00"></textarea>
+									</div>
+								</div>
+							</div>
+						</template>
 					</div>
 				</section>
 

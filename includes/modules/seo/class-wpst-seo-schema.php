@@ -108,6 +108,9 @@ class WPST_SEO_Schema {
 		$front = function_exists( 'is_front_page' ) && is_front_page();
 
 		$graph[] = $this->publisher_node( $front );
+		if ( $front ) {
+			$graph = array_merge( $graph, $this->branch_nodes() );
+		}
 		$graph[] = $this->website_node( $front );
 
 		if ( ! $front && is_singular() ) {
@@ -149,8 +152,9 @@ class WPST_SEO_Schema {
 			'name'  => $name,
 			'url'   => $url,
 		);
-		if ( '' !== trim( (string) $s['local_alt_name'] ) ) {
-			$node['alternateName'] = (string) $s['local_alt_name'];
+		$alt = self::alternate_names( $s );
+		if ( ! empty( $alt ) ) {
+			$node['alternateName'] = 1 === count( $alt ) ? $alt[0] : $alt;
 		}
 		$same = self::same_as( $s );
 		if ( ! empty( $same ) ) {
@@ -182,12 +186,51 @@ class WPST_SEO_Schema {
 		if ( null !== $address ) {
 			$node['address'] = $address;
 		}
+		if ( '' !== trim( (string) ( $s['local_description'] ?? '' ) ) ) {
+			$node['description'] = trim( (string) $s['local_description'] );
+		}
 		if ( 'Person' === $type ) {
 			return $node;
 		}
+		if ( '' !== trim( (string) ( $s['local_legal_name'] ?? '' ) ) ) {
+			$node['legalName'] = trim( (string) $s['local_legal_name'] );
+		}
+		$tax = trim( (string) ( $s['local_tax_id'] ?? '' ) );
+		if ( '' !== $tax ) {
+			$node['taxID'] = $tax;
+			$label         = trim( (string) ( $s['local_tax_id_label'] ?? '' ) );
+			if ( '' !== $label ) {
+				$node['identifier'] = array(
+					'@type'      => 'PropertyValue',
+					'propertyID' => $label,
+					'value'      => $tax,
+				);
+			}
+		}
+		if ( preg_match( '/^\d{4}(-\d{2}(-\d{2})?)?$/', trim( (string) ( $s['local_founding_date'] ?? '' ) ) ) ) {
+			$node['foundingDate'] = trim( (string) $s['local_founding_date'] );
+		}
+		if ( '' !== trim( (string) ( $s['local_slogan'] ?? '' ) ) ) {
+			$node['slogan'] = trim( (string) $s['local_slogan'] );
+		}
+		$area = self::area_served( (string) ( $s['local_area_served'] ?? '' ) );
+		if ( null !== $area ) {
+			$node['areaServed'] = $area;
+		}
 		$points = self::contact_points( (string) $s['local_phones'] );
+		$main   = self::main_contact_point( $s );
+		if ( null !== $main ) {
+			array_unshift( $points, $main );
+		}
 		if ( ! empty( $points ) ) {
-			$node['contactPoint'] = $points;
+			$node['contactPoint'] = 1 === count( $points ) && null !== $main ? $main : $points;
+		}
+		$branches = self::branches( $s );
+		if ( ! empty( $branches ) ) {
+			$node['location'] = array();
+			foreach ( array_keys( $branches ) as $i ) {
+				$node['location'][] = array( '@id' => $home . '#' . self::branch_anchor( $branches[ $i ], $i ) );
+			}
 		}
 		if ( 'Organization' !== $type ) {
 			$hours = self::opening_hours( (string) $s['local_hours'] );
@@ -203,6 +246,63 @@ class WPST_SEO_Schema {
 			}
 		}
 		return $node;
+	}
+
+	/**
+	 * One LocalBusiness node per Local SEO branch, linked to the organization (front page).
+	 *
+	 * @return array
+	 */
+	public function branch_nodes(): array {
+		$s = $this->seo->get_settings();
+		if ( 'Person' === $s['local_type'] ) {
+			return array();
+		}
+		$home  = trailingslashit( home_url( '/' ) );
+		$url   = '' !== trim( (string) $s['local_url'] ) ? (string) $s['local_url'] : $home;
+		$nodes = array();
+		foreach ( self::branches( $s ) as $i => $b ) {
+			$node = array(
+				'@type'              => '' !== ( $b['type'] ?? '' ) ? $b['type'] : 'LocalBusiness',
+				'@id'                => $home . '#' . self::branch_anchor( $b, $i ),
+				'name'               => '' !== ( $b['name'] ?? '' ) ? $b['name'] : ( '' !== trim( (string) $s['local_name'] ) ? (string) $s['local_name'] : WPST_SEO::site_name() ),
+				'url'                => '' !== ( $b['url'] ?? '' ) ? $b['url'] : $url,
+				'parentOrganization' => array( '@id' => $home . '#organization' ),
+			);
+			$phone = '' !== ( $b['phone'] ?? '' ) ? $b['phone'] : trim( (string) $s['local_phone'] );
+			if ( '' !== $phone ) {
+				$node['telephone'] = $phone;
+			}
+			$address = self::address_node(
+				array(
+					'local_street'   => $b['street'] ?? '',
+					'local_locality' => $b['locality'] ?? '',
+					'local_region'   => $b['region'] ?? '',
+					'local_postal'   => $b['postal'] ?? '',
+					'local_country'  => $b['country'] ?? '',
+				)
+			);
+			if ( null !== $address ) {
+				$node['address'] = $address;
+			}
+			$geo = self::geo( (string) ( $b['geo'] ?? '' ) );
+			if ( null !== $geo ) {
+				$node['geo'] = $geo;
+			}
+			$hours = self::opening_hours( (string) ( $b['hours'] ?? '' ) );
+			if ( ! empty( $hours ) ) {
+				$node['openingHoursSpecification'] = $hours;
+			}
+			$area = self::area_served( (string) ( $b['area'] ?? '' ) );
+			if ( null !== $area ) {
+				$node['areaServed'] = $area;
+			}
+			if ( '' !== trim( (string) $s['local_logo'] ) ) {
+				$node['image'] = array( '@id' => $home . '#logo' );
+			}
+			$nodes[] = $node;
+		}
+		return $nodes;
 	}
 
 	/**
@@ -361,6 +461,106 @@ class WPST_SEO_Schema {
 	}
 
 	/**
+	 * alternateName list: the main alias plus "other aliases" (one per line), without duplicates.
+	 *
+	 * @param array $s Settings.
+	 * @return string[]
+	 */
+	public static function alternate_names( array $s ): array {
+		$out = array( trim( (string) ( $s['local_alt_name'] ?? '' ) ) );
+		foreach ( preg_split( '/\r\n|\r|\n/', (string) ( $s['local_alt_names'] ?? '' ) ) ?: array() as $line ) {
+			$out[] = trim( $line );
+		}
+		return array_values( array_unique( array_filter( $out, static fn( $v ) => '' !== $v ) ) );
+	}
+
+	/**
+	 * areaServed: one area per line, "Type | name" (Country, State, City, AdministrativeArea, Place) or a plain name.
+	 * One area → that value; several → a list; none → null.
+	 *
+	 * @param string $raw Lines.
+	 * @return array|string|null
+	 */
+	public static function area_served( string $raw ) {
+		$out = array();
+		foreach ( preg_split( '/\r\n|\r|\n/', $raw ) ?: array() as $line ) {
+			$parts = array_map( 'trim', explode( '|', $line, 2 ) );
+			if ( 2 === count( $parts ) && '' !== $parts[1] ) {
+				$type  = (string) preg_replace( '/[^A-Za-z]/', '', $parts[0] );
+				$out[] = '' !== $type ? array( '@type' => $type, 'name' => $parts[1] ) : $parts[1];
+			} elseif ( '' !== $parts[0] ) {
+				$out[] = $parts[0];
+			}
+		}
+		if ( empty( $out ) ) {
+			return null;
+		}
+		return 1 === count( $out ) ? $out[0] : $out;
+	}
+
+	/**
+	 * Main ContactPoint with option, languages, area and hours; null without a phone.
+	 *
+	 * @param array $s Settings.
+	 * @return array|null
+	 */
+	public static function main_contact_point( array $s ): ?array {
+		$phone = trim( (string) ( $s['local_contact_phone'] ?? '' ) );
+		if ( '' === $phone ) {
+			return null;
+		}
+		$type  = trim( (string) ( $s['local_contact_type'] ?? '' ) );
+		$point = array(
+			'@type'       => 'ContactPoint',
+			'telephone'   => $phone,
+			'contactType' => '' !== $type ? $type : 'customer service',
+		);
+		$option = (string) ( $s['local_contact_option'] ?? '' );
+		if ( in_array( $option, array( 'TollFree', 'HearingImpairedSupported' ), true ) ) {
+			$point['contactOption'] = 'https://schema.org/' . $option;
+		}
+		$langs = array_values( array_filter( array_map( 'trim', preg_split( '/[,，、\s]+/u', (string) ( $s['local_contact_languages'] ?? '' ) ) ?: array() ) ) );
+		if ( ! empty( $langs ) ) {
+			$point['availableLanguage'] = $langs;
+		}
+		$area = self::area_served( (string) ( $s['local_contact_area'] ?? '' ) );
+		if ( null !== $area ) {
+			$point['areaServed'] = $area;
+		}
+		$hours = self::opening_hours( (string) ( $s['local_contact_hours'] ?? '' ) );
+		if ( ! empty( $hours ) ) {
+			$point['hoursAvailable'] = 1 === count( $hours ) ? $hours[0] : $hours;
+		}
+		return $point;
+	}
+
+	/**
+	 * Saved branches (decoded list).
+	 *
+	 * @param array $s Settings.
+	 * @return array<int, array<string, string>>
+	 */
+	public static function branches( array $s ): array {
+		$list = json_decode( (string) ( $s['local_branches'] ?? '' ), true );
+		if ( ! is_array( $list ) ) {
+			return array();
+		}
+		return array_values( array_filter( $list, static fn( $b ) => is_array( $b ) && ( '' !== (string) ( $b['name'] ?? '' ) || '' !== (string) ( $b['street'] ?? '' ) ) ) );
+	}
+
+	/**
+	 * Anchor of a branch @id: its own id, else location-N.
+	 *
+	 * @param array $branch Branch.
+	 * @param int   $index  Position.
+	 * @return string
+	 */
+	public static function branch_anchor( array $branch, int $index ): string {
+		$id = strtolower( (string) preg_replace( '/[^A-Za-z0-9_-]/', '', (string) ( $branch['id'] ?? '' ) ) );
+		return '' !== $id ? $id : 'location-' . ( $index + 1 );
+	}
+
+	/**
 	 * Twitter handle or URL → https://twitter.com/handle.
 	 *
 	 * @param string $value Handle.
@@ -401,7 +601,7 @@ class WPST_SEO_Schema {
 	}
 
 	/**
-	 * "Monday 09:00-17:00" lines → OpeningHoursSpecification (days with the same hours grouped).
+	 * "Monday 09:00-17:00" or "Monday-Friday 09:00-17:00" lines → OpeningHoursSpecification (days with the same hours grouped).
 	 *
 	 * @param string $raw Lines.
 	 * @return array
@@ -409,17 +609,29 @@ class WPST_SEO_Schema {
 	public static function opening_hours( string $raw ): array {
 		$groups = array();
 		foreach ( preg_split( '/\r\n|\r|\n/', $raw ) ?: array() as $line ) {
-			if ( ! preg_match( '/^\s*([A-Za-z]+)\s+(\d{1,2}:\d{2})\s*[-–~]\s*(\d{1,2}:\d{2})\s*$/u', $line, $m ) ) {
+			if ( ! preg_match( '/^\s*([A-Za-z]+)(?:\s*[-–~]\s*([A-Za-z]+))?\s+(\d{1,2}:\d{2})\s*[-–~]\s*(\d{1,2}:\d{2})\s*$/u', $line, $m ) ) {
 				continue;
 			}
-			$day = ucfirst( strtolower( $m[1] ) );
-			if ( ! in_array( $day, array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday' ), true ) ) {
+			$week  = array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday' );
+			$first = array_search( ucfirst( strtolower( $m[1] ) ), $week, true );
+			$last  = '' !== $m[2] ? array_search( ucfirst( strtolower( $m[2] ) ), $week, true ) : $first;
+			if ( false === $first || false === $last ) {
 				continue;
 			}
-			$key                        = $m[2] . '-' . $m[3];
-			$groups[ $key ]['opens']    = $m[2];
-			$groups[ $key ]['closes']   = $m[3];
-			$groups[ $key ]['days'][]   = $day;
+			// "Monday-Sunday" covers every day in between; "Saturday-Monday" wraps around the week.
+			$days = array();
+			for ( $i = $first; ; $i = ( $i + 1 ) % 7 ) {
+				$days[] = $week[ $i ];
+				if ( $i === $last ) {
+					break;
+				}
+			}
+			$key                      = $m[3] . '-' . $m[4];
+			$groups[ $key ]['opens']  = $m[3];
+			$groups[ $key ]['closes'] = $m[4];
+			foreach ( $days as $day ) {
+				$groups[ $key ]['days'][] = $day;
+			}
 		}
 		$out = array();
 		foreach ( $groups as $g ) {

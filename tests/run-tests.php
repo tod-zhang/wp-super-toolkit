@@ -2888,6 +2888,61 @@ wpst_assert( ! in_array( 'BlogPosting', array_column( $schema->post_nodes( $page
 $script = WPST_SEO_Schema::script( array( array( 'name' => '</script><script>alert(1)</script>' ) ) );
 wpst_assert( 1 === substr_count( $script, '</script>' ) && str_contains( $script, '"@graph"' ), 'JSON-LD escapes closing script tags' );
 
+// Local SEO: identity fields, full ContactPoint and branches.
+$range = WPST_SEO_Schema::opening_hours( "Monday-Sunday 00:00-23:59" );
+wpst_assert( 1 === count( $range ) && 7 === count( $range[0]['dayOfWeek'] ) && 'Sunday' === $range[0]['dayOfWeek'][6] && '23:59' === $range[0]['closes'], 'Day ranges expand to every day in between' );
+$wrap = WPST_SEO_Schema::opening_hours( "Saturday-Monday 10:00-12:00" );
+wpst_assert( array( 'Saturday', 'Sunday', 'Monday' ) === $wrap[0]['dayOfWeek'], 'Day ranges wrap around the week' );
+wpst_assert( array( '@type' => 'Country', 'name' => '台灣' ) === WPST_SEO_Schema::area_served( 'Country | 台灣' ) && 'TW' === WPST_SEO_Schema::area_served( 'TW' ) && 2 === count( WPST_SEO_Schema::area_served( "TW\nCity | 台北" ) ) && null === WPST_SEO_Schema::area_served( '' ), 'areaServed parses typed and plain areas' );
+$bj = json_decode( WPST_SEO::branches_json( '[{"name":" 北部 <b>x</b>","id":"Office North!","street":"中平路435號","hours":"Monday 09:00-17:00\n\n","bogus":"y"},{"name":""},"junk"]' ), true );
+wpst_assert( 1 === count( $bj ) && '北部 x' === $bj[0]['name'] && 'officenorth' === $bj[0]['id'] && ! isset( $bj[0]['bogus'] ) && 'Monday 09:00-17:00' === $bj[0]['hours'], 'Branch JSON is sanitized and empty rows dropped' );
+wpst_assert( '' === WPST_SEO::branches_json( 'not json' ) && '' === WPST_SEO::branches_json( '[]' ), 'Invalid or empty branch JSON saves as empty' );
+
+$wpst_prev_seo = get_option( WPST_SEO::OPTION, array() );
+update_option(
+	WPST_SEO::OPTION,
+	array(
+		'local_name'              => '螢火國際徵信',
+		'local_legal_name'        => '螢火國際徵信有限公司',
+		'local_alt_name'          => 'LUMINA',
+		'local_alt_names'         => "LUMINA\nLUMINA Investigations",
+		'local_tax_id'            => '61925205',
+		'local_tax_id_label'      => '統一編號',
+		'local_founding_date'     => '2026-10-02',
+		'local_description'       => '只為元配服務。',
+		'local_slogan'            => '至暗時刻，也有一點光為你亮著。',
+		'local_area_served'       => 'Country | 台灣',
+		'local_phone'             => '0809-083-669',
+		'local_contact_phone'     => '+886-809-083-669',
+		'local_contact_option'    => 'TollFree',
+		'local_contact_languages' => 'zh-TW',
+		'local_contact_area'      => 'TW',
+		'local_contact_hours'     => 'Monday-Sunday 00:00-23:59',
+		'local_branches'          => WPST_SEO::branches_json(
+			array(
+				array( 'name' => '螢火國際徵信－北部辦公室', 'id' => 'office-north', 'street' => '中平路435號松Tower 8樓', 'locality' => '新莊區', 'region' => '新北市', 'country' => 'TW', 'area' => 'AdministrativeArea | 台灣北部' ),
+				array( 'name' => '螢火國際徵信－南部辦公室', 'street' => '中正二路72號', 'region' => '高雄市', 'country' => 'TW', 'phone' => '07-1234567' ),
+			)
+		),
+	)
+);
+$lseo   = new WPST_SEO();
+$lsch   = new WPST_SEO_Schema( $lseo );
+$lorg   = $lsch->publisher_node( true );
+wpst_assert( 'Organization' === $lorg['@type'] && array( 'LUMINA', 'LUMINA Investigations' ) === $lorg['alternateName'] && '螢火國際徵信有限公司' === $lorg['legalName'], 'Organization has legalName and several alternateNames' );
+wpst_assert( '61925205' === $lorg['taxID'] && '統一編號' === $lorg['identifier']['propertyID'] && '61925205' === $lorg['identifier']['value'] && '2026-10-02' === $lorg['foundingDate'], 'Organization has taxID, identifier and foundingDate' );
+wpst_assert( '只為元配服務。' === $lorg['description'] && '至暗時刻，也有一點光為你亮著。' === $lorg['slogan'] && 'Country' === $lorg['areaServed']['@type'], 'Organization has description, slogan and areaServed' );
+$lcp = $lorg['contactPoint'];
+wpst_assert( 'ContactPoint' === $lcp['@type'] && 'customer service' === $lcp['contactType'] && 'https://schema.org/TollFree' === $lcp['contactOption'] && array( 'zh-TW' ) === $lcp['availableLanguage'] && 'TW' === $lcp['areaServed'] && 7 === count( $lcp['hoursAvailable']['dayOfWeek'] ), 'Main ContactPoint carries option, language, area and hours' );
+wpst_assert( array( array( '@id' => 'https://example.com/#office-north' ), array( '@id' => 'https://example.com/#location-2' ) ) === $lorg['location'], 'Organization lists its branches as location' );
+wpst_assert( ! isset( $lorg['address'] ) && ! isset( $lsch->publisher_node( false )['location'] ), 'No address without one and no branches on other pages' );
+$lbr = $lsch->branch_nodes();
+wpst_assert( 2 === count( $lbr ) && 'LocalBusiness' === $lbr[0]['@type'] && 'https://example.com/#office-north' === $lbr[0]['@id'] && 'https://example.com/#organization' === $lbr[0]['parentOrganization']['@id'], 'Branches become LocalBusiness nodes linked to the organization' );
+wpst_assert( '新莊區' === $lbr[0]['address']['addressLocality'] && '0809-083-669' === $lbr[0]['telephone'] && '07-1234567' === $lbr[1]['telephone'] && 'https://example.com/' === $lbr[0]['url'] && '台灣北部' === $lbr[0]['areaServed']['name'], 'Branches have address and area and fall back to the main phone and URL' );
+update_option( WPST_SEO::OPTION, array_merge( (array) get_option( WPST_SEO::OPTION, array() ), array( 'local_type' => 'Person' ) ) );
+wpst_assert( array() === ( new WPST_SEO_Schema( new WPST_SEO() ) )->branch_nodes(), 'A person has no branches' );
+update_option( WPST_SEO::OPTION, $wpst_prev_seo );
+
 // [rank_math_contact_info].
 $ci = WPST_SEO_Schema::contact_info_html( $seo->get_settings(), 'all', 'my-box' );
 wpst_assert( str_contains( $ci, 'class="rank-math-contact-info my-box"' ) && str_contains( $ci, '<strong>Cowseal</strong>' ) && str_contains( $ci, '<address>1 Road Ningbo, 315000</address>' ), 'Contact info shows name and formatted address' );

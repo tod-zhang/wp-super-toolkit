@@ -1134,6 +1134,68 @@
 	}
 
 	/* SEO: separator picker, template variables and search-result preview. */
+	/* Local SEO branches: repeater rows kept in sync with the hidden local_branches field (JSON). */
+	const branchList = document.querySelector('[data-wpst-branches]');
+	const branchData = document.querySelector('textarea[name="local_branches"]');
+	const branchTpl = document.getElementById('wpst-branch-tpl');
+	if (branchList && branchData && branchTpl) {
+		const branchForm = branchData.form;
+		const readBranches = function () {
+			const rows = [];
+			branchList.querySelectorAll('.wpst-branch').forEach(function (row, i) {
+				const item = {};
+				row.querySelectorAll('[data-branch-field]').forEach(function (el) {
+					const v = el.value.trim();
+					if (v) item[el.getAttribute('data-branch-field')] = v;
+				});
+				const title = row.querySelector('.wpst-branch-title');
+				if (title) title.textContent = item.name || ('分店 ' + (i + 1));
+				if (Object.keys(item).length) rows.push(item);
+			});
+			return rows;
+		};
+		const writeBranches = function () {
+			const rows = readBranches();
+			branchData.value = rows.length ? JSON.stringify(rows) : '';
+		};
+		const addBranch = function (item) {
+			const row = branchTpl.content.firstElementChild.cloneNode(true);
+			row.querySelectorAll('[data-branch-field]').forEach(function (el) {
+				el.value = (item && item[el.getAttribute('data-branch-field')]) || '';
+			});
+			branchList.appendChild(row);
+			return row;
+		};
+		const renderBranches = function () {
+			branchList.innerHTML = '';
+			let list = [];
+			try { list = JSON.parse(branchData.value || '[]'); } catch (e) { list = []; }
+			(Array.isArray(list) ? list : []).forEach(addBranch);
+			readBranches(); // titles only: leave the saved value untouched so the form is not marked as changed.
+		};
+		branchList.addEventListener('input', writeBranches);
+		branchList.addEventListener('click', function (e) {
+			const btn = e.target.closest('[data-wpst-branch-remove]');
+			if (!btn) return;
+			btn.closest('.wpst-branch').remove();
+			writeBranches();
+			branchData.dispatchEvent(new Event('input', { bubbles: true }));
+		});
+		const addBtn = document.querySelector('[data-wpst-branch-add]');
+		if (addBtn) {
+			addBtn.addEventListener('click', function () {
+				const row = addBranch(null);
+				writeBranches();
+				const first = row.querySelector('input');
+				if (first) first.focus();
+			});
+		}
+		if (branchForm) {
+			branchForm.addEventListener('reset', function () { setTimeout(renderBranches, 0); });
+		}
+		renderBranches();
+	}
+
 	const seoForm = document.querySelector('.wpst-settings-form[data-group="seo"]');
 	if (seoForm) {
 		const sepInput = seoForm.querySelector('input[name="separator"]');

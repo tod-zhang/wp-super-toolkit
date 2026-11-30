@@ -579,7 +579,14 @@ class WPST_Admin {
 				$out[ $key ] = implode( "\n", WPST_SEO_Site::domain_list( (string) $value ) );
 			} elseif ( 'sitemap_exclude_ids' === $key || 'sitemap_exclude_terms' === $key ) {
 				$out[ $key ] = WPST_SEO::id_list( (string) $value );
-			} elseif ( in_array( $key, array( 'local_hours', 'local_phones' ), true ) ) {
+			} elseif ( 'local_branches' === $key ) {
+				$out[ $key ] = WPST_SEO::branches_json( is_array( $value ) ? $value : (string) $value );
+			} elseif ( 'local_contact_option' === $key ) {
+				$out[ $key ] = in_array( $value, array( 'TollFree', 'HearingImpairedSupported' ), true ) ? (string) $value : '';
+			} elseif ( 'local_founding_date' === $key ) {
+				$date        = trim( (string) $value );
+				$out[ $key ] = preg_match( '/^\d{4}(-\d{2}(-\d{2})?)?$/', $date ) ? $date : '';
+			} elseif ( in_array( $key, array( 'local_hours', 'local_phones', 'local_alt_names', 'local_area_served', 'local_contact_area', 'local_contact_hours', 'local_description' ), true ) ) {
 				$lines       = preg_split( '/\r\n|\r|\n/', (string) $value ) ?: array();
 				$out[ $key ] = implode( "\n", array_filter( array_map( static fn( $l ) => sanitize_text_field( (string) $l ), $lines ) ) );
 			} elseif ( is_int( $known[ $key ] ) ) {
