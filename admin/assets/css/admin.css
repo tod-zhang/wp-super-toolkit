@@ -5,7 +5,8 @@
    ========================================================================== */
 
 .wpst-app,
-.wpst-toast {
+.wpst-toast,
+.wpst-dd-menu {
 	--wpst-bg: #f5f6f8;
 	--wpst-surface: #fff;
 	--wpst-subtle: #f9fafb;
@@ -998,6 +999,216 @@ body.wpst-screen #wpfooter {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
 	gap: 16px;
+}
+
+/* ---------- Styled selects (enhanced by admin.js) ---------- */
+
+.wpst-app select.wpst-select-native {
+	display: none;
+}
+
+.wpst-app .wpst-dd,
+.wpst-app .wpst-seg {
+	width: 280px;
+	max-width: 100%;
+}
+
+.wpst-app .wpst-row-control > .wpst-dd,
+.wpst-app .wpst-row-control > .wpst-seg,
+.wpst-app .wpst-field > .wpst-dd {
+	width: 100%;
+}
+
+.wpst-app .wpst-input.wpst-dd-btn {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	padding: 0 10px 0 12px;
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.wpst-app .wpst-input.wpst-dd-btn:hover {
+	border-color: #98a2b3;
+}
+
+.wpst-app .wpst-dd.is-open .wpst-dd-btn {
+	border-color: var(--wpst-accent);
+	box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.wpst-app .wpst-input.wpst-dd-btn:disabled {
+	background: var(--wpst-subtle);
+	color: var(--wpst-muted);
+	cursor: not-allowed;
+}
+
+.wpst-dd-value {
+	overflow: hidden;
+	min-width: 0;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.wpst-dd-chevron {
+	display: inline-flex;
+	flex: none;
+	color: var(--wpst-muted);
+	transition: transform 0.15s ease;
+}
+
+.wpst-dd.is-open .wpst-dd-chevron {
+	transform: rotate(180deg);
+	color: var(--wpst-accent);
+}
+
+.wpst-dd-menu {
+	position: fixed;
+	z-index: 100100;
+	box-sizing: border-box;
+	max-width: min(420px, calc(100vw - 16px));
+	max-height: 320px;
+	margin: 0;
+	padding: 4px;
+	overflow-y: auto;
+	list-style: none;
+	border: 1px solid var(--wpst-border);
+	border-radius: 10px;
+	background: var(--wpst-surface);
+	box-shadow: 0 12px 32px -4px rgba(16, 24, 40, 0.14), 0 4px 8px -2px rgba(16, 24, 40, 0.06);
+	color: var(--wpst-text);
+	font-family: var(--wpst-font);
+	font-size: 14px;
+	line-height: 1.4;
+	-webkit-font-smoothing: antialiased;
+	animation: wpst-dd-in 0.12s ease-out;
+}
+
+.wpst-dd-menu.is-up {
+	animation-name: wpst-dd-in-up;
+}
+
+@keyframes wpst-dd-in {
+	from { opacity: 0; transform: translateY(-4px); }
+	to { opacity: 1; transform: none; }
+}
+
+@keyframes wpst-dd-in-up {
+	from { opacity: 0; transform: translateY(4px); }
+	to { opacity: 1; transform: none; }
+}
+
+.wpst-dd-menu .wpst-dd-opt {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: 6px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.wpst-dd-menu .wpst-dd-opt.is-active {
+	background: var(--wpst-divider);
+}
+
+.wpst-dd-menu .wpst-dd-opt.is-selected {
+	color: var(--wpst-accent-hover);
+	font-weight: 500;
+}
+
+.wpst-dd-menu .wpst-dd-opt.is-selected.is-active {
+	background: var(--wpst-accent-soft);
+}
+
+.wpst-dd-menu .wpst-dd-opt[aria-disabled="true"] {
+	color: #98a2b3;
+	cursor: not-allowed;
+}
+
+.wpst-dd-check {
+	display: inline-flex;
+	flex: none;
+	visibility: hidden;
+	color: var(--wpst-accent);
+}
+
+.wpst-dd-opt.is-selected .wpst-dd-check {
+	visibility: visible;
+}
+
+.wpst-dd-menu .wpst-dd-group {
+	margin: 0;
+	padding: 10px 10px 4px;
+	color: var(--wpst-muted);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
+.wpst-dd-menu .wpst-dd-group:first-child {
+	padding-top: 6px;
+}
+
+.wpst-app .wpst-seg {
+	display: flex;
+	gap: 2px;
+	min-height: 36px;
+	padding: 3px;
+	border: 1px solid var(--wpst-border);
+	border-radius: var(--wpst-radius-sm);
+	background: var(--wpst-divider);
+}
+
+.wpst-app .wpst-seg-opt {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--wpst-muted);
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 28px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.wpst-app .wpst-seg-opt:hover:not(.is-active) {
+	color: var(--wpst-text);
+	background: rgba(255, 255, 255, 0.6);
+}
+
+.wpst-app .wpst-seg-opt.is-active {
+	background: #fff;
+	color: var(--wpst-text);
+	box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+
+.wpst-app .wpst-seg-opt:focus-visible {
+	outline: 2px solid var(--wpst-accent);
+	outline-offset: 1px;
+}
+
+.wpst-app .wpst-seg-opt:disabled {
+	cursor: not-allowed;
+	opacity: 0.6;
+}
+
+@media (max-width: 782px) {
+	.wpst-app .wpst-dd,
+	.wpst-app .wpst-seg {
+		width: 100%;
+	}
 }
 
 /* ---------- Tabs / chips / toolbar ---------- */
