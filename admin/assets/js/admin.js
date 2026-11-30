@@ -1201,20 +1201,8 @@
 		const sepInput = seoForm.querySelector('input[name="separator"]');
 		const sepPreview = seoForm.querySelector('.wpst-sep-preview');
 		const tplCard = seoForm.querySelector('.wpst-tpl-card');
-		const sample = {
-			'%title%': '不锈钢法兰尺寸对照表（ASME B16.5）',
-			'%excerpt%': '整理 ASME B16.5 标准下 1/2 到 24 英寸不锈钢法兰的外径、厚度和螺栓孔数据，附选型建议。',
-			'%category%': '技术资料',
-			'%primary_category%': '技术资料',
-			'%term%': '技术资料',
-			'%term_description%': '法兰、管件相关的技术资料与选型指南。',
-			'%name%': '张工',
-			'%date%': '2026年11月1日',
-			'%modified%': '2026年11月20日',
-			'%page%': '',
-			'%currentyear%': String(new Date().getFullYear()),
-			'%search_query%': '法兰'
-		};
+		// Fallback only if the page carries no sample at all (the server always sends one).
+		const sample = { '%title%': '示例文章标题', '%currentyear%': String(new Date().getFullYear()) };
 		const sep = function () { return sepInput ? sepInput.value : '-'; };
 		// Each pane carries a random real page of its type from this site; the sample above is only the fallback.
 		const paneSample = function (pane) {
@@ -1231,9 +1219,19 @@
 				'%sitename%': tplCard ? tplCard.getAttribute('data-sitename') : '',
 				'%sitedesc%': tplCard ? tplCard.getAttribute('data-sitedesc') : ''
 			});
-			return String(tpl || '')
+			const out = String(tpl || '')
 				.replace(/%[a-z_]+(?:\([^)%]*\))?%/gi, function (m) { return Object.prototype.hasOwnProperty.call(vals, m) ? vals[m] : ''; })
 				.replace(/\s+/g, ' ')
+				.trim();
+			return cleanSep(out, vals['%sep%']);
+		};
+		// Same as WPST_SEO::clean_text(): drop separators left dangling or doubled by empty variables.
+		const cleanSep = function (text, s) {
+			if (!s) return text;
+			const q = s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+			return text
+				.replace(new RegExp('^(?:' + q + '\\s*)+|(?:\\s*' + q + ')+$', 'g'), '')
+				.replace(new RegExp('(' + q + ')(?:\\s*' + q + ')+', 'g'), '$1')
 				.trim();
 		};
 		const syncSep = function () {
@@ -1257,7 +1255,10 @@
 			const key = (pane.getAttribute('data-pane') || '').replace('tpl-', '');
 			const host = tplCard ? tplCard.getAttribute('data-home') : '';
 			const source = pane.querySelector('.wpst-serp-source');
-			if (real) {
+			if (real && real.sample) {
+				pane.querySelector('.wpst-serp-url').textContent = real.url || host;
+				if (source) { source.removeAttribute('data-for'); source.textContent = '站内还没有这类内容，以下是示例'; }
+			} else if (real) {
 				pane.querySelector('.wpst-serp-url').textContent = real.url || host;
 				if (source && source.getAttribute('data-for') !== real.link + '|' + real.label) {
 					source.setAttribute('data-for', real.link + '|' + real.label);
@@ -1266,19 +1267,19 @@
 						: escapeHtml(real.label));
 				}
 			} else {
-				let path = 'stainless-flange-size-chart';
-				if (key === 'home') path = '';
-				else if (key.indexOf('tax_') === 0) path = 'category › tech';
-				else if (key === 'author') path = 'author › zhang';
-				else if (key === 'search') path = '?s=法兰';
-				pane.querySelector('.wpst-serp-url').textContent = host + (path ? ' › ' + path : '');
-				if (source) { source.removeAttribute('data-for'); source.textContent = '站内还没有这类内容，使用示例数据'; }
+				pane.querySelector('.wpst-serp-url').textContent = host;
+				if (source) { source.removeAttribute('data-for'); source.textContent = '示例'; }
 			}
 			pane.querySelector('.wpst-serp-title').textContent = title || '（标题为空）';
 			const desc = d ? render(d.value, real) : '';
 			const descEl = pane.querySelector('.wpst-serp-desc');
 			descEl.textContent = desc || '描述为空时，搜索引擎会从页面正文里自动摘取。';
 			descEl.classList.toggle('is-empty', !desc);
+			const hint = pane.querySelector('.wpst-serp-hint');
+			if (hint) {
+				const usesDesc = /%sitedesc%/i.test((t ? t.value : '') + ' ' + (d ? d.value : ''));
+				hint.hidden = !(usesDesc && tplCard && !tplCard.getAttribute('data-sitedesc'));
+			}
 		};
 		const syncAll = function () {
 			syncSep();
@@ -1318,7 +1319,8 @@
 
 		seoForm.querySelectorAll('[data-wpst-serp-shuffle]').forEach(function (btn) {
 			const pane = btn.closest('.wpst-tpl-pane');
-			if (!paneSample(pane)) btn.hidden = true;
+			const first = paneSample(pane);
+			if (!first || first.sample) btn.hidden = true;
 			btn.addEventListener('click', async function () {
 				await withBusy(btn, async function () {
 					try {
