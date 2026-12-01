@@ -58,8 +58,10 @@ class WPST_SEO_Schema {
 			self::$active = true;
 			add_action( 'wp_head', array( $this, 'print_graph' ), 5 );
 		}
-		add_shortcode( 'rank_math_contact_info', array( $this, 'contact_info_shortcode' ) );
 		add_shortcode( 'wpst_contact_info', array( $this, 'contact_info_shortcode' ) );
+		/* wpst-github-only:start */
+		add_shortcode( 'rank_math_contact_info', array( $this, 'contact_info_shortcode' ) );
+		/* wpst-github-only:end */
 
 		// WooCommerce.
 		add_filter( 'woocommerce_structured_data_product', array( $this, 'filter_wc_product_data' ), 20, 2 );

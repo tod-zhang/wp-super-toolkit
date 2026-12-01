@@ -2,8 +2,8 @@
 /**
  * Plugin installer & safe database table provisioning.
  *
- * Preserves existing Code Snippets and Redirection tables and data untouched,
- * while creating any missing tables or columns via dbDelta().
+ * Leaves existing tables and their data untouched, creating any missing tables or
+ * columns via dbDelta().
  *
  * @package WP_Super_Toolkit
  */
@@ -27,7 +27,9 @@ class WPST_Installer {
 	public static function activate( bool $network_wide = false ): void {
 		self::create_tables( $network_wide );
 		self::seed_default_options();
+		/* wpst-github-only:start */
 		self::seed_default_snippets();
+		/* wpst-github-only:end */
 		self::ensure_directories();
 
 		update_option( 'wpst_version', WPST_VERSION );
@@ -107,6 +109,7 @@ class WPST_Installer {
 
 		$charset_collate = $wpdb->get_charset_collate();
 
+		/* wpst-github-only:start */
 		// 1. Code Snippets compatible table: {$wpdb->prefix}snippets.
 		$snippets_table = $wpdb->prefix . 'snippets';
 		$sql_snippets   = "CREATE TABLE {$snippets_table} (
@@ -126,6 +129,7 @@ class WPST_Installer {
 			KEY active (active)
 		) {$charset_collate};";
 
+		/* wpst-github-only:end */
 		// 2. Redirection compatible tables.
 		$redir_items  = $wpdb->prefix . 'redirection_items';
 		$redir_groups = $wpdb->prefix . 'redirection_groups';
@@ -206,17 +210,21 @@ class WPST_Installer {
 		) {$charset_collate};";
 
 		$tables_sql = array(
+			/* wpst-github-only:start */
 			$snippets_table => $sql_snippets,
+			/* wpst-github-only:end */
 			$redir_items    => $sql_redir_items,
 			$redir_groups   => $sql_redir_groups,
 			$redir_logs     => $sql_redir_logs,
 			$redir_404      => $sql_redir_404,
 		);
 
+		/* wpst-github-only:start */
 		if ( is_multisite() && $network_wide ) {
 			$ms_snippets = $wpdb->base_prefix . 'ms_snippets';
 			$tables_sql[ $ms_snippets ] = str_replace( $snippets_table, $ms_snippets, $sql_snippets );
 		}
+		/* wpst-github-only:end */
 
 		foreach ( $tables_sql as $table_name => $sql ) {
 			$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) );
@@ -269,7 +277,9 @@ class WPST_Installer {
 		}
 		$defaults = array(
 			'wpst_modules_settings'         => array(
+				/* wpst-github-only:start */
 				'code_snippets'       => true,
+				/* wpst-github-only:end */
 				'redirection'         => true,
 				'last_modified'       => true,
 				'auto_featured_image' => true,
@@ -281,8 +291,10 @@ class WPST_Installer {
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall'        => false,
+				/* wpst-github-only:start */
 				'github_repo'                 => 'tod-zhang/wp-super-toolkit',
 				'github_token'                => '',
+				/* wpst-github-only:end */
 				'disable_core_update_email'   => true,
 				'disable_plugin_update_email' => true,
 				'disable_theme_update_email'  => true,
@@ -544,6 +556,7 @@ class WPST_Installer {
 		);
 	}
 
+	/* wpst-github-only:start */
 	/**
 	 * Seed the built-in default snippets (see code-snippets/default-snippets.php).
 	 *
@@ -615,6 +628,7 @@ class WPST_Installer {
 
 		update_option( 'wpst_default_snippets_seeded', array_values( array_unique( $seeded ) ) );
 	}
+	/* wpst-github-only:end */
 
 	/**
 	 * Ensure cache and backup directories exist and are writable.

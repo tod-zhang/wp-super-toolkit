@@ -53,8 +53,10 @@ class WPST_Admin {
 		add_action( 'wp_ajax_wpst_restore_image', array( $this, 'ajax_restore_image' ) );
 		add_action( 'wp_ajax_wpst_cache_action', array( $this, 'ajax_cache_action' ) );
 		add_action( 'wp_ajax_wpst_db_clean', array( $this, 'ajax_db_clean' ) );
+		/* wpst-github-only:start */
 		add_action( 'wp_ajax_wpst_check_github_update', array( $this, 'ajax_check_github_update' ) );
 		add_action( 'wp_ajax_wpst_update_self', array( $this, 'ajax_update_self' ) );
+		/* wpst-github-only:end */
 		add_action( 'wp_ajax_wpst_security_action', array( $this, 'ajax_security_action' ) );
 		add_action( 'wp_ajax_wpst_seo_action', array( $this, 'ajax_seo_action' ) );
 	}
@@ -77,7 +79,9 @@ class WPST_Admin {
 
 		$submenus = array(
 			'wp-super-toolkit'             => __( '总览', 'wp-super-toolkit' ),
+			/* wpst-github-only:start */
 			'wp-super-toolkit-snippets'    => __( '代码片段', 'wp-super-toolkit' ),
+			/* wpst-github-only:end */
 			'wp-super-toolkit-redirection' => __( '重定向与 404', 'wp-super-toolkit' ),
 			'wp-super-toolkit-content'     => __( '修改时间与特色图', 'wp-super-toolkit' ),
 			'wp-super-toolkit-images'      => __( '图片优化', 'wp-super-toolkit' ),
@@ -134,9 +138,11 @@ class WPST_Admin {
 		wp_enqueue_script( 'wpst-admin-js', WPST_PLUGIN_URL . 'admin/assets/js/admin.js', array(), WPST_VERSION, true );
 
 		$cm_settings = null;
-		if ( $is_wpst && function_exists( 'wp_enqueue_code_editor' ) ) {
+		/* wpst-github-only:start */
+		if ( $is_wpst && 'snippets' === $this->resolve_active_tab() && function_exists( 'wp_enqueue_code_editor' ) ) {
 			$cm_settings = wp_enqueue_code_editor( array( 'type' => 'application/x-httpd-php' ) );
 		}
+		/* wpst-github-only:end */
 
 		wp_localize_script(
 			'wpst-admin-js',
@@ -200,6 +206,7 @@ class WPST_Admin {
 			)
 		);
 
+		/* wpst-github-only:start */
 		$wp_admin_bar->add_node(
 			array(
 				'id'     => 'wpst-safe-mode',
@@ -208,6 +215,7 @@ class WPST_Admin {
 				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-snippets&snippets-safe-mode=1' ),
 			)
 		);
+		/* wpst-github-only:end */
 	}
 
 	/**
@@ -219,7 +227,9 @@ class WPST_Admin {
 		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : 'wp-super-toolkit'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- admin page slug, only compared.
 		$map  = array(
 			'wp-super-toolkit'             => 'overview',
+			/* wpst-github-only:start */
 			'wp-super-toolkit-snippets'    => 'snippets',
+			/* wpst-github-only:end */
 			'wp-super-toolkit-redirection' => 'redirection',
 			'wp-super-toolkit-content'     => 'content',
 			'wp-super-toolkit-images'      => 'images',
@@ -462,9 +472,11 @@ class WPST_Admin {
 			$data = $this->sanitize_seo_settings( $data );
 		} else {
 			$known = WPST_Installer::default_options()[ $option_map[ $group ] ] ?? array();
+			/* wpst-github-only:start */
 			if ( 'general' === $group ) {
 				$known['auto_update_self'] = false;
 			}
+			/* wpst-github-only:end */
 			$stored = get_option( $option_map[ $group ], array() );
 			$data   = self::sanitize_settings( $data, $known, is_array( $stored ) ? $stored : array() );
 		}
@@ -474,6 +486,7 @@ class WPST_Admin {
 			update_option( 'wpst_seo_flush_rewrite', 1, false );
 		}
 
+		/* wpst-github-only:start */
 		// The auto-update switch is WordPress core's own per-plugin setting, not stored with ours.
 		if ( 'general' === $group && array_key_exists( 'auto_update_self', $data ) ) {
 			if ( isset( $this->loader->modules['github_updater'] ) ) {
@@ -481,6 +494,7 @@ class WPST_Admin {
 			}
 			unset( $data['auto_update_self'] );
 		}
+		/* wpst-github-only:end */
 
 		$opt_name = $option_map[ $group ];
 		$existing = get_option( $opt_name, array() );
@@ -513,9 +527,11 @@ class WPST_Admin {
 			$this->loader->maybe_teardown_page_cache();
 		}
 
+		/* wpst-github-only:start */
 		if ( 'general' === $group && isset( $this->loader->modules['github_updater'] ) ) {
 			$this->loader->modules['github_updater']->clear_cache();
 		}
+		/* wpst-github-only:end */
 
 		// Sync page cache drop-in & DB cron schedule if performance settings changed.
 		if ( 'performance' === $group && isset( $this->loader->modules['page_cache'] ) ) {
@@ -1168,6 +1184,7 @@ class WPST_Admin {
 		);
 	}
 
+	/* wpst-github-only:start */
 	/**
 	 * AJAX: Force-check GitHub Releases for a newer version of WP Super Toolkit.
 	 *
@@ -1297,4 +1314,5 @@ class WPST_Admin {
 			)
 		);
 	}
+	/* wpst-github-only:end */
 }

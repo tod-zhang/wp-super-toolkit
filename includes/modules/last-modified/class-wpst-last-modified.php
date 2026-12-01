@@ -64,10 +64,14 @@ class WPST_Last_Modified {
 	public function init(): void {
 		self::$instance = $this;
 
-		// Compatible shortcodes.
+		add_shortcode( 'wpst-post-modified-info', array( $this, 'shortcode_post_modified' ) );
+		add_shortcode( 'wpst-site-modified-info', array( $this, 'shortcode_site_modified' ) );
+		/* wpst-github-only:start */
+		// Shortcodes of WP Last Modified Info, so existing posts keep working after switching.
 		add_shortcode( 'lmt-post-modified-info', array( $this, 'shortcode_post_modified' ) );
 		add_shortcode( 'lmt-page-modified-info', array( $this, 'shortcode_post_modified' ) );
 		add_shortcode( 'lmt-site-modified-info', array( $this, 'shortcode_site_modified' ) );
+		/* wpst-github-only:end */
 
 		$settings = $this->get_settings();
 		if ( empty( $settings['enabled'] ) ) {
@@ -157,9 +161,15 @@ class WPST_Last_Modified {
 	 * @return string
 	 */
 	public static function default_template(): string {
-		return self::is_chinese_locale()
-			? self::LEGACY_TEMPLATE
-			: __( 'Last updated on %post_modified% by %author_name%', 'wp-super-toolkit' );
+		if ( self::is_chinese_locale() ) {
+			return self::LEGACY_TEMPLATE;
+		}
+		// Translations may only be loaded once the theme is set up (the module boots earlier).
+		if ( ! function_exists( 'did_action' ) || ( ! did_action( 'after_setup_theme' ) && ! doing_action( 'after_setup_theme' ) ) ) {
+			return 'Last updated on %post_modified% by %author_name%';
+		}
+		/* translators: %post_modified% and %author_name% are placeholders replaced with the date and the author. */
+		return __( 'Last updated on %post_modified% by %author_name%', 'wp-super-toolkit' );
 	}
 
 	/**

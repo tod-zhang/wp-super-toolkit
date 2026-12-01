@@ -2001,6 +2001,19 @@ class WPST_SEO {
 	}
 }
 
+if ( ! function_exists( 'wpst_current_url' ) ) {
+	/**
+	 * Current request URL (home host + request path).
+	 *
+	 * @return string
+	 */
+	function wpst_current_url(): string {
+		$path = (string) wp_parse_url( WPST_Request::uri(), PHP_URL_PATH );
+		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) . '://' . (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		return esc_url_raw( $home . ( '' !== $path ? $path : '/' ) );
+	}
+}
+
 if ( ! function_exists( 'wpst_strip_all_tags' ) ) {
 	/**
 	 * strip_tags that also drops script/style bodies.

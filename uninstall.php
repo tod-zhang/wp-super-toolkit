@@ -2,8 +2,8 @@
 /**
  * Uninstall handler for WP Super Toolkit.
  *
- * IMPORTANT: Never drops `{$wpdb->prefix}snippets` or `{$wpdb->prefix}redirection_*` tables
- * so user code snippets and redirect rules are never accidentally lost upon uninstall.
+ * IMPORTANT: Never drops the plugin's database tables (redirect rules and the like), so that
+ * data is never lost by accident on uninstall.
  *
  * @package WP_Super_Toolkit
  */
