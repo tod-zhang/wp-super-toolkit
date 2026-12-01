@@ -40,7 +40,7 @@ class WPST_SEO_Admin_List {
 		add_action( 'admin_init', array( $this, 'register_columns' ) );
 		add_action( 'quick_edit_custom_box', array( $this, 'render_quick_edit' ), 10, 2 );
 		add_action( 'save_post', array( $this, 'save_quick_edit' ), 20, 1 );
-		add_action( 'admin_footer-edit.php', array( $this, 'print_script' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_script' ) );
 	}
 
 	/**
@@ -175,28 +175,15 @@ class WPST_SEO_Admin_List {
 	}
 
 	/**
-	 * Fill Quick Edit from the hidden column data.
+	 * Load the Quick Edit helper on the post list screens.
 	 *
+	 * @param string $hook Admin page hook.
 	 * @return void
 	 */
-	public function print_script(): void {
-		?>
-		<script>
-		(function ($) {
-			if (typeof inlineEditPost === 'undefined') return;
-			var orig = inlineEditPost.edit;
-			inlineEditPost.edit = function (id) {
-				orig.apply(this, arguments);
-				var postId = typeof id === 'object' ? parseInt(this.getId(id), 10) : parseInt(id, 10);
-				if (!postId) return;
-				var raw = $('#post-' + postId).find('.wpst-seo-raw');
-				var row = $('#edit-' + postId);
-				row.find('.wpst-seo-qe-title').val(raw.attr('data-title') || '');
-				row.find('.wpst-seo-qe-desc').val(raw.attr('data-desc') || '');
-				row.find('.wpst-seo-qe-noindex').prop('checked', raw.attr('data-noindex') === '1');
-			};
-		})(jQuery);
-		</script>
-		<?php
+	public function enqueue_script( $hook ): void {
+		if ( 'edit.php' !== $hook ) {
+			return;
+		}
+		wp_enqueue_script( 'wpst-seo-quick-edit', plugin_dir_url( __FILE__ ) . 'assets/seo-quick-edit.js', array( 'jquery', 'inline-edit-post' ), WPST_VERSION, true );
 	}
 }

@@ -12,10 +12,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// NOTE: keep every tab / module entry on a single line — scripts/build-wporg-zip.php strips some by regex.
+// This view is included from WPST_Admin::render_page(): its variables are locals of that method, not globals.
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound
+
 $tabs = array(
 	'overview'    => array( 'slug' => 'wp-super-toolkit', 'label' => '总览', 'icon' => 'grid', 'modules' => array() ),
+	/* wpst-github-only:start */
 	'snippets'    => array( 'slug' => 'wp-super-toolkit-snippets', 'label' => '代码片段', 'icon' => 'code', 'modules' => array( 'code_snippets' ) ),
+	/* wpst-github-only:end */
 	'redirection' => array( 'slug' => 'wp-super-toolkit-redirection', 'label' => '重定向与 404', 'icon' => 'redirect', 'modules' => array( 'redirection' ) ),
 	'seo'         => array( 'slug' => 'wp-super-toolkit-seo', 'label' => '基础 SEO', 'icon' => 'search', 'modules' => array( 'seo' ) ),
 	'content'     => array( 'slug' => 'wp-super-toolkit-content', 'label' => '修改时间与特色图', 'icon' => 'file', 'modules' => array( 'last_modified', 'auto_featured_image' ) ),
@@ -181,6 +185,7 @@ $nav_sections = array(
 			<?php endforeach; ?>
 		</nav>
 
+		<?php /* wpst-github-only:start */ ?>
 		<?php if ( isset( $tabs['snippets'] ) ) : ?>
 		<div class="wpst-side-card">
 			<div class="wpst-side-card-title"><?php echo $wpst_icon( 'shield' ); // phpcs:ignore ?>代码片段安全模式</div>
@@ -188,6 +193,7 @@ $nav_sections = array(
 			<a href="<?php echo esc_url( admin_url( 'admin.php?page=wp-super-toolkit-snippets&snippets-safe-mode=1' ) ); ?>">进入安全模式</a>
 		</div>
 		<?php endif; ?>
+		<?php /* wpst-github-only:end */ ?>
 		</div>
 	</aside>
 
@@ -274,7 +280,9 @@ $nav_sections = array(
 				<div class="wpst-module-grid">
 					<?php
 					$module_cards = array(
+						/* wpst-github-only:start */
 						'code_snippets'       => array( 'title' => '代码片段', 'icon' => 'code', 'tab' => 'snippets', 'desc' => '管理 PHP / HTML / CSS / JS 片段，兼容 Code Snippets 数据表与 REST API，内置安全模式。' ),
+						/* wpst-github-only:end */
 						'redirection'         => array( 'title' => '重定向与 404', 'icon' => 'redirect', 'tab' => 'redirection', 'desc' => '301/302 规则、正则匹配与 404 监控，兼容 Redirection 数据表与 REST API。' ),
 						'seo'                 => array( 'title' => '基础 SEO', 'icon' => 'search', 'tab' => 'seo', 'desc' => '标题、描述、robots、Canonical、社交 Meta 与站长验证，读写 Rank Math 原有数据。' ),
 						'last_modified'       => array( 'title' => '最后修改时间', 'icon' => 'file', 'tab' => 'content', 'desc' => '在文章中显示更新时间，兼容原版短代码与模板函数，并输出 dateModified。' ),
@@ -311,7 +319,7 @@ $nav_sections = array(
 
 		<div class="wpst-note">
 			<?php echo $wpst_icon( 'shield' ); // phpcs:ignore ?>
-			<span>数据安全：卸载本插件<strong>不会删除</strong> <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。兼容的 REST API 地址可在「设置与更新」中查看。</span>
+			<span>数据安全：卸载本插件<strong>不会删除</strong> <?php /* wpst-github-only:start */ ?><code>wp_snippets</code>、<?php /* wpst-github-only:end */ ?><code>wp_redirection_*</code> 数据表。兼容的 REST API 地址可在「设置与更新」中查看。</span>
 			<a href="<?php echo esc_url( $page_url( 'settings' ) ); ?>">查看详情</a>
 		</div>
 
@@ -341,7 +349,7 @@ $nav_sections = array(
 				<?php $wpst_toggle_row( 'update_email_on_failure', ! empty( $general_settings['update_email_on_failure'] ?? true ), '更新失败时仍然发送', '已关闭的类型若更新失败，照常发邮件提醒，方便及时处理。' ); ?>
 			</section>
 
-			<!-- WPST_GH_UPDATER_UI_START -->
+			<?php /* wpst-github-only:start */ ?>
 			<section class="wpst-card">
 				<div class="wpst-card-head">
 					<h2>GitHub 自动更新</h2>
@@ -358,15 +366,13 @@ $nav_sections = array(
 				</div>
 				<div class="wpst-row">
 					<div class="wpst-row-label"><strong>当前版本 v<?php echo esc_html( WPST_VERSION ); ?></strong><span id="wpst-gh-update-status">点击右侧按钮立即检查是否有新版本。</span></div>
-					<!-- WPST_GH_UPDATER_BTN_START -->
 					<div class="wpst-head-actions">
 						<button type="button" class="wpst-btn" id="wpst-check-gh-update"><?php echo $wpst_icon( 'refresh' ); // phpcs:ignore ?>检查新版本</button>
 						<button type="button" class="wpst-btn is-primary" id="wpst-run-gh-update" hidden>立即更新</button>
 					</div>
-					<!-- WPST_GH_UPDATER_BTN_END -->
 				</div>
 			</section>
-			<!-- WPST_GH_UPDATER_UI_END -->
+			<?php /* wpst-github-only:end */ ?>
 		</form>
 
 		<section class="wpst-card">
@@ -375,14 +381,17 @@ $nav_sections = array(
 				<p>停用原插件后，这些 REST API 地址与数据表由本插件无缝接管。</p>
 			</div>
 			<dl class="wpst-kv">
+				<?php /* wpst-github-only:start */ ?>
 				<?php if ( isset( $tabs['snippets'] ) ) : ?>
 				<div><dt>代码片段 REST API</dt><dd><code><?php echo esc_html( rest_url( 'code-snippets/v1/snippets' ) ); ?></code></dd></div>
 				<?php endif; ?>
+				<?php /* wpst-github-only:end */ ?>
 				<div><dt>重定向 REST API</dt><dd><code><?php echo esc_html( rest_url( 'redirection/v1/redirect' ) ); ?></code></dd></div>
-				<div><dt>卸载保护</dt><dd>卸载本插件时不会删除 <code>wp_snippets</code>、<code>wp_redirection_*</code> 数据表。</dd></div>
+				<div><dt>卸载保护</dt><dd>卸载本插件时不会删除 <?php /* wpst-github-only:start */ ?><code>wp_snippets</code>、<?php /* wpst-github-only:end */ ?><code>wp_redirection_*</code> 数据表。</dd></div>
 			</dl>
 		</section>
 
+	<?php /* wpst-github-only:start */ ?>
 	<?php elseif ( 'snippets' === $active_tab ) : ?>
 
 		<header class="wpst-page-head">
@@ -500,6 +509,7 @@ $nav_sections = array(
 			</div>
 		</div>
 
+	<?php /* wpst-github-only:end */ ?>
 	<?php elseif ( 'redirection' === $active_tab ) : ?>
 
 		<header class="wpst-page-head">
@@ -651,7 +661,7 @@ $nav_sections = array(
 				<?php $wpst_toggle_row( 'enabled', ! empty( $last_mod_settings['enabled'] ), '启用最后修改时间' ); ?>
 				<div data-wpst-depends="enabled">
 					<div class="wpst-row">
-						<div class="wpst-row-label"><label for="wpst-lm-pos">显示位置</label><span>选「仅手动」时用短代码 <code>[lmt-post-modified-info]</code> 或模板函数输出。</span></div>
+						<div class="wpst-row-label"><label for="wpst-lm-pos">显示位置</label><span>选「仅手动」时用短代码 <code>[wpst-post-modified-info]</code><?php /* wpst-github-only:start */ ?>（或原版的 <code>[lmt-post-modified-info]</code>、模板函数）<?php /* wpst-github-only:end */ ?>输出。</span></div>
 						<select id="wpst-lm-pos" name="position" class="wpst-input">
 							<option value="before_content" <?php selected( $last_mod_settings['position'] ?? '', 'before_content' ); ?>>正文之前</option>
 							<option value="after_content" <?php selected( $last_mod_settings['position'] ?? '', 'after_content' ); ?>>正文之后</option>
@@ -1809,7 +1819,7 @@ $nav_sections = array(
 				<section class="wpst-card">
 					<div class="wpst-card-head">
 						<h2>本地 SEO</h2>
-						<p>网站代表的组织或个人，用于首页结构化数据和 <code>[rank_math_contact_info]</code> 联系信息。</p>
+						<p>网站代表的组织或个人，用于首页结构化数据和 <code>[wpst_contact_info]</code> 联系信息。</p>
 					</div>
 					<div class="wpst-row">
 						<div class="wpst-row-label"><label for="wpst-seo-ltype">网站代表</label></div>
@@ -1894,7 +1904,7 @@ $nav_sections = array(
 								<textarea id="wpst-seo-phones" name="local_phones" rows="4" class="wpst-textarea is-code" placeholder="customer support | +86 21 1234 5678"><?php echo esc_textarea( (string) $seo_settings['local_phones'] ); ?></textarea>
 							</div>
 						</div>
-						<p class="wpst-log">商家类型不是 Organization 时会输出营业时间、价格区间和坐标。营业时间也可写成 <code>Monday-Sunday 00:00-23:59</code>。在页面里插入 <code>[rank_math_contact_info]</code> 显示联系信息，可用 show="name,address,hours,phone,email,social"。</p>
+						<p class="wpst-log">商家类型不是 Organization 时会输出营业时间、价格区间和坐标。营业时间也可写成 <code>Monday-Sunday 00:00-23:59</code>。在页面里插入 <code>[wpst_contact_info]</code><?php /* wpst-github-only:start */ ?>（或 <code>[rank_math_contact_info]</code>）<?php /* wpst-github-only:end */ ?> 显示联系信息，可用 show="name,address,hours,phone,email,social"。</p>
 					</div>
 					<div class="wpst-card-body is-divided">
 						<h3 class="wpst-subhead">客服联系点</h3>
@@ -1976,7 +1986,7 @@ $nav_sections = array(
 				<section class="wpst-card">
 					<div class="wpst-card-head">
 						<h2>面包屑</h2>
-						<p>主题里的 <code>rank_math_the_breadcrumbs()</code>、短代码 <code>[rank_math_breadcrumb]</code> 和 <code>[wpst_breadcrumb]</code> 都会输出，HTML 结构与 Rank Math 相同，原来的样式照样生效。</p>
+						<p>短代码 <code>[wpst_breadcrumb]</code><?php /* wpst-github-only:start */ ?>、主题里的 <code>rank_math_the_breadcrumbs()</code> 和短代码 <code>[rank_math_breadcrumb]</code><?php /* wpst-github-only:end */ ?> 都会输出面包屑，HTML 结构与 Rank Math 相同，原来的样式照样生效。</p>
 					</div>
 					<?php $wpst_toggle_row( 'breadcrumbs', ! empty( $seo_settings['breadcrumbs'] ), '启用面包屑' ); ?>
 					<div data-wpst-depends="breadcrumbs" class="wpst-sub">

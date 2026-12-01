@@ -86,7 +86,7 @@ class WPST_WP_Config {
 		if ( preg_match( self::DEFINE_REGEX, $orig ) ) {
 			// An existing define (e.g. false) — flip that exact line instead of adding a duplicate.
 			$new = (string) preg_replace( self::DEFINE_REGEX, $line, $orig, 1 );
-		} elseif ( defined( 'WP_CACHE' ) && '' === $abspath ) {
+		} elseif ( defined( 'WP_CACHE' ) && '' === $abspath && self::defined_outside_core() ) {
 			// Defined somewhere else (host config, an included file); a second define would emit a warning.
 			return self::result( false, false, $path, __( 'WP_CACHE 已在 wp-config.php 之外被定义为关闭，请联系主机商或手动修改。', 'wp-super-toolkit' ) );
 		} elseif ( preg_match( '/^.*That\'s all, stop editing.*$/mi', $orig, $m, PREG_OFFSET_CAPTURE ) ) {
@@ -109,6 +109,35 @@ class WPST_WP_Config {
 			return self::result( false, false, $path, __( '写入 wp-config.php 失败，已保持原文件不变。', 'wp-super-toolkit' ) );
 		}
 		return self::result( true, true, $path, __( '已自动在 wp-config.php 中开启 WP_CACHE。', 'wp-super-toolkit' ) );
+	}
+
+	/**
+	 * Whether WP_CACHE was defined by a file other than WordPress's own defaults (a host's
+	 * auto_prepend file, an included config ...). WordPress defines it as false in
+	 * wp_initial_constants() when nothing else did, which must not block adding it to wp-config.php.
+	 *
+	 * @return bool
+	 */
+	private static function defined_outside_core(): bool {
+		$skip = array_filter(
+			array(
+				defined( 'ABSPATH' ) && defined( 'WPINC' ) ? wp_normalize_path( ABSPATH . WPINC . '/' ) : '',
+				defined( 'ABSPATH' ) ? wp_normalize_path( ABSPATH . 'wp-admin/' ) : '',
+				defined( 'WP_CONTENT_DIR' ) ? wp_normalize_path( WP_CONTENT_DIR . '/' ) : '',
+			)
+		);
+		foreach ( get_included_files() as $file ) {
+			$file = wp_normalize_path( $file );
+			foreach ( $skip as $dir ) {
+				if ( str_starts_with( $file, $dir ) ) {
+					continue 2;
+				}
+			}
+			if ( is_readable( $file ) && filesize( $file ) < 1048576 && preg_match( '/define\s*\(\s*[\'"]WP_CACHE[\'"]/i', (string) file_get_contents( $file ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

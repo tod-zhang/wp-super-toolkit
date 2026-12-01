@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
 class WPST_Redirection_Engine {
 
 	/**
@@ -64,8 +68,8 @@ class WPST_Redirection_Engine {
 			return null;
 		}
 
-		$req_path  = (string) ( parse_url( $request_uri, PHP_URL_PATH ) ?? '/' );
-		$req_query = (string) ( parse_url( $request_uri, PHP_URL_QUERY ) ?? '' );
+		$req_path  = (string) ( wp_parse_url( $request_uri, PHP_URL_PATH ) ?? '/' );
+		$req_query = (string) ( wp_parse_url( $request_uri, PHP_URL_QUERY ) ?? '' );
 		$dec_path  = rawurldecode( $req_path );
 
 		foreach ( $candidates as $row ) {
@@ -93,8 +97,8 @@ class WPST_Redirection_Engine {
 					}
 				}
 			} else {
-				$rule_path  = (string) ( parse_url( $item['url'], PHP_URL_PATH ) ?? '/' );
-				$rule_query = (string) ( parse_url( $item['url'], PHP_URL_QUERY ) ?? '' );
+				$rule_path  = (string) ( wp_parse_url( $item['url'], PHP_URL_PATH ) ?? '/' );
+				$rule_query = (string) ( wp_parse_url( $item['url'], PHP_URL_QUERY ) ?? '' );
 
 				$cmp_req_path  = $flag_case ? strtolower( $dec_path ) : $dec_path;
 				$cmp_rule_path = $flag_case ? strtolower( rawurldecode( $rule_path ) ) : rawurldecode( $rule_path );
@@ -134,10 +138,10 @@ class WPST_Redirection_Engine {
 
 			// Loop protection for URL redirects.
 			if ( 'url' === $item['action_type'] && is_string( $target ) ) {
-				$target_path  = (string) ( parse_url( $target, PHP_URL_PATH ) ?? '' );
-				$target_query = (string) ( parse_url( $target, PHP_URL_QUERY ) ?? '' );
-				$target_host  = parse_url( $target, PHP_URL_HOST );
-				$curr_host    = (string) ( $context['host'] ?? ( $_SERVER['HTTP_HOST'] ?? '' ) );
+				$target_path  = (string) ( wp_parse_url( $target, PHP_URL_PATH ) ?? '' );
+				$target_query = (string) ( wp_parse_url( $target, PHP_URL_QUERY ) ?? '' );
+				$target_host  = wp_parse_url( $target, PHP_URL_HOST );
+				$curr_host    = (string) ( $context['host'] ?? WPST_Request::host() );
 				if ( ( empty( $target_host ) || $target_host === $curr_host )
 					&& rtrim( strtolower( $target_path ), '/' ) === rtrim( strtolower( $req_path ), '/' )
 					&& $target_query === $req_query
@@ -180,21 +184,21 @@ class WPST_Redirection_Engine {
 				break;
 
 			case 'referrer':
-				$ref    = (string) ( $context['referrer'] ?? ( $_SERVER['HTTP_REFERER'] ?? '' ) );
+				$ref    = (string) ( $context['referrer'] ?? WPST_Request::referrer() );
 				$needle = (string) ( $action_data['referrer'] ?? '' );
 				$is_hit = '' !== $needle && stripos( $ref, $needle ) !== false;
 				$target = $is_hit ? (string) ( $action_data['url_from'] ?? '' ) : (string) ( $action_data['url_notfrom'] ?? '' );
 				break;
 
 			case 'agent':
-				$agent  = (string) ( $context['agent'] ?? ( $_SERVER['HTTP_USER_AGENT'] ?? '' ) );
+				$agent  = (string) ( $context['agent'] ?? WPST_Request::user_agent() );
 				$needle = (string) ( $action_data['agent'] ?? '' );
 				$is_hit = '' !== $needle && stripos( $agent, $needle ) !== false;
 				$target = $is_hit ? (string) ( $action_data['url_from'] ?? '' ) : (string) ( $action_data['url_notfrom'] ?? '' );
 				break;
 
 			case 'cookie':
-				$cookies = is_array( $context['cookies'] ?? null ) ? $context['cookies'] : $_COOKIE;
+				$cookies = is_array( $context['cookies'] ?? null ) ? $context['cookies'] : WPST_Request::cookies();
 				$name    = (string) ( $action_data['name'] ?? '' );
 				$val     = (string) ( $action_data['value'] ?? '' );
 				$is_hit  = '' !== $name && isset( $cookies[ $name ] ) && ( '' === $val || (string) $cookies[ $name ] === $val );
@@ -255,7 +259,7 @@ class WPST_Redirection_Engine {
 			return;
 		}
 
-		$request_uri = (string) ( $_SERVER['REQUEST_URI'] ?? '' );
+		$request_uri = WPST_Request::uri( '' );
 		if ( '' === $request_uri || str_starts_with( $request_uri, '/wp-json/' ) || str_starts_with( $request_uri, '/wp-admin' ) ) {
 			return;
 		}
@@ -299,7 +303,7 @@ class WPST_Redirection_Engine {
 
 		if ( 'url' === $action && '' !== $target ) {
 			if ( function_exists( 'wp_redirect' ) ) {
-				wp_redirect( $target, $code > 0 ? $code : 301, 'WP Super Toolkit' );
+				wp_redirect( $target, $code > 0 ? $code : 301, 'WP Super Toolkit' ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- redirect rules configured by an administrator may point to other sites.
 			} else {
 				header( 'Location: ' . $target, true, $code > 0 ? $code : 301 );
 			}
@@ -326,12 +330,12 @@ class WPST_Redirection_Engine {
 			$this->db->add_log(
 				array(
 					'url'            => $request_uri,
-					'domain'         => (string) ( $_SERVER['HTTP_HOST'] ?? '' ),
-					'sent_to'        => (string) ( $match['target'] ?? '' ),
-					'agent'          => (string) ( $_SERVER['HTTP_USER_AGENT'] ?? '' ),
-					'referrer'       => (string) ( $_SERVER['HTTP_REFERER'] ?? '' ),
+					'domain'         => WPST_Request::host(),
+					'sent_to'        => esc_url_raw( (string) ( $match['target'] ?? '' ) ),
+					'agent'          => WPST_Request::user_agent(),
+					'referrer'       => WPST_Request::referrer(),
 					'http_code'      => (int) $match['action_code'],
-					'request_method' => (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ),
+					'request_method' => WPST_Request::method(),
 					'redirection_id' => (int) $item['id'],
 					'group_id'       => (int) $item['group_id'],
 					'ip'             => $this->get_client_ip( 2 === (int) ( $options['ip_logging'] ?? 1 ) ),
@@ -355,7 +359,7 @@ class WPST_Redirection_Engine {
 			return;
 		}
 
-		$this->log_404_request( (string) ( $_SERVER['REQUEST_URI'] ?? '/' ) );
+		$this->log_404_request( WPST_Request::uri() );
 	}
 
 	/**
@@ -371,10 +375,10 @@ class WPST_Redirection_Engine {
 		$this->db->add_404(
 			array(
 				'url'            => $request_uri,
-				'domain'         => (string) ( $_SERVER['HTTP_HOST'] ?? '' ),
-				'agent'          => (string) ( $_SERVER['HTTP_USER_AGENT'] ?? '' ),
-				'referrer'       => (string) ( $_SERVER['HTTP_REFERER'] ?? '' ),
-				'request_method' => (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ),
+				'domain'         => WPST_Request::host(),
+				'agent'          => WPST_Request::user_agent(),
+				'referrer'       => WPST_Request::referrer(),
+				'request_method' => WPST_Request::method(),
 				'ip'             => 0 === $ip_mode ? '' : $this->get_client_ip( 2 === $ip_mode ),
 			)
 		);
@@ -410,7 +414,7 @@ class WPST_Redirection_Engine {
 
 		$old_path = '/' . trim( (string) $post_before->post_name, '/' ) . '/';
 		$new_url  = function_exists( 'get_permalink' ) ? (string) get_permalink( $post_id ) : '/' . trim( (string) $post_after->post_name, '/' ) . '/';
-		$new_path = (string) ( parse_url( $new_url, PHP_URL_PATH ) ?? $new_url );
+		$new_path = (string) ( wp_parse_url( $new_url, PHP_URL_PATH ) ?? $new_url );
 
 		if ( $old_path === $new_path ) {
 			return;
@@ -424,7 +428,7 @@ class WPST_Redirection_Engine {
 				'action_code' => 301,
 				'match_type'  => 'url',
 				'group_id'    => $group,
-				'title'       => sprintf( __( '自动监控别名变更：%s', 'wp-super-toolkit' ), $post_after->post_title ),
+				'title'       => sprintf( /* translators: %s: value shown in the message. */ __( '自动监控别名变更：%s', 'wp-super-toolkit' ), $post_after->post_title ),
 			)
 		);
 	}
@@ -460,12 +464,11 @@ class WPST_Redirection_Engine {
 	 * @return string
 	 */
 	private function get_client_ip( bool $anonymize = false ): string {
-		$ip = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
-		if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) {
-			$ip = (string) $_SERVER['HTTP_CF_CONNECTING_IP'];
-		} elseif ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-			$parts = explode( ',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'] );
-			$ip    = trim( $parts[0] );
+		$ip = WPST_Request::ip( 'REMOTE_ADDR' );
+		if ( '' !== WPST_Request::ip( 'HTTP_CF_CONNECTING_IP' ) ) {
+			$ip = WPST_Request::ip( 'HTTP_CF_CONNECTING_IP' );
+		} elseif ( '' !== WPST_Request::ip( 'HTTP_X_FORWARDED_FOR' ) ) {
+			$ip = WPST_Request::ip( 'HTTP_X_FORWARDED_FOR' );
 		}
 
 		if ( $anonymize && '' !== $ip ) {

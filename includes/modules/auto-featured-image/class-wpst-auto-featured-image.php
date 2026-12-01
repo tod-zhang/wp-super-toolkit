@@ -13,6 +13,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
 class WPST_Auto_Featured_Image {
 
 	/**
@@ -173,6 +177,10 @@ class WPST_Auto_Featured_Image {
 	 * @return array{id: int, url: string}
 	 */
 	public function extract_first_image_from_post( $post ): array {
+		// The content of a password-protected post stays private.
+		if ( '' !== (string) ( $post->post_password ?? '' ) ) {
+			return array( 'id' => 0, 'url' => '' );
+		}
 		$content = (string) ( $post->post_content ?? '' );
 
 		// 1. Gutenberg blocks.
@@ -386,7 +394,7 @@ class WPST_Auto_Featured_Image {
 	private function sideload_external_image( string $url, int $post_id ): int {
 		$settings     = $this->get_settings();
 		$skip_domains = array_filter( array_map( 'trim', preg_split( '/[\r\n,]+/', (string) ( $settings['skip_domains'] ?? '' ) ) ?: array() ) );
-		$host         = strtolower( (string) ( parse_url( $url, PHP_URL_HOST ) ?? '' ) );
+		$host         = strtolower( (string) ( wp_parse_url( $url, PHP_URL_HOST ) ?? '' ) );
 
 		foreach ( $skip_domains as $blocked ) {
 			if ( '' !== $blocked && str_contains( $host, strtolower( $blocked ) ) ) {
@@ -413,11 +421,11 @@ class WPST_Auto_Featured_Image {
 		$min_h = max( 1, (int) ( $settings['min_height'] ?? 120 ) );
 
 		if ( ! is_array( $info ) || (int) $info[0] < $min_w || (int) $info[1] < $min_h ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return 0;
 		}
 
-		$filename = basename( (string) ( parse_url( $url, PHP_URL_PATH ) ?? 'featured.jpg' ) );
+		$filename = basename( (string) ( wp_parse_url( $url, PHP_URL_PATH ) ?? 'featured.jpg' ) );
 		if ( ! preg_match( '/\.(jpe?g|png|gif|webp|avif)$/i', $filename ) ) {
 			$ext      = image_type_to_extension( (int) $info[2], true ) ?: '.jpg';
 			$filename = 'featured-' . $post_id . $ext;
@@ -430,7 +438,7 @@ class WPST_Auto_Featured_Image {
 
 		$att_id = media_handle_sideload( $file_array, $post_id );
 		if ( is_wp_error( $att_id ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return 0;
 		}
 

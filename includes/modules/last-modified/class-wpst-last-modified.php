@@ -64,10 +64,14 @@ class WPST_Last_Modified {
 	public function init(): void {
 		self::$instance = $this;
 
-		// Compatible shortcodes.
+		add_shortcode( 'wpst-post-modified-info', array( $this, 'shortcode_post_modified' ) );
+		add_shortcode( 'wpst-site-modified-info', array( $this, 'shortcode_site_modified' ) );
+		/* wpst-github-only:start */
+		// Shortcodes of WP Last Modified Info, so existing posts keep working after switching.
 		add_shortcode( 'lmt-post-modified-info', array( $this, 'shortcode_post_modified' ) );
 		add_shortcode( 'lmt-page-modified-info', array( $this, 'shortcode_post_modified' ) );
 		add_shortcode( 'lmt-site-modified-info', array( $this, 'shortcode_site_modified' ) );
+		/* wpst-github-only:end */
 
 		$settings = $this->get_settings();
 		if ( empty( $settings['enabled'] ) ) {
@@ -157,9 +161,15 @@ class WPST_Last_Modified {
 	 * @return string
 	 */
 	public static function default_template(): string {
-		return self::is_chinese_locale()
-			? self::LEGACY_TEMPLATE
-			: __( 'Last updated on %post_modified% by %author_name%', 'wp-super-toolkit' );
+		if ( self::is_chinese_locale() ) {
+			return self::LEGACY_TEMPLATE;
+		}
+		// Translations may only be loaded once the theme is set up (the module boots earlier).
+		if ( ! function_exists( 'did_action' ) || ( ! did_action( 'after_setup_theme' ) && ! doing_action( 'after_setup_theme' ) ) ) {
+			return 'Last updated on %post_modified% by %author_name%';
+		}
+		/* translators: %post_modified% and %author_name% are placeholders replaced with the date and the author. */
+		return __( 'Last updated on %post_modified% by %author_name%', 'wp-super-toolkit' );
 	}
 
 	/**
@@ -291,7 +301,7 @@ class WPST_Last_Modified {
 
 		if ( 'human' === $settings['time_format_mode'] && function_exists( 'human_time_diff' ) && $mod_ts ) {
 			$now          = function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : time();
-			$modified_str = sprintf( self::is_chinese_locale() ? '%s前' : __( '%s ago', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
+			$modified_str = sprintf( self::is_chinese_locale() ? '%s前' : /* translators: %s: value shown in the message. */ __( '%s ago', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
 		} else {
 			$modified_str = $mod_ts ? date_i18n( $date_fmt, $mod_ts ) : (string) $post->post_modified;
 		}
@@ -588,9 +598,15 @@ class WPST_Last_Modified {
 			'url'           => function_exists( 'get_permalink' ) ? (string) get_permalink( $post ) : '',
 		);
 
-		$html = "\n<script type=\"application/ld+json\" class=\"wpst-last-modified-schema\">" . wp_json_encode( $schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "</script>\n";
-		echo $html;
-		return $html;
+		// Default slash escaping plus hex-escaped <, >, & keep a "</script>" in a post title from
+		// ever closing the tag; WordPress builds the tag itself.
+		$json  = (string) wp_json_encode( $schema, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP );
+		$attrs = array(
+			'type'  => 'application/ld+json',
+			'class' => 'wpst-last-modified-schema',
+		);
+		wp_print_inline_script_tag( $json, $attrs );
+		return wp_get_inline_script_tag( $json, $attrs );
 	}
 
 	/**
@@ -623,7 +639,7 @@ class WPST_Last_Modified {
 		$editor    = $editor_id > 0 && function_exists( 'get_the_author_meta' ) ? (string) get_the_author_meta( 'display_name', $editor_id ) : '';
 		echo esc_html( (string) $post->post_modified );
 		if ( '' !== $editor ) {
-			echo '<br><small style="color:#646970;">' . esc_html( sprintf( __( '编辑者：%s', 'wp-super-toolkit' ), $editor ) ) . '</small>';
+			echo '<br><small style="color:#646970;">' . esc_html( sprintf( /* translators: %s: value shown in the message. */ __( '编辑者：%s', 'wp-super-toolkit' ), $editor ) ) . '</small>';
 		}
 	}
 

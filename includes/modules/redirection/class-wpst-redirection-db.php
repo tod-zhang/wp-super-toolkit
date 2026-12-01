@@ -13,6 +13,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
 class WPST_Redirection_DB {
 
 	/**
@@ -74,7 +78,7 @@ class WPST_Redirection_DB {
 			return 'regex';
 		}
 
-		$path = parse_url( $url, PHP_URL_PATH );
+		$path = wp_parse_url( $url, PHP_URL_PATH );
 		if ( ! is_string( $path ) || '' === $path ) {
 			$path = $url;
 		}
@@ -182,7 +186,7 @@ class WPST_Redirection_DB {
 		if ( 'url' === $match_type && in_array( $action_type, array( 'url', 'pass' ), true ) && isset( $input['url'] ) && 1 === count( $input ) ) {
 			return (string) $input['url'];
 		}
-		return function_exists( 'maybe_serialize' ) ? (string) maybe_serialize( $input ) : serialize( $input );
+		return function_exists( 'maybe_serialize' ) ? (string) maybe_serialize( $input ) : serialize( $input ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- fallback for maybe_serialize(); same storage format as the Redirection plugin.
 	}
 
 	/**

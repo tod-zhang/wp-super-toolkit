@@ -77,11 +77,8 @@ class WPST_Local_Analytics {
 		if ( null === $cfg ) {
 			return;
 		}
-		if ( 'footer' === $cfg['position'] ) {
-			add_action( 'wp_footer', array( $this, 'print_tracking_code' ), 20 );
-		} else {
-			add_action( 'wp_head', array( $this, 'print_tracking_code' ), 5 );
-		}
+		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_tracking' ) );
+		add_filter( 'script_loader_tag', array( $this, 'filter_script_tag' ), 10, 2 );
 		if ( 'gtag' === $cfg['type'] ) {
 			add_action( 'init', array( $this, 'ensure_schedule' ) );
 		}
@@ -180,36 +177,105 @@ class WPST_Local_Analytics {
 	 * ------------------------------------------------------------------ */
 
 	/**
-	 * Echo the tracking code (wp_head / wp_footer).
+	 * Enqueue the tracking script (header or footer, as configured) with the WordPress script API.
 	 *
 	 * @return void
 	 */
-	public function print_tracking_code(): void {
-		echo $this->tracking_code(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+	public function enqueue_tracking(): void {
+		$parts = $this->tracking_parts();
+		if ( null === $parts ) {
+			return;
+		}
+		wp_enqueue_script( 'wpst-analytics', $parts['src'], array(), null, $parts['footer'] ); // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- the URL already carries its own version.
+		if ( '' !== $parts['inline'] ) {
+			// "before": gtag()'s queue must exist first, and an "after" script would make WordPress drop async.
+			wp_add_inline_script( 'wpst-analytics', $parts['inline'], 'before' );
+		}
 	}
 
 	/**
-	 * Tracking code for the current visitor ('' when nothing should be printed).
+	 * Add async and the data attributes to the enqueued tracking script tag.
+	 *
+	 * @param string $tag    Script tag HTML.
+	 * @param string $handle Script handle.
+	 * @return string
+	 */
+	public function filter_script_tag( $tag, $handle ): string {
+		$tag = (string) $tag;
+		if ( 'wpst-analytics' !== $handle ) {
+			return $tag;
+		}
+		$parts = $this->tracking_parts();
+		if ( null === $parts ) {
+			return $tag;
+		}
+		$extra = '';
+		foreach ( $parts['attrs'] as $name => $value ) {
+			if ( 'id' === $name || false !== stripos( $tag, ' ' . $name ) ) {
+				continue;
+			}
+			$extra .= true === $value ? ' ' . $name : ' ' . $name . '="' . esc_attr( (string) $value ) . '"';
+		}
+		return (string) preg_replace( '#<script\b(?=[^>]*\bsrc=)#i', '<script' . $extra, $tag, 1 );
+	}
+
+	/**
+	 * Tracking code for the current visitor as HTML, built with WordPress's script tag
+	 * functions ('' when nothing should be loaded). The page itself gets it via enqueue_tracking().
 	 *
 	 * @return string
 	 */
 	public function tracking_code(): string {
+		$parts = $this->tracking_parts();
+		if ( null === $parts ) {
+			return '';
+		}
+		$html = '';
+		if ( '' !== $parts['inline'] ) {
+			$html .= wp_get_inline_script_tag( $parts['inline'], array( 'id' => 'wpst-analytics-config' ) );
+		}
+		$src = $parts['src'];
+		if ( 'minimal' === $parts['type'] ) {
+			$src .= '?ver=' . rawurlencode( defined( 'WPST_VERSION' ) ? WPST_VERSION : '1' );
+		}
+		$attrs = array_merge( array( 'id' => 'wpst-analytics' ), array_diff_key( $parts['attrs'], array( 'id' => 1 ) ) );
+		$attrs = array_merge( array_slice( $attrs, 0, 1, true ), array( 'src' => $src ), array_slice( $attrs, 1, null, true ) );
+		return $html . wp_get_script_tag( $attrs );
+	}
+
+	/**
+	 * What to load for the current visitor, or null when nothing should be loaded.
+	 *
+	 * @return array{type: string, src: string, attrs: array<string, string|bool>, inline: string, footer: bool}|null
+	 */
+	public function tracking_parts(): ?array {
 		$cfg = $this->config();
 		if ( null === $cfg ) {
-			return '';
+			return null;
 		}
 		if ( ! $cfg['track_admins'] && function_exists( 'is_user_logged_in' ) && is_user_logged_in() && function_exists( 'current_user_can' ) && current_user_can( 'manage_options' ) ) {
-			return '';
+			return null;
 		}
 		if ( function_exists( 'is_customize_preview' ) && is_customize_preview() ) {
-			return '';
+			return null;
 		}
-		$id = $cfg['id'];
+		$id     = $cfg['id'];
+		$footer = 'footer' === $cfg['position'];
 
 		if ( 'minimal' === $cfg['type'] ) {
 			// Tiny and async: kept out of Delay JS so visitors who leave without interacting are counted.
-			return "\n<!-- WP Super Toolkit: Google Analytics (local, minimal) -->\n"
-				. '<script id="wpst-analytics" data-wpst-no-delay="1" async src="' . esc_url( $this->minimal_url() ) . '" data-ga-id="' . esc_attr( $id ) . '"></script>' . "\n";
+			return array(
+				'type'   => 'minimal',
+				'src'    => $this->minimal_base_url(),
+				'attrs'  => array(
+					'id'                 => 'wpst-analytics',
+					'data-wpst-no-delay' => '1',
+					'async'              => true,
+					'data-ga-id'         => $id,
+				),
+				'inline' => '',
+				'footer' => $footer,
+			);
 		}
 
 		$src = $this->local_script_url( $id );
@@ -217,10 +283,26 @@ class WPST_Local_Analytics {
 			$src = self::REMOTE_BASE . rawurlencode( $id );
 			$this->maybe_schedule_download();
 		}
-		$js_id = wp_json_encode( $id );
-		return "\n<!-- WP Super Toolkit: Google Analytics (" . ( str_starts_with( $src, self::REMOTE_BASE ) ? 'Google fallback' : 'local' ) . ") -->\n"
-			. '<script id="wpst-analytics" async src="' . esc_url( $src ) . '"></script>' . "\n"
-			. '<script id="wpst-analytics-config">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config",' . $js_id . ');</script>' . "\n";
+		return array(
+			'type'   => 'gtag',
+			'src'    => $src,
+			'attrs'  => array(
+				'id'    => 'wpst-analytics',
+				'async' => true,
+			),
+			'inline' => 'window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config",' . wp_json_encode( $id ) . ');',
+			'footer' => $footer,
+		);
+	}
+
+	/**
+	 * URL of the bundled minimal GA4 script, without a version query.
+	 *
+	 * @return string
+	 */
+	public function minimal_base_url(): string {
+		$base = defined( 'WPST_PLUGIN_URL' ) ? WPST_PLUGIN_URL : '';
+		return $base . 'includes/modules/performance/assets/wpst-ga4-minimal.min.js';
 	}
 
 	/**
@@ -408,7 +490,7 @@ class WPST_Local_Analytics {
 		$keep = $this->local_script_path( $keep_id );
 		foreach ( glob( $this->base_dir() . '/gtag-*.js' ) ?: array() as $f ) {
 			if ( $f !== $keep ) {
-				@unlink( $f );
+				wp_delete_file( $f );
 			}
 		}
 	}
@@ -421,7 +503,7 @@ class WPST_Local_Analytics {
 	public function clear(): int {
 		$n = 0;
 		foreach ( glob( $this->base_dir() . '/gtag-*' ) ?: array() as $f ) {
-			if ( is_file( $f ) && @unlink( $f ) ) {
+			if ( is_file( $f ) && ( wp_delete_file( $f ) || ! file_exists( $f ) ) ) {
 				++$n;
 			}
 		}
@@ -493,7 +575,7 @@ class WPST_Local_Analytics {
 			return false;
 		}
 		if ( ! @rename( $tmp, $path ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return false;
 		}
 		return true;

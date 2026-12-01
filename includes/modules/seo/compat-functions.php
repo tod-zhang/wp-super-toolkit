@@ -33,16 +33,3 @@ if ( ! function_exists( 'rank_math_the_breadcrumbs' ) ) {
 		echo rank_math_get_breadcrumbs( $args ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in to_html().
 	}
 }
-
-if ( ! function_exists( 'wpst_current_url' ) ) {
-	/**
-	 * Current request URL (home host + request path).
-	 *
-	 * @return string
-	 */
-	function wpst_current_url(): string {
-		$path = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) . '://' . (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
-		return esc_url_raw( $home . ( '' !== $path ? $path : '/' ) );
-	}
-}

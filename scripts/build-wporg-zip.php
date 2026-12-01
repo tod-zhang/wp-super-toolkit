@@ -1,16 +1,24 @@
 <?php
 /**
- * Build a WordPress.org Plugin Directory compliant 5-in-1 Store Edition ZIP
- * (`dist/xiaxia-site-toolkit.zip`) from the WP Super Toolkit codebase.
+ * Build the WordPress.org edition (`dist/xiaxia-site-toolkit.zip`) from this codebase.
  *
- * Key WordPress.org compliance steps applied ONLY inside the generated Store ZIP
- * (never modifying the full 6-in-1 GitHub source files):
- * 1. Trademark-safe name & slug: `Xiaxia Site Toolkit` / `xiaxia-site-toolkit` (author `xiaxiaseo`)
- * 2. Completely excludes the `code-snippets` arbitrary PHP/JS execution module (zero `eval()`)
- * 3. Excludes third-party compat classes (`Red_Item`)
- * 4. Uses own REST namespace (`xiaxia-toolkit/v1`) and cleans competitor brand names
- * 5. Includes full WordPress.org `readme.txt` with `== External Services ==` disclosure
- * 6. Runs `php -l` syntax check + `eval(` zero-occurrence audit across every packaged PHP file
+ * The GitHub edition (WP Super Toolkit) and the WordPress.org edition (Xiaxia Site Toolkit) share
+ * one source tree. Everything that must not ship on WordPress.org sits between
+ * wpst-github-only markers and is cut out here:
+ *
+ *     /* wpst-github-only:start *\/ ... /* wpst-github-only:end *\/              (PHP, JS)
+ *     <?php /* wpst-github-only:start *\/ ?> ... <?php /* wpst-github-only:end *\/ ?>  (views)
+ *
+ * That covers the GitHub updater, the Code Snippets module, functions / classes / shortcodes that
+ * reuse other plugins' names (Red_Item, get_the_last_modified_info(), rank_math_the_breadcrumbs(),
+ * [lmt-*], [rank_math_*]) and load_plugin_textdomain().
+ *
+ * The WordPress.org edition is a separate product with its own installs, so it also gets its own
+ * prefix: WPST / wpst becomes XIAXSITO / xiaxsito everywhere (classes, functions, constants,
+ * options, meta keys, hooks, handles, CSS classes, file names), the text domain becomes the slug,
+ * and the REST namespaces and database tables get the prefix too.
+ *
+ * Usage: php scripts/build-wporg-zip.php [contributor] [tested-up-to]
  */
 
 declare(strict_types=1);
@@ -21,75 +29,188 @@ if ( false === $plugin_root ) {
 	exit( 1 );
 }
 
-$contributor  = $argv[1] ?? 'xiaxiaseo';
-$tested_up_to = $argv[2] ?? '7.1';
+$args         = array_values( array_filter( array_slice( $argv, 1 ), static fn( $a ) => ! str_starts_with( $a, '--' ) ) );
+$contributor  = $args[0] ?? 'xiaxiaseo';
+$tested_up_to = $args[1] ?? '6.9';
 $slug         = 'xiaxia-site-toolkit';
+$name         = 'Xiaxia Site Toolkit';
 $dist_dir     = $plugin_root . '/dist';
 @mkdir( $dist_dir, 0755, true );
 
-// Remove any earlier draft ZIP name.
-if ( file_exists( $dist_dir . '/omni-site-toolkit.zip' ) ) {
-	@unlink( $dist_dir . '/omni-site-toolkit.zip' );
+$main_src = (string) file_get_contents( $plugin_root . '/wp-super-toolkit.php' );
+if ( ! preg_match( '/^\s*\*\s*Version:\s*(\S+)/m', $main_src, $vm ) ) {
+	fwrite( STDERR, "Could not read the plugin version.\n" );
+	exit( 1 );
 }
+$version = $vm[1];
 
 $zip_path = $dist_dir . '/' . $slug . '.zip';
 if ( file_exists( $zip_path ) ) {
-	@unlink( $zip_path );
+	unlink( $zip_path );
+}
+
+/** Files and folders that are not part of the WordPress.org edition. */
+$excluded = array(
+	'includes/modules/code-snippets/',
+	'includes/class-wpst-github-updater.php',
+	'includes/modules/redirection/compat-classes.php',
+	'includes/modules/last-modified/compat-functions.php',
+	'includes/modules/seo/compat-functions.php',
+	'tests/',
+	'dist/',
+	'scripts/',
+	'vendor/',
+	'node_modules/',
+	'.git/',
+	'.github/',
+	'.gitignore',
+	'README.md',
+);
+
+/**
+ * Remove every wpst-github-only block.
+ *
+ * @param string $code Source.
+ * @return string
+ */
+function wporg_strip_github_only( string $code ): string {
+	$s = '/\* wpst-github-only:start \*/';
+	$e = '/\* wpst-github-only:end \*/';
+	$patterns = array(
+		// Whole lines: view blocks, then PHP / JS blocks.
+		'#(?m)^[ \t]*<\?php ' . $s . ' \?>[ \t]*\n.*?^[ \t]*<\?php ' . $e . ' \?>[ \t]*\n#s',
+		'#(?m)^[ \t]*' . $s . '[ \t]*\n.*?^[ \t]*' . $e . '[ \t]*\n#s',
+		// Inside a line.
+		'#<\?php ' . $s . ' \?>.*?<\?php ' . $e . ' \?>#s',
+		'#[ \t]*' . $s . '.*?' . $e . '#s',
+	);
+	foreach ( $patterns as $p ) {
+		$code = (string) preg_replace( $p, '', $code );
+	}
+	return $code;
+}
+
+/**
+ * Give the WordPress.org edition its own names.
+ *
+ * @param string $code Source.
+ * @param string $slug Plugin slug.
+ * @param string $name Plugin name.
+ * @return string
+ */
+function wporg_rename( string $code, string $slug, string $name ): string {
+	// Names borrowed from other plugins for drop-in compatibility get the prefix first.
+	$code = str_replace(
+		array( 'redirection/v1', 'rankmath/v1', "\$wpdb->prefix . 'redirection_", "'redirection_options'", '<code>wp_redirection_*</code>' ),
+		array( 'wpst/v1', 'wpst-seo/v1', "\$wpdb->prefix . 'wpst_redirection_", "'wpst_redirection_options'", '<code>wp_wpst_redirection_*</code>' ),
+		$code
+	);
+	return str_replace(
+		array( 'wp-super-toolkit', 'WP Super Toolkit', 'WP_Super_Toolkit', 'wp_super_toolkit', 'WPST', 'Wpst', 'wpst' ),
+		array( $slug, $name, 'Xiaxia_Site_Toolkit', 'xiaxia_site_toolkit', 'XIAXSITO', 'Xiaxsito', 'xiaxsito' ),
+		$code
+	);
 }
 
 $readme_txt = <<<README
-=== Xiaxia Site Toolkit ===
+=== {$name} ===
 Contributors: {$contributor}
-Tags: redirect, webp, cache, featured-image, last-modified
+Tags: redirect, cache, webp, seo, spam
 Requires at least: 6.2
 Tested up to: {$tested_up_to}
 Requires PHP: 8.0
-Stable tag: 1.0.0
+Stable tag: {$version}
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-All-in-one self-hosted toolkit: redirects & 404 monitor, last modified info, auto featured image, local WebP/AVIF & page cache.
+Self-hosted site toolkit: redirects and 404 log, basic SEO, last modified date, auto featured image, WebP/AVIF, page cache, anti-spam and security.
 
 == Description ==
 
-Xiaxia Site Toolkit consolidates five essential WordPress site management, media optimization, and performance caching modules into a single lightweight, self-hosted plugin with zero paid cloud API dependencies.
+{$name} bundles the everyday tools of a content site into one plugin. Every module can be switched off on its own, and all processing runs on your own server.
 
-= Included Modules =
+= Modules =
 
-1. **Redirection & 404 Monitor** — High-speed indexed path and regex redirection engine (`301`, `302`, `307`, `308`, `410`), query parameter handling (`exact`, `ignore`, `pass`), conditional matchers, automatic post/page slug-change monitoring, 404 error logging, and CSV/JSON/Apache/Nginx export.
-2. **Last Modified Info** — Automatically display post and page last modified dates before or after content, replace publish dates, freeze modified dates during minor edits, sortable admin column, and shortcodes (`[lmt-post-modified-info]`).
-3. **Auto Featured Image from First Image** — Automatically extracts and assigns the first image from Gutenberg blocks, classic HTML, galleries, or builder content as the featured image for posts and pages lacking a thumbnail, plus a bulk backfill tool.
-4. **Smart Local Image Optimizer (WebP & AVIF)** — Uses local PHP Imagick or GD to inspect image color complexity, alpha transparency, and texture entropy to apply adaptive compression per image while generating WebP and AVIF versions, complete with original backup, one-click restore, `<picture>` delivery, and Apache/Nginx rewrite rule snippets.
-5. **Performance & Static Page Cache Suite** — Static HTML and Gzip disk page caching (`advanced-cache.php`), sitemap preloading, hover link prefetching, HTML/CSS/JS minification, Defer and Delay JS execution, optional local Unused CSS filtering with safelist, LCP-aware native LazyLoad, YouTube thumbnail facade, missing image dimensions, Heartbeat control, CDN URL rewrite, and scheduled database cleanup.
+* **Redirects and 404 log**: 301/302/307/308/410 rules with exact or regular-expression matching, groups, hit counts, a 404 log, and import / export (CSV, JSON, Apache, Nginx).
+* **Basic SEO**: title and description templates, robots, canonical, Open Graph and Twitter tags, schema.org JSON-LD, breadcrumbs, an XML sitemap and site verification tags. Password-protected posts never expose their content in meta tags.
+* **Last modified date**: shows when a post was last updated (before or after the content, or with the `[xiaxsito-post-modified-info]` shortcode) and outputs `dateModified`.
+* **Auto featured image**: uses the first image of a post as its featured image when it has none, with a bulk tool for older posts.
+* **Image optimizer**: compresses uploads with the server's Imagick or GD, creates WebP and AVIF copies, keeps a private backup of the original and restores it in one click.
+* **Performance and page cache**: static page cache (`advanced-cache.php`), cache preloading from the sitemap, HTML/CSS/JS minification, deferred and delayed JavaScript, lazy loading, image dimensions, Heartbeat control, CDN rewriting and scheduled database cleanup.
+* **Anti-spam**: honeypot, minimum fill time, link limits, block lists and rate limits for comments, without an API key.
+* **Security**: hides the WordPress version, generic login errors, login attempt limits, security headers and author-enumeration blocking.
+
+= Compatibility with Rank Math data =
+
+The SEO module reads and writes the same post and term meta keys that Rank Math uses (`rank_math_title`, `rank_math_description`, `rank_math_robots` ...). A site that moves from Rank Math keeps every title and description it already has, and can move back the same way. The module switches itself off while Rank Math, Yoast SEO or another SEO plugin is active, so nothing is printed twice.
 
 == External Services ==
 
-This plugin runs almost entirely locally on your WordPress server. One optional, opt-in feature interacts with third-party services only when explicitly enabled by the site administrator:
+The plugin works without any external service. The features below contact a third party only after the site administrator turns them on.
 
-1. **YouTube Preview Facade (`https://i.ytimg.com/` and `https://www.youtube-nocookie.com/`)** — Only active when a post already contains a YouTube embed iframe and the YouTube preview optimization is enabled. Loads the video thumbnail from `i.ytimg.com` and loads the privacy-enhanced `youtube-nocookie.com` player only after a visitor clicks Play.
-   * Terms of Service: https://www.youtube.com/t/terms
-   * Privacy Policy: https://policies.google.com/privacy
+= Google Analytics (Performance > Analytics, off by default) =
+
+Adds the Google Analytics 4 tag for the Measurement ID you enter. Visitors' browsers send page views to Google. To serve the tag from your own domain, the plugin downloads `gtag.js` from `https://www.googletagmanager.com/` once a day; with the "minimal" script type, page views are sent to `https://www.google-analytics.com/g/collect`.
+
+* Terms of Service: https://marketingplatform.google.com/about/analytics/terms/us/
+* Privacy Policy: https://policies.google.com/privacy
+
+= Cloudflare cache purge (Performance > Cloudflare, off until you add an API token) =
+
+When posts change, the plugin asks the Cloudflare API (`https://api.cloudflare.com/`) to purge the changed URLs from your zone. It sends your zone ID, your API token and the URLs to purge.
+
+* Terms of Service: https://www.cloudflare.com/website-terms/
+* Privacy Policy: https://www.cloudflare.com/privacypolicy/
+
+= YouTube preview (Performance > YouTube facade) =
+
+Replaces YouTube embeds with a preview image loaded from `https://i.ytimg.com/`. The YouTube player (`https://www.youtube-nocookie.com/`) loads only after the visitor clicks Play.
+
+* Terms of Service: https://www.youtube.com/t/terms
+* Privacy Policy: https://policies.google.com/privacy
+
+= Self-hosted Google Fonts (Performance > Fonts, off by default) =
+
+Downloads the Google Fonts stylesheets and font files your theme already uses from `https://fonts.googleapis.com/` and `https://fonts.gstatic.com/` to your server, so visitors no longer contact Google for fonts.
+
+* Terms of Service: https://developers.google.com/terms
+* Privacy Policy: https://policies.google.com/privacy
+
+= Self-hosted external files and Gravatars (Performance > External assets, off by default) =
+
+Downloads CSS and JavaScript files that your pages already load from public CDNs (for example `cdnjs.cloudflare.com`, `cdn.jsdelivr.net`, `unpkg.com`) and avatar images from `https://gravatar.com/`, and serves local copies. Only the file URLs are requested; no visitor data is sent.
+
+* Gravatar Terms of Service: https://wordpress.com/tos/
+* Gravatar Privacy Policy: https://automattic.com/privacy/
+
+= External featured images (Content > Auto featured image, off by default) =
+
+When the first image of a post is hosted on another site, the plugin can download that image into the Media Library to use it as the featured image.
 
 == Installation ==
 
-1. Upload the `xiaxia-site-toolkit` folder to `/wp-content/plugins/` or upload `xiaxia-site-toolkit.zip` via **Plugins > Add New > Upload Plugin**.
-2. Activate the plugin through the **Plugins** screen in WordPress.
-3. Open **超级工具箱 (Xiaxia Site Toolkit)** in your WordPress dashboard to configure the five modules.
+1. Install the plugin from **Plugins > Add New**, or upload the `{$slug}` folder to `/wp-content/plugins/`.
+2. Activate it.
+3. Open **{$name}** in the admin menu and switch on the modules you need.
 
 == Frequently Asked Questions ==
 
-= Does image optimization require an external API key or paid account? =
+= Does the image optimizer need an API key? =
 
-No. All image compression and WebP/AVIF conversions run locally using your server's PHP Imagick or GD extension.
+No. Compression and WebP/AVIF conversion run on your server with PHP's Imagick or GD extension.
 
-= Will uninstalling remove my database tables? =
+= Does it replace another cache plugin's advanced-cache.php? =
 
-No. By default, uninstalling leaves your redirects and settings intact unless you explicitly opt in to cleaning plugin options.
+No. The page cache only writes or removes an `advanced-cache.php` that this plugin created. If another cache plugin owns that file, the page cache stays off and the settings page says so.
+
+= What is removed when I delete the plugin? =
+
+The page cache drop-in, cache files and scheduled tasks are removed. Settings and the redirect tables are kept unless you turn on "Clean up on uninstall" first.
 
 == Changelog ==
 
-= 1.0.0 =
-* Initial public release for the WordPress.org Plugin Directory featuring five integrated modules: Redirection & 404 Monitor, Last Modified Info, Auto Featured Image, Local Smart WebP/AVIF Image Optimizer, and Static Page Cache & Performance Suite.
+= {$version} =
+* WordPress.org release.
 README;
 
 $zip = new ZipArchive();
@@ -97,7 +218,6 @@ if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE 
 	fwrite( STDERR, "Failed to open {$zip_path}\n" );
 	exit( 1 );
 }
-
 $zip->addFromString( $slug . '/readme.txt', $readme_txt );
 
 $iter = new RecursiveIteratorIterator(
@@ -107,130 +227,37 @@ $iter = new RecursiveIteratorIterator(
 
 foreach ( $iter as $file ) {
 	/** @var SplFileInfo $file */
-	$abs = $file->getPathname();
-	$rel = substr( $abs, strlen( $plugin_root ) + 1 );
-
-	if (
-		str_starts_with( $rel, 'includes/modules/code-snippets/' ) ||
-		'includes/class-wpst-github-updater.php' === $rel ||
-		'includes/modules/redirection/compat-classes.php' === $rel ||
-		str_starts_with( $rel, 'tests/' ) ||
-		str_starts_with( $rel, 'dist/' ) ||
-		str_starts_with( $rel, 'scripts/' ) ||
-		str_starts_with( $rel, '.git/' ) ||
-		str_starts_with( $rel, '.github/' ) ||
-		'.gitignore' === $file->getFilename() ||
-		'.DS_Store' === $file->getFilename() ||
-		'README.md' === $rel
-	) {
+	$rel = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $plugin_root ) + 1 ) );
+	if ( '.DS_Store' === $file->getFilename() ) {
 		continue;
 	}
+	foreach ( $excluded as $ex ) {
+		if ( $rel === $ex || ( str_ends_with( $ex, '/' ) && str_starts_with( $rel, $ex ) ) ) {
+			continue 2;
+		}
+	}
 
-	$content = (string) file_get_contents( $abs );
-	$dest_rel = $rel;
+	$content  = (string) file_get_contents( $file->getPathname() );
+	$is_text  = in_array( $file->getExtension(), array( 'php', 'js', 'css', 'txt', 'json', 'html' ), true );
+	if ( $is_text ) {
+		$content = wporg_rename( wporg_strip_github_only( $content ), $slug, $name );
+	}
 
 	if ( 'wp-super-toolkit.php' === $rel ) {
-		$dest_rel = $slug . '.php';
-		$content  = (string) preg_replace( '/^\s*\*\s*Plugin Name:.*$/m', ' * Plugin Name:       Xiaxia Site Toolkit', $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Plugin URI:.*(?:\r?\n)/m', '', $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Update URI:.*(?:\r?\n)/m', '', $content );
-		$content  = str_replace( "require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';\n", '', $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Description:.*$/m', ' * Description:       All-in-one self-hosted toolkit featuring redirection and 404 monitor, last modified info, auto featured image, local WebP/AVIF image optimization, and static page caching.', $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Requires at least:.*$/m', ' * Requires at least: 6.2', $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Author:.*$/m', ' * Author:            ' . $contributor, $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Text Domain:.*$/m', ' * Text Domain:       ' . $slug, $content );
-		$content  = (string) preg_replace( '/^\s*\*\s*Domain Path:.*(?:\r?\n)/m', '', $content );
+		$content = (string) preg_replace( '/^\s*\*\s*Plugin Name:.*$/m', ' * Plugin Name:       ' . $name, $content );
+		$content = (string) preg_replace( '/^\s*\*\s*(Plugin URI|Update URI|Domain Path):.*\n/m', '', $content );
+		$content = (string) preg_replace( '/^\s*\*\s*Description:.*$/m', ' * Description:       Redirects and 404 log, basic SEO, last modified date, auto featured image, local WebP/AVIF image optimization, page cache, anti-spam and security in one self-hosted plugin.', $content );
+		$content = (string) preg_replace( '/^\s*\*\s*Requires at least:.*$/m', ' * Requires at least: 6.2', $content );
+		$content = (string) preg_replace( '/^\s*\*\s*Author:.*$/m', ' * Author:            ' . $contributor, $content );
 	}
 
-	if ( 'includes/class-wpst-loader.php' === $rel ) {
-		// Remove load_plugin_textdomain().
-		$content = (string) preg_replace(
-			'/\s*if\s*\(\s*function_exists\(\s*\'load_plugin_textdomain\'\s*\)\s*\)\s*\{\s*load_plugin_textdomain\([^;]+;\s*\}\s*/s',
-			"\n\t\t",
-			$content
-		);
-		// Remove Code Snippets module block.
-		$content = (string) preg_replace(
-			'#// 1\. Code Snippets module.*?// 2\. Redirection module\.#s',
-			'// 1. Redirection module.',
-			$content
-		);
-		// Remove GitHub auto-updater block (WordPress.org Guideline 8).
-		$content = (string) preg_replace(
-			'#// Native GitHub Releases One-Click Auto-Updater\..*?// Admin Dashboard & Notices\.#s',
-			'// Admin Dashboard & Notices.',
-			$content
-		);
-		// Remove compat-classes.php require line for Redirection.
-		$content = str_replace( "require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/compat-classes.php';", '', $content );
-		// Remove code_snippets switch & conflict notice.
-		$content = str_replace( "'code_snippets'       => true,\n", '', $content );
-		$content = (string) preg_replace(
-			'#if\s*\(\s*defined\(\s*\'CODE_SNIPPETS_VERSION\'\s*\).*?\}\s*#s',
-			'',
-			$content
-		);
-	}
-
-	if ( 'includes/class-wpst-installer.php' === $rel ) {
-		$content = str_replace( "'code_snippets'       => true,\n", '', $content );
-		$content = (string) preg_replace( '#// 1\. Code Snippets compatible table:.*?// 2\. Redirection compatible tables\.#s', '// 1. Redirection tables.', $content );
-		$content = str_replace( "\t\t\t\$snippets_table => \$sql_snippets,\n", '', $content );
-		$content = (string) preg_replace( '#if\s*\(\s*is_multisite\(\)\s*&&\s*\$network_wide\s*\)\s*\{.*?\}\s*#s', '', $content );
-	}
-
-	if ( 'includes/modules/redirection/class-wpst-redirection-rest.php' === $rel ) {
-		$content = str_replace( "public const NAMESPACE = 'redirection/v1';", "public const NAMESPACE = 'xiaxia-toolkit/v1';", $content );
-	}
-
-	if ( 'admin/class-wpst-admin.php' === $rel ) {
-		$content = (string) preg_replace( "/\t*'wp-super-toolkit-snippets'\s*=>[^\n]+\n/", '', $content );
-		$content = (string) preg_replace( '#\$wp_admin_bar->add_node\(\s*array\(\s*\'id\'\s*=>\s*\'wpst-safe-mode\'.*?\)\s*\);\s*#s', '', $content );
-		$content = str_replace( 'WP Super Toolkit', 'Xiaxia Site Toolkit', $content );
-	}
-
-	if ( 'admin/views/dashboard.php' === $rel ) {
-		$content = (string) preg_replace( "/\t*'snippets'\s*=>[^\n]+\n/", '', $content );
-		$content = (string) preg_replace( "/\t*'code_snippets'\s*=>[^\n]+\n/", '', $content );
-		$content = (string) preg_replace( '#<!-- WPST_GH_UPDATER_UI_START -->.*?<!-- WPST_GH_UPDATER_UI_END -->#s', '', $content );
-		$content = (string) preg_replace( '#<!-- WPST_GH_UPDATER_BTN_START -->.*?<!-- WPST_GH_UPDATER_BTN_END -->#s', '', $content );
-		$content = str_replace(
-			array(
-				'WP Super Toolkit',
-				'Code Snippets · ',
-				'WP Rocket',
-				'Imagify',
-				'redirection/v1',
-			),
-			array(
-				'Xiaxia Site Toolkit',
-				'',
-				'静态缓存与性能',
-				'本机智能',
-				'xiaxia-toolkit/v1',
-			),
-			$content
-		);
-	}
-
-	if ( 'admin/assets/js/admin.js' === $rel ) {
-		$content = str_replace( 'redirection/v1/', 'xiaxia-toolkit/v1/', $content );
-	}
-
-	if ( 'php' === $file->getExtension() ) {
-		$content = str_replace( ", 'wp-super-toolkit'", ", '{$slug}'", $content );
-		$content = str_replace( 'WP Super Toolkit', 'Xiaxia Site Toolkit', $content );
-	}
-
-	$zip->addFromString( $slug . '/' . $dest_rel, $content );
+	$zip->addFromString( $slug . '/' . wporg_rename( $rel, $slug, $name ), $content );
 }
-
 $zip->close();
 
-// Extract to temporary folder and verify EVERY PHP file passes `php -l` and has ZERO `eval(` calls!
-$tmp_verify = sys_get_temp_dir() . '/wpst-wporg-verify-' . getmypid();
+// Verify: every PHP file lints, and nothing of the GitHub edition is left.
+$tmp_verify = sys_get_temp_dir() . '/wporg-verify-' . getmypid();
 @mkdir( $tmp_verify, 0755, true );
-
 $verify = new ZipArchive();
 if ( true !== $verify->open( $zip_path ) ) {
 	fwrite( STDERR, "Failed to open {$zip_path} for verification.\n" );
@@ -240,44 +267,59 @@ $num = $verify->numFiles;
 $verify->extractTo( $tmp_verify );
 $verify->close();
 
-$v_iter = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_verify, FilesystemIterator::SKIP_DOTS ) );
-$php_checked = 0;
-$lint_errors = 0;
-$eval_hits   = 0;
-
+$forbidden = array(
+	'/\beval\s*\(/i'                       => 'eval()',
+	'/wpst/i'                              => 'old prefix',
+	'/github/i'                            => 'GitHub updater',
+	'/code[-_ ]snippets/i'                 => 'Code Snippets',
+	'/wpst-github-only/'                   => 'unstripped marker',
+	'/(?m)^\s*function\s+(rank_math_|get_the_last_modified|the_last_modified)/' => 'borrowed function name',
+	'/class\s+Red_Item\b/'                 => 'borrowed class name',
+	"/add_shortcode\(\s*'(lmt-|rank_math)/" => 'borrowed shortcode',
+	'/load_plugin_textdomain/'             => 'load_plugin_textdomain()',
+);
+$problems = 0;
+$php      = 0;
+$v_iter   = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_verify, FilesystemIterator::SKIP_DOTS ) );
 foreach ( $v_iter as $vf ) {
 	/** @var SplFileInfo $vf */
-	if ( $vf->isFile() && 'php' === $vf->getExtension() ) {
-		++$php_checked;
+	$ext = $vf->getExtension();
+	if ( ! in_array( $ext, array( 'php', 'js', 'css', 'txt' ), true ) ) {
+		continue;
+	}
+	$src = (string) file_get_contents( $vf->getPathname() );
+	foreach ( $forbidden as $rx => $what ) {
+		if ( preg_match( $rx, $src, $m, PREG_OFFSET_CAPTURE ) ) {
+			$line = substr_count( substr( $src, 0, (int) $m[0][1] ), "\n" ) + 1;
+			fwrite( STDERR, "[{$what}] " . substr( $vf->getPathname(), strlen( $tmp_verify ) + 1 ) . ":{$line}\n" );
+			++$problems;
+		}
+	}
+	if ( 'php' === $ext ) {
+		++$php;
 		$out  = array();
 		$code = 0;
-		exec( escapeshellarg( PHP_BINARY ) . ' -d error_reporting=E_ALL -l ' . escapeshellarg( $vf->getPathname() ) . ' 2>&1', $out, $code );
+		exec( escapeshellarg( PHP_BINARY ) . ' -l ' . escapeshellarg( $vf->getPathname() ) . ' 2>&1', $out, $code );
 		if ( 0 !== $code ) {
-			++$lint_errors;
-			fwrite( STDERR, "[LINT FAIL] {$vf->getPathname()}: " . implode( ' ', $out ) . "\n" );
-		}
-		$src = (string) file_get_contents( $vf->getPathname() );
-		if ( preg_match( '/\beval\s*\(/i', $src ) ) {
-			++$eval_hits;
-			fwrite( STDERR, "[SECURITY FAIL] eval() found in {$vf->getPathname()}\n" );
+			fwrite( STDERR, '[lint] ' . implode( ' ', $out ) . "\n" );
+			++$problems;
 		}
 	}
 }
 
-// Cleanup temp verify dir.
-$clean = new RecursiveIteratorIterator(
-	new RecursiveDirectoryIterator( $tmp_verify, FilesystemIterator::SKIP_DOTS ),
-	RecursiveIteratorIterator::CHILD_FIRST
-);
-foreach ( $clean as $ci ) {
-	/** @var SplFileInfo $ci */
-	$ci->isDir() ? @rmdir( $ci->getPathname() ) : @unlink( $ci->getPathname() );
+if ( ! in_array( '--keep', $argv, true ) ) {
+	$clean = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp_verify, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+	foreach ( $clean as $ci ) {
+		/** @var SplFileInfo $ci */
+		$ci->isDir() ? rmdir( $ci->getPathname() ) : unlink( $ci->getPathname() );
+	}
+	rmdir( $tmp_verify );
+} else {
+	echo "Extracted copy kept in {$tmp_verify}\n";
 }
-@rmdir( $tmp_verify );
 
-if ( $lint_errors > 0 || $eval_hits > 0 ) {
-	fwrite( STDERR, "Verification failed: lint_errors={$lint_errors}, eval_hits={$eval_hits}\n" );
+if ( $problems > 0 ) {
+	fwrite( STDERR, "Verification failed: {$problems} problem(s).\n" );
 	exit( 1 );
 }
-
-echo "OK: Built {$zip_path} ({$num} files, {$php_checked} PHP files linted, 0 errors, 0 eval(), " . filesize( $zip_path ) . " bytes)\n";
+echo "OK: {$zip_path} (v{$version}, {$num} files, {$php} PHP files linted, " . filesize( $zip_path ) . " bytes)\n";

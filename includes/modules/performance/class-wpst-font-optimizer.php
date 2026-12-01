@@ -133,7 +133,7 @@ class WPST_Font_Optimizer {
 		if ( '' === $url || preg_match( '#^(?:[a-z][a-z0-9+.-]*:|//|\#)#i', $url ) ) {
 			return null;
 		}
-		$parts = parse_url( $base_url );
+		$parts = wp_parse_url( $base_url );
 		if ( empty( $parts['host'] ) ) {
 			return null;
 		}
@@ -172,31 +172,7 @@ class WPST_Font_Optimizer {
 	 * @return string
 	 */
 	public static function local_path( string $url, string $site_url, string $abspath ): string {
-		$clean = strtok( $url, '?#' ) ?: $url;
-		$host  = (string) parse_url( $site_url, PHP_URL_HOST );
-		if ( str_starts_with( $clean, '//' ) ) {
-			$clean = 'https:' . $clean;
-		}
-		if ( preg_match( '#^https?://([^/]+)(/.*)?$#i', $clean, $m ) ) {
-			if ( strcasecmp( $m[1], $host ) !== 0 ) {
-				return '';
-			}
-			$site_path = rtrim( (string) parse_url( $site_url, PHP_URL_PATH ), '/' );
-			$path      = (string) ( $m[2] ?? '/' );
-			if ( '' !== $site_path && ! str_starts_with( $path, $site_path . '/' ) ) {
-				return '';
-			}
-			$rel = substr( $path, strlen( $site_path ) );
-		} elseif ( str_starts_with( $clean, '/' ) ) {
-			$rel = $clean;
-		} else {
-			return '';
-		}
-		$rel = rawurldecode( $rel );
-		if ( str_contains( $rel, '..' ) ) {
-			return '';
-		}
-		return rtrim( $abspath, '/\\' ) . $rel;
+		return WPST_Paths::local_file( $url, $site_url, $abspath );
 	}
 
 	/**
@@ -211,7 +187,7 @@ class WPST_Font_Optimizer {
 			return 'https:' . $href;
 		}
 		if ( str_starts_with( $href, '/' ) ) {
-			$p = parse_url( $site_url );
+			$p = wp_parse_url( $site_url );
 			return ( $p['scheme'] ?? 'https' ) . '://' . ( $p['host'] ?? '' ) . ( isset( $p['port'] ) ? ':' . $p['port'] : '' ) . $href;
 		}
 		return $href;
@@ -305,7 +281,7 @@ class WPST_Font_Optimizer {
 		}
 		$tmp = $path . '.' . uniqid( '', true ) . '.tmp';
 		if ( false === @file_put_contents( $tmp, self::absolutize_urls( $swapped, $abs ) ) || ! @rename( $tmp, $path ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return '';
 		}
 		return $this->css_url . '/' . $name;

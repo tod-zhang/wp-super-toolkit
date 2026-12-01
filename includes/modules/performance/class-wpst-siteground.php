@@ -143,7 +143,7 @@ class WPST_SiteGround_Cache {
 	 * @return string
 	 */
 	public function get_site_id(): string {
-		$host = strtolower( (string) ( parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
+		$host = strtolower( (string) ( wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
 		return (string) preg_replace( '/^www\./', '', $host );
 	}
 
@@ -163,11 +163,11 @@ class WPST_SiteGround_Cache {
 		if ( '' === $url ) {
 			return null;
 		}
-		$host = strtolower( (string) ( parse_url( $url, PHP_URL_HOST ) ?: '' ) );
+		$host = strtolower( (string) ( wp_parse_url( $url, PHP_URL_HOST ) ?: '' ) );
 		if ( '' !== $host && preg_replace( '/^www\./', '', $host ) !== $this->get_site_id() ) {
 			return null;
 		}
-		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?: '/' );
+		$path = (string) ( wp_parse_url( $url, PHP_URL_PATH ) ?: '/' );
 		if ( '' === $path || '/' !== $path[0] ) {
 			$path = '/' . $path;
 		}
@@ -322,7 +322,7 @@ class WPST_SiteGround_Cache {
 			),
 			'settings' => array( 'json' => 1 ),
 		);
-		return (string) json_encode( $payload, JSON_FORCE_OBJECT ) . "\n";
+		return (string) wp_json_encode( $payload, JSON_FORCE_OBJECT ) . "\n";
 	}
 
 	/**

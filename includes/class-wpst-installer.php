@@ -2,8 +2,8 @@
 /**
  * Plugin installer & safe database table provisioning.
  *
- * Preserves existing Code Snippets and Redirection tables and data untouched,
- * while creating any missing tables or columns via dbDelta().
+ * Leaves existing tables and their data untouched, creating any missing tables or
+ * columns via dbDelta().
  *
  * @package WP_Super_Toolkit
  */
@@ -11,6 +11,10 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
 
 class WPST_Installer {
 
@@ -23,7 +27,9 @@ class WPST_Installer {
 	public static function activate( bool $network_wide = false ): void {
 		self::create_tables( $network_wide );
 		self::seed_default_options();
+		/* wpst-github-only:start */
 		self::seed_default_snippets();
+		/* wpst-github-only:end */
 		self::ensure_directories();
 
 		update_option( 'wpst_version', WPST_VERSION );
@@ -71,8 +77,8 @@ class WPST_Installer {
 			$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
 			if ( file_exists( $dropin ) && is_writable( $dropin ) ) {
 				$content = (string) file_get_contents( $dropin );
-				if ( strpos( $content, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
-					@unlink( $dropin );
+				if ( self::is_own_dropin( $content ) ) {
+					wp_delete_file( $dropin );
 				}
 			}
 		}
@@ -103,6 +109,7 @@ class WPST_Installer {
 
 		$charset_collate = $wpdb->get_charset_collate();
 
+		/* wpst-github-only:start */
 		// 1. Code Snippets compatible table: {$wpdb->prefix}snippets.
 		$snippets_table = $wpdb->prefix . 'snippets';
 		$sql_snippets   = "CREATE TABLE {$snippets_table} (
@@ -122,6 +129,7 @@ class WPST_Installer {
 			KEY active (active)
 		) {$charset_collate};";
 
+		/* wpst-github-only:end */
 		// 2. Redirection compatible tables.
 		$redir_items  = $wpdb->prefix . 'redirection_items';
 		$redir_groups = $wpdb->prefix . 'redirection_groups';
@@ -202,17 +210,21 @@ class WPST_Installer {
 		) {$charset_collate};";
 
 		$tables_sql = array(
+			/* wpst-github-only:start */
 			$snippets_table => $sql_snippets,
+			/* wpst-github-only:end */
 			$redir_items    => $sql_redir_items,
 			$redir_groups   => $sql_redir_groups,
 			$redir_logs     => $sql_redir_logs,
 			$redir_404      => $sql_redir_404,
 		);
 
+		/* wpst-github-only:start */
 		if ( is_multisite() && $network_wide ) {
 			$ms_snippets = $wpdb->base_prefix . 'ms_snippets';
 			$tables_sql[ $ms_snippets ] = str_replace( $snippets_table, $ms_snippets, $sql_snippets );
 		}
+		/* wpst-github-only:end */
 
 		foreach ( $tables_sql as $table_name => $sql ) {
 			$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) );
@@ -252,38 +264,22 @@ class WPST_Installer {
 	}
 
 	/**
-	 * Initialize default plugin options if they do not exist yet.
+	 * Default value of every plugin setting, by option name. Also the schema the settings
+	 * screen sanitizes against (WPST_Admin::sanitize_settings()).
 	 *
-	 * @return void
+	 * @return array<string, array<string, mixed>>
 	 */
-	public static function maybe_seed_default_options(): void {
-		// The defaults only need adding once per plugin version (each request used to build them,
-		// reading advanced-cache.php and loading two module files every time).
-		if ( WPST_VERSION === get_option( 'wpst_defaults_seeded', '' ) ) {
-			return;
-		}
-		if ( self::seed_default_options() ) {
-			update_option( 'wpst_defaults_seeded', WPST_VERSION );
-		}
-	}
-
-	/**
-	 * Initialize default plugin options if they do not exist yet.
-	 *
-	 * @return bool False when module files it needs are missing (a half-copied update); nothing is written then.
-	 */
-	public static function seed_default_options(): bool {
+	public static function default_options(): array {
 		foreach ( array( 'WPST_Last_Modified' => 'includes/modules/last-modified/class-wpst-last-modified.php', 'WPST_Antispam' => 'includes/modules/antispam/class-wpst-antispam.php' ) as $class => $file ) {
-			if ( ! class_exists( $class ) ) {
-				if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
-					return false;
-				}
+			if ( ! class_exists( $class ) && is_readable( WPST_PLUGIN_DIR . $file ) ) {
 				require_once WPST_PLUGIN_DIR . $file;
 			}
 		}
 		$defaults = array(
 			'wpst_modules_settings'         => array(
+				/* wpst-github-only:start */
 				'code_snippets'       => true,
+				/* wpst-github-only:end */
 				'redirection'         => true,
 				'last_modified'       => true,
 				'auto_featured_image' => true,
@@ -295,8 +291,10 @@ class WPST_Installer {
 			),
 			'wpst_general_settings'         => array(
 				'cleanup_on_uninstall'        => false,
+				/* wpst-github-only:start */
 				'github_repo'                 => 'tod-zhang/wp-super-toolkit',
 				'github_token'                => '',
+				/* wpst-github-only:end */
 				'disable_core_update_email'   => true,
 				'disable_plugin_update_email' => true,
 				'disable_theme_update_email'  => true,
@@ -410,6 +408,40 @@ class WPST_Installer {
 		);
 
 		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
+		return $defaults;
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return void
+	 */
+	public static function maybe_seed_default_options(): void {
+		// The defaults only need adding once per plugin version (each request used to build them,
+		// reading advanced-cache.php and loading two module files every time).
+		if ( WPST_VERSION === get_option( 'wpst_defaults_seeded', '' ) ) {
+			return;
+		}
+		if ( self::seed_default_options() ) {
+			update_option( 'wpst_defaults_seeded', WPST_VERSION );
+		}
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return bool False when module files it needs are missing (a half-copied update); nothing is written then.
+	 */
+	public static function seed_default_options(): bool {
+		foreach ( array( 'WPST_Last_Modified' => 'includes/modules/last-modified/class-wpst-last-modified.php', 'WPST_Antispam' => 'includes/modules/antispam/class-wpst-antispam.php' ) as $class => $file ) {
+			if ( ! class_exists( $class ) ) {
+				if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
+					return false;
+				}
+				require_once WPST_PLUGIN_DIR . $file;
+			}
+		}
+		$defaults = self::default_options();
 
 		// Fresh install with page cache on: deploy advanced-cache.php + WP_CACHE once on
 		// the next admin request (see WPST_Page_Cache::maybe_autodeploy_advanced_cache()).
@@ -435,6 +467,32 @@ class WPST_Installer {
 	}
 
 	/**
+	 * Markers that identify an advanced-cache.php drop-in written by this plugin.
+	 */
+	public const DROPIN_MARKERS = array(
+		'WPST_ADVANCED_CACHE',
+		/* wpst-github-only:start */
+		'WP_SUPER_TOOLKIT_ADVANCED_CACHE', // Drop-ins written before 1.4.28.
+		/* wpst-github-only:end */
+	);
+
+	/**
+	 * Whether advanced-cache.php contents were written by this plugin (so it may be replaced or
+	 * removed). A drop-in of any other cache plugin is never touched.
+	 *
+	 * @param string $contents File contents.
+	 * @return bool
+	 */
+	public static function is_own_dropin( string $contents ): bool {
+		foreach ( self::DROPIN_MARKERS as $marker ) {
+			if ( false !== strpos( $contents, "'" . $marker . "'" ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Whether wp-content/advanced-cache.php exists and belongs to another plugin
 	 * (WP Rocket, W3TC, LiteSpeed Cache, ...). Page cache then stays off by default
 	 * so two page caches never run at once.
@@ -454,7 +512,7 @@ class WPST_Installer {
 			return false;
 		}
 		$c = (string) @file_get_contents( $dropin );
-		return strpos( $c, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) === false;
+		return ! self::is_own_dropin( $c );
 	}
 
 	/**
@@ -498,6 +556,7 @@ class WPST_Installer {
 		);
 	}
 
+	/* wpst-github-only:start */
 	/**
 	 * Seed the built-in default snippets (see code-snippets/default-snippets.php).
 	 *
@@ -569,6 +628,7 @@ class WPST_Installer {
 
 		update_option( 'wpst_default_snippets_seeded', array_values( array_unique( $seeded ) ) );
 	}
+	/* wpst-github-only:end */
 
 	/**
 	 * Ensure cache and backup directories exist and are writable.
@@ -587,12 +647,7 @@ class WPST_Installer {
 			WP_CONTENT_DIR . '/cache/wpst-min/js',
 		);
 
-		if ( function_exists( 'wp_upload_dir' ) ) {
-			$upload = wp_upload_dir();
-			if ( ! empty( $upload['basedir'] ) ) {
-				$dirs[] = trailingslashit( $upload['basedir'] ) . 'wpst-backup';
-			}
-		}
+		// The image backup folder is created (with a random name and deny rules) on first use.
 
 		foreach ( $dirs as $dir ) {
 			if ( ! is_dir( $dir ) ) {

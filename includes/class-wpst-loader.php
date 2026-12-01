@@ -66,15 +66,19 @@ class WPST_Loader {
 	 * @return void
 	 */
 	public function init(): void {
+		/* wpst-github-only:start */
+		// WordPress.org loads translations itself; the GitHub build ships its own languages folder.
 		if ( function_exists( 'load_plugin_textdomain' ) ) {
 			load_plugin_textdomain( 'wp-super-toolkit', false, dirname( WPST_PLUGIN_BASENAME ) . '/languages' );
 		}
+		/* wpst-github-only:end */
 
 		WPST_Installer::maybe_seed_default_options();
 		$this->detect_conflicts();
 
 		$enabled = $this->get_module_switches();
 
+		/* wpst-github-only:start */
 		// 1. Code Snippets module (always load DB class for admin inspection; pause execution & REST if old plugin active).
 		if ( ! empty( $enabled['code_snippets'] ) && $this->require_files(
 				'code_snippets',
@@ -102,6 +106,7 @@ class WPST_Loader {
 			}
 		}
 
+		/* wpst-github-only:end */
 		// 2. Redirection module.
 		if ( ! empty( $enabled['redirection'] ) && $this->require_files(
 				'redirection',
@@ -110,14 +115,18 @@ class WPST_Loader {
 					'includes/modules/redirection/class-wpst-redirection-engine.php',
 					'includes/modules/redirection/class-wpst-redirection-rest.php',
 				),
+				/* wpst-github-only:start */
 				array( 'includes/modules/redirection/compat-classes.php' )
+				/* wpst-github-only:end */
 			) ) {
 
 			$redir_db = new WPST_Redirection_DB();
 			$this->modules['redirection_db'] = $redir_db;
 
 			if ( empty( $this->conflicts['redirection'] ) ) {
+				/* wpst-github-only:start */
 				require_once WPST_PLUGIN_DIR . 'includes/modules/redirection/compat-classes.php';
+				/* wpst-github-only:end */
 				$engine = new WPST_Redirection_Engine( $redir_db );
 				$engine->init();
 				$rest = new WPST_Redirection_REST( $redir_db, $engine );
@@ -133,10 +142,14 @@ class WPST_Loader {
 				array(
 					'includes/modules/last-modified/class-wpst-last-modified.php',
 				),
+				/* wpst-github-only:start */
 				array( 'includes/modules/last-modified/compat-functions.php' )
+				/* wpst-github-only:end */
 			) ) {
 			if ( empty( $this->conflicts['last_modified'] ) ) {
+				/* wpst-github-only:start */
 				require_once WPST_PLUGIN_DIR . 'includes/modules/last-modified/compat-functions.php';
+				/* wpst-github-only:end */
 				$last_mod = new WPST_Last_Modified();
 				$last_mod->init();
 				$this->modules['last_modified'] = $last_mod;
@@ -291,7 +304,9 @@ class WPST_Loader {
 					'includes/modules/seo/class-wpst-seo-breadcrumbs.php',
 					'includes/modules/seo/class-wpst-seo-schema.php',
 					'includes/modules/seo/class-wpst-seo-admin-list.php',
+					/* wpst-github-only:start */
 					'includes/modules/seo/compat-functions.php',
+					/* wpst-github-only:end */
 				)
 			) ) {
 			$seo = new WPST_SEO();
@@ -334,12 +349,14 @@ class WPST_Loader {
 			}
 		}
 
+		/* wpst-github-only:start */
 		// Native GitHub Releases One-Click Auto-Updater.
 		if ( class_exists( 'WPST_GitHub_Updater' ) ) {
 			$updater = new WPST_GitHub_Updater();
 			$updater->init();
 			$this->modules['github_updater'] = $updater;
 		}
+		/* wpst-github-only:end */
 
 		// Admin Dashboard & Notices.
 		if ( ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) && $this->require_files( 'admin', array( 'admin/class-wpst-admin.php' ), array( 'admin/views/dashboard.php' ) ) ) {
@@ -359,7 +376,8 @@ class WPST_Loader {
 	 * @return void
 	 */
 	public function maybe_teardown_page_cache(): void {
-		if ( ! defined( 'WP_CONTENT_DIR' ) || ! file_exists( rtrim( WP_CONTENT_DIR, '/\\' ) . '/cache/wpst-cache/config.php' ) ) {
+		$cache_root = defined( 'WP_CONTENT_DIR' ) ? rtrim( WP_CONTENT_DIR, '/\\' ) . '/cache/wpst-cache/' : '';
+		if ( '' === $cache_root || ( ! file_exists( $cache_root . 'config.json' ) && ! file_exists( $cache_root . 'config.php' ) ) ) {
 			return;
 		}
 		$files = array(
@@ -415,9 +433,11 @@ class WPST_Loader {
 	public function detect_conflicts(): void {
 		$this->conflicts = array();
 
+		/* wpst-github-only:start */
 		if ( defined( 'CODE_SNIPPETS_VERSION' ) || function_exists( 'Code_Snippets\\code_snippets' ) ) {
 			$this->conflicts['code_snippets'] = __( '检测到原版 Code Snippets 插件仍在启用中，本插件已自动暂停代码片段执行与 REST API 接管以避免重复运行或路由冲突；停用原版插件后将自动零迁移无缝接管所有数据与接口。', 'wp-super-toolkit' );
 		}
+		/* wpst-github-only:end */
 
 		if ( defined( 'REDIRECTION_VERSION' ) || ( class_exists( 'Red_Item', false ) && ! defined( 'WPST_RED_ITEM_COMPAT' ) ) ) {
 			$this->conflicts['redirection'] = __( '检测到原版 Redirection 插件仍在启用中，本插件已自动暂停重定向拦截与 REST API 接管；停用原版插件后将自动零迁移无缝接管所有规则、日志与接口。', 'wp-super-toolkit' );
@@ -519,7 +539,9 @@ class WPST_Loader {
 	 */
 	public function get_module_switches(): array {
 		$defaults = array(
+			/* wpst-github-only:start */
 			'code_snippets'       => true,
+			/* wpst-github-only:end */
 			'redirection'         => true,
 			'last_modified'       => true,
 			'auto_featured_image' => true,

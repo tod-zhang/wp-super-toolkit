@@ -106,7 +106,7 @@ class WPST_Antispam {
 		add_action( 'comment_post', array( $this, 'after_comment_post' ), 10, 3 );
 
 		if ( ! empty( $s['js_token'] ) ) {
-			add_action( 'wp_footer', array( $this, 'render_js_token_script' ), 99 );
+			add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_js_token_script' ) );
 		}
 
 		if ( ! empty( $s['disable_pingbacks'] ) ) {
@@ -155,7 +155,11 @@ class WPST_Antispam {
 	 * @return void
 	 */
 	public function render_honeypot_only(): void {
-		echo $this->honeypot_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in builder.
+		printf(
+			'<p class="wpst-hp" aria-hidden="true" style="position:absolute!important;left:-9999px!important;top:auto;width:1px;height:1px;overflow:hidden;"><label for="%1$s">%2$s</label><input type="text" id="%1$s" name="%1$s" value="" tabindex="-1" autocomplete="off" /></p>',
+			esc_attr( self::HP_FIELD ),
+			esc_html__( '请勿填写此项', 'wp-super-toolkit' )
+		);
 	}
 
 	/**
@@ -166,7 +170,7 @@ class WPST_Antispam {
 	public function render_comment_fields(): void {
 		$s = $this->get_settings();
 		if ( ! empty( $s['honeypot'] ) ) {
-			echo $this->honeypot_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+			$this->render_honeypot_only();
 		}
 		if ( ! empty( $s['min_time'] ) ) {
 			$ts = (string) time();
@@ -175,22 +179,26 @@ class WPST_Antispam {
 	}
 
 	/**
-	 * Footer script that adds the JS token to every comment form on submit.
+	 * Enqueue the script that adds the JS token to every comment form on submit.
 	 * The token is static per site so it survives page caching.
 	 *
 	 * @return void
 	 */
-	public function render_js_token_script(): void {
+	public function enqueue_js_token_script(): void {
 		if ( ! function_exists( 'is_singular' ) || ! is_singular() ) {
 			return;
 		}
-		$token = $this->js_token();
-		$field = self::JS_FIELD;
-		echo '<script id="wpst-antispam-js">(function(){var t=' . wp_json_encode( $token ) . ',n=' . wp_json_encode( $field ) . ';'
-			. 'function a(f){if(f.querySelector(\'input[name="\'+n+\'"]\'))return;var i=document.createElement("input");i.type="hidden";i.name=n;i.value=t.split("").reverse().join("");f.appendChild(i);}'
-			. 'function s(){document.querySelectorAll(\'#commentform,form[action*="wp-comments-post.php"]\').forEach(a);}'
-			. 'document.addEventListener("submit",function(e){var f=e.target;if(f&&f.matches&&f.matches(\'#commentform,form[action*="wp-comments-post.php"]\'))a(f);},true);'
-			. 'if(document.readyState!=="loading")s();else document.addEventListener("DOMContentLoaded",s);})();</script>';
+		wp_enqueue_script( 'wpst-antispam', WPST_PLUGIN_URL . 'includes/modules/antispam/assets/wpst-antispam.js', array(), WPST_VERSION, true );
+		wp_add_inline_script(
+			'wpst-antispam',
+			'window.wpstAntispam=' . wp_json_encode(
+				array(
+					't' => $this->js_token(),
+					'n' => self::JS_FIELD,
+				)
+			) . ';',
+			'before'
+		);
 	}
 
 	// ---------------------------------------------------------------------
@@ -211,7 +219,14 @@ class WPST_Antispam {
 			return $commentdata;
 		}
 
-		$result = $this->evaluate( $commentdata, $_POST, $this->get_client_ip() ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		// Only our own hidden fields are read; comment forms carry no nonce (core does not add one).
+		$fields = array();
+		foreach ( array( self::HP_FIELD, self::TIME_FIELD, self::JS_FIELD ) as $field ) {
+			if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+				$fields[ $field ] = sanitize_text_field( wp_unslash( (string) $_POST[ $field ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			}
+		}
+		$result = $this->evaluate( $commentdata, $fields, $this->get_client_ip() );
 
 		if ( '' === $result['verdict'] ) {
 			return $commentdata;
@@ -412,7 +427,7 @@ class WPST_Antispam {
 	 */
 	public function honeypot_tripped(): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		return isset( $_POST[ self::HP_FIELD ] ) && '' !== trim( (string) wp_unslash( $_POST[ self::HP_FIELD ] ) );
+		return isset( $_POST[ self::HP_FIELD ] ) && '' !== trim( sanitize_text_field( wp_unslash( (string) $_POST[ self::HP_FIELD ] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- honeypot check on public comment/login forms, which carry no nonce.
 	}
 
 	/**
@@ -420,7 +435,7 @@ class WPST_Antispam {
 	 * @return WP_User|WP_Error|null
 	 */
 	public function check_login( $user ) {
-		if ( 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' ) && $this->honeypot_tripped() ) {
+		if ( 'POST' === WPST_Request::method() && $this->honeypot_tripped() ) {
 			$this->record_block();
 			return new WP_Error( 'wpst_spam', __( '登录请求被反垃圾规则拦截。', 'wp-super-toolkit' ) );
 		}
@@ -558,7 +573,7 @@ class WPST_Antispam {
 		if ( ! class_exists( 'WPST_Security' ) ) {
 			$file = dirname( __DIR__ ) . '/security/class-wpst-security.php';
 			if ( ! is_readable( $file ) ) {
-				$ip = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
+				$ip = WPST_Request::ip( 'REMOTE_ADDR' );
 				return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
 			}
 			require_once $file;

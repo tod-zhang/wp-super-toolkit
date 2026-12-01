@@ -119,7 +119,7 @@ class WPST_SEO_Htaccess {
 		}
 		$all = self::list_backups( $dir );
 		foreach ( array_slice( $all, self::KEEP ) as $old ) {
-			@unlink( $dir . '/' . $old['name'] );
+			wp_delete_file( $dir . '/' . $old['name'] );
 		}
 		return $name;
 	}
@@ -162,7 +162,7 @@ class WPST_SEO_Htaccess {
 		$status = null !== $check ? (int) $check() : self::homepage_status();
 		if ( $status >= 500 ) {
 			if ( null === $previous ) {
-				@unlink( $path );
+				wp_delete_file( $path );
 			} else {
 				self::write( $path, $previous );
 			}
@@ -210,7 +210,7 @@ class WPST_SEO_Htaccess {
 		}
 		@chmod( $tmp, 0644 );
 		if ( ! @rename( $tmp, $path ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return false === @file_put_contents( $path, $content, LOCK_EX ) ? false : true;
 		}
 		return true;

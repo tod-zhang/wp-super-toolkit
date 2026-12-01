@@ -49,9 +49,11 @@ class WPST_SEO_Breadcrumbs {
 	 */
 	public function init(): void {
 		self::$instance = $this;
-		add_shortcode( 'rank_math_breadcrumb', array( $this, 'shortcode' ) );
 		add_shortcode( 'wpst_breadcrumb', array( $this, 'shortcode' ) );
+		/* wpst-github-only:start */
+		add_shortcode( 'rank_math_breadcrumb', array( $this, 'shortcode' ) );
 		require_once __DIR__ . '/compat-functions.php';
+		/* wpst-github-only:end */
 	}
 
 	/**
