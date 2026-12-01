@@ -112,9 +112,9 @@ class WPST_Cloudflare_Cache {
 			array( 'key' => 'cache', 'type' => 'purge' ),
 			array( 'key' => 'zone', 'type' => 'read' ),
 		);
-		$host = strtolower( (string) ( parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
+		$host = strtolower( (string) ( wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
 		$name = 'WP Super Toolkit' . ( '' !== $host ? ' - ' . $host : '' );
-		return 'https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=' . rawurlencode( (string) json_encode( $perms ) )
+		return 'https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=' . rawurlencode( (string) wp_json_encode( $perms ) )
 			. '&accountId=' . rawurlencode( '*' ) . '&zoneId=all&name=' . rawurlencode( $name );
 	}
 
@@ -206,7 +206,7 @@ class WPST_Cloudflare_Cache {
 			return array( 'ok' => false, 'message' => 'Token 格式不对，请粘贴 Cloudflare 创建后显示的那一串 API Token（不是 Global API Key）。' );
 		}
 
-		$host = strtolower( (string) ( parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
+		$host = strtolower( (string) ( wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ?: '' ) );
 		$zone = null;
 		$err  = '';
 		foreach ( self::zone_candidates( $host ) as $name ) {
@@ -290,8 +290,8 @@ class WPST_Cloudflare_Cache {
 			return null;
 		}
 		$home      = home_url( '/' );
-		$site_host = (string) preg_replace( '/^www\./', '', strtolower( (string) ( parse_url( $home, PHP_URL_HOST ) ?: '' ) ) );
-		$host      = strtolower( (string) ( parse_url( $url, PHP_URL_HOST ) ?: '' ) );
+		$site_host = (string) preg_replace( '/^www\./', '', strtolower( (string) ( wp_parse_url( $home, PHP_URL_HOST ) ?: '' ) ) );
+		$host      = strtolower( (string) ( wp_parse_url( $url, PHP_URL_HOST ) ?: '' ) );
 		if ( '' === $host ) {
 			$url = rtrim( $home, '/' ) . '/' . ltrim( $url, '/' );
 		} elseif ( preg_replace( '/^www\./', '', $host ) !== $site_host ) {
@@ -308,8 +308,8 @@ class WPST_Cloudflare_Cache {
 	 * @return string
 	 */
 	public static function to_prefix( string $url ): string {
-		$host = strtolower( (string) ( parse_url( $url, PHP_URL_HOST ) ?: '' ) );
-		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?: '/' );
+		$host = strtolower( (string) ( wp_parse_url( $url, PHP_URL_HOST ) ?: '' ) );
+		$path = (string) ( wp_parse_url( $url, PHP_URL_PATH ) ?: '/' );
 		return $host . ( '/' === $path[0] ? $path : '/' . $path );
 	}
 
@@ -339,7 +339,7 @@ class WPST_Cloudflare_Cache {
 		if ( null === $url || ! $this->can_queue() ) {
 			return;
 		}
-		$path = (string) ( parse_url( $url, PHP_URL_PATH ) ?: '/' );
+		$path = (string) ( wp_parse_url( $url, PHP_URL_PATH ) ?: '/' );
 		if ( '' === trim( $path, '/' ) ) {
 			$this->queue_all();
 			return;
@@ -496,7 +496,7 @@ class WPST_Cloudflare_Cache {
 			),
 		);
 		if ( null !== $body ) {
-			$args['body'] = (string) json_encode( $body, JSON_UNESCAPED_SLASHES );
+			$args['body'] = (string) wp_json_encode( $body, JSON_UNESCAPED_SLASHES );
 		}
 		$url  = self::API . $path;
 		$resp = null !== $this->transport
@@ -585,6 +585,8 @@ class WPST_Cloudflare_Cache {
 	 * @param string $plain Token.
 	 * @return string
 	 */
+	// Encrypted API token storage: base64 wraps binary ciphertext, nothing is obfuscated.
+	// phpcs:disable WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
 	public static function encrypt( string $plain ): string {
 		if ( function_exists( 'sodium_crypto_secretbox' ) ) {
 			$nonce = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
@@ -623,6 +625,7 @@ class WPST_Cloudflare_Cache {
 		}
 		return 'b1:' === $kind ? $raw : '';
 	}
+	// phpcs:enable WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
 }
 
 if ( ! function_exists( 'wpst_cloudflare_is_active' ) ) {

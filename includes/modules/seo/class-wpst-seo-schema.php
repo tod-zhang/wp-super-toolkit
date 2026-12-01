@@ -77,7 +77,7 @@ class WPST_SEO_Schema {
 		if ( empty( $graph ) ) {
 			return;
 		}
-		echo "\n" . self::script( $graph ) . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- JSON with hex-escaped tags.
+		wp_print_inline_script_tag( self::json( $graph ), array( 'type' => 'application/ld+json', 'class' => 'wpst-seo-schema' ) );
 	}
 
 	/**
@@ -87,11 +87,22 @@ class WPST_SEO_Schema {
 	 * @return string
 	 */
 	public static function script( array $graph ): string {
+		return wp_get_inline_script_tag( self::json( $graph ), array( 'type' => 'application/ld+json', 'class' => 'wpst-seo-schema' ) );
+	}
+
+	/**
+	 * JSON-LD document for a graph. Slashes stay escaped and <, >, & are hex-escaped, so text
+	 * such as a post title containing "</script>" can never close the script element.
+	 *
+	 * @param array $graph Nodes.
+	 * @return string
+	 */
+	public static function json( array $graph ): string {
 		$data = array(
 			'@context' => 'https://schema.org',
 			'@graph'   => array_values( $graph ),
 		);
-		return '<script type="application/ld+json" class="wpst-seo-schema">' . wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP ) . '</script>';
+		return (string) wp_json_encode( $data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP );
 	}
 
 	/**

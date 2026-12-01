@@ -160,7 +160,7 @@ class WPST_Security {
 		if ( '' === $wp_version ) {
 			return $src;
 		}
-		$query = (string) parse_url( $src, PHP_URL_QUERY );
+		$query = (string) wp_parse_url( $src, PHP_URL_QUERY );
 		parse_str( $query, $args );
 		if ( isset( $args['ver'] ) && (string) $args['ver'] === $wp_version ) {
 			if ( function_exists( 'remove_query_arg' ) ) {
@@ -232,18 +232,18 @@ class WPST_Security {
 	 */
 	public static function client_ip_for_source( string $source ): string {
 		$ip     = '';
-		$remote = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
+		$remote = WPST_Request::ip( 'REMOTE_ADDR' );
 		if ( 'cf' === $source ) {
 			// Only Cloudflare (or a proxy on the host's own network in front of PHP) may set this;
 			// anyone reaching the origin directly could otherwise pick any IP per request.
 			if ( self::is_cloudflare_ip( $remote ) || self::is_internal_ip( $remote ) || self::trust_proxy_header( $source, $remote ) ) {
-				$ip = (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' );
+				$ip = WPST_Request::ip( 'HTTP_CF_CONNECTING_IP' );
 			}
 		} elseif ( 'xff' === $source ) {
 			// The left end of X-Forwarded-For is whatever the client sent. Proxies append, so walk
 			// the chain (ending with REMOTE_ADDR) from the right and stop at the first address that
 			// is not a proxy (internal, Cloudflare, or trusted via the filter for REMOTE_ADDR).
-			$chain = array_map( 'trim', explode( ',', (string) ( $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '' ) ) );
+			$chain = array_map( 'trim', explode( ',', WPST_Request::server( 'HTTP_X_FORWARDED_FOR' ) ) );
 			$chain[] = $remote;
 			foreach ( array_reverse( $chain ) as $i => $hop ) {
 				if ( false === filter_var( $hop, FILTER_VALIDATE_IP ) ) {
@@ -258,12 +258,12 @@ class WPST_Security {
 		} elseif ( 'x_real_ip' === $source ) {
 			// Set by a reverse proxy in front of PHP; ignored when the request did not come through one.
 			if ( self::is_internal_ip( $remote ) || self::is_cloudflare_ip( $remote ) || self::trust_proxy_header( $source, $remote ) ) {
-				$ip = (string) ( $_SERVER['HTTP_X_REAL_IP'] ?? '' );
+				$ip = WPST_Request::ip( 'HTTP_X_REAL_IP' );
 			}
 		}
 		$ip = trim( $ip );
 		if ( '' === $ip || false === filter_var( $ip, FILTER_VALIDATE_IP ) ) {
-			$ip = trim( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ) );
+			$ip = $remote;
 		}
 		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
 	}
@@ -316,7 +316,7 @@ class WPST_Security {
 	 * @return bool
 	 */
 	public static function cloudflare_source_mismatch( string $source ): bool {
-		return 'remote_addr' === $source && '' !== trim( (string) ( $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '' ) );
+		return 'remote_addr' === $source && '' !== WPST_Request::server( 'HTTP_CF_CONNECTING_IP' );
 	}
 
 	/**
@@ -555,7 +555,15 @@ class WPST_Security {
 	 * @return void
 	 */
 	public function block_author_query(): void {
-		if ( $this->is_author_probe( $_GET, is_user_logged_in() ) ) {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only check of a public query var.
+		$author = null;
+		if ( isset( $_GET['author'] ) ) {
+			$author = is_array( $_GET['author'] )
+				? sanitize_text_field( (string) wp_json_encode( map_deep( wp_unslash( $_GET['author'] ), 'sanitize_text_field' ) ) )
+				: sanitize_text_field( wp_unslash( (string) $_GET['author'] ) );
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		if ( $this->is_author_probe( null === $author ? array() : array( 'author' => $author ), is_user_logged_in() ) ) {
 			wp_safe_redirect( home_url( '/' ), 301 );
 			exit;
 		}
@@ -786,7 +794,7 @@ class WPST_Security {
 
 		$site    = function_exists( 'wp_specialchars_decode' ) ? wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) : (string) get_bloginfo( 'name' );
 		$time    = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i:s' ) : gmdate( 'Y-m-d H:i:s' );
-		$ua      = substr( sanitize_text_field( (string) ( $_SERVER['HTTP_USER_AGENT'] ?? '' ) ), 0, 300 );
+		$ua      = substr( WPST_Request::user_agent(), 0, 300 );
 		$subject = sprintf( $this->t( '[%s] 管理员账号从新的 IP 登录', '[%s] Administrator login from a new IP' ), $site );
 		$body    = sprintf(
 			$this->t(

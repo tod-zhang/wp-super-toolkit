@@ -510,7 +510,8 @@ class WPST_SEO_Site {
 		$sitemap = ! empty( $s['sitemap'] ) ? home_url( '/sitemap_index.xml' ) : '';
 		if ( '' === $custom || ! $public ) {
 			// Core adds its own wp-sitemap.xml line; point it at the Rank Math-format index.
-			return '' !== $sitemap ? str_replace( home_url( '/wp-sitemap.xml' ), $sitemap, (string) $output ) : (string) $output;
+			$core = function_exists( 'get_sitemap_url' ) ? (string) get_sitemap_url( 'index' ) : '';
+			return '' !== $sitemap && '' !== $core ? str_replace( $core, $sitemap, (string) $output ) : (string) $output;
 		}
 		return self::build_robots_txt( $custom, $sitemap );
 	}
@@ -528,11 +529,14 @@ class WPST_SEO_Site {
 		// (/es/sitemap_index.xml …) and anything else stay as written.
 		if ( '' !== $sitemap_url ) {
 			$root = (string) preg_replace( '#sitemap_index\.xml$#', '', (string) ( wp_parse_url( $sitemap_url, PHP_URL_PATH ) ?: '/' ) );
+			// Core's own index (get_sitemap_url()); before WordPress has routes, its default name.
+			$core = function_exists( 'get_sitemap_url' ) ? (string) wp_parse_url( (string) get_sitemap_url( 'index' ), PHP_URL_PATH ) : '';
+			$core = '' !== $core ? $core : $root . 'wp-sitemap.xml';
 			$text = (string) preg_replace_callback(
 				'#^(Sitemap:\s*)(\S+)[ \t]*$#mi',
-				static function ( array $m ) use ( $root, $sitemap_url ): string {
+				static function ( array $m ) use ( $core, $sitemap_url ): string {
 					$path = (string) ( wp_parse_url( $m[2], PHP_URL_PATH ) ?: '' );
-					return $root . 'wp-sitemap.xml' === $path ? $m[1] . $sitemap_url : $m[0];
+					return $core === $path ? $m[1] . $sitemap_url : $m[0];
 				},
 				$text
 			);
@@ -563,7 +567,11 @@ class WPST_SEO_Site {
 	 * @return bool
 	 */
 	public static function physical_robots_exists(): bool {
-		return file_exists( ABSPATH . 'robots.txt' );
+		if ( ! function_exists( 'get_home_path' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		$root = function_exists( 'get_home_path' ) ? (string) get_home_path() : '';
+		return '' !== $root && file_exists( trailingslashit( $root ) . 'robots.txt' );
 	}
 
 	// ---------------------------------------------------------------------
@@ -1117,7 +1125,7 @@ class WPST_SEO_Site {
 		}
 		$have = trim( self::request_path(), '/' );
 		if ( self::should_redirect_wc( $have, $want, self::product_base(), self::product_cat_base() ) ) {
-			$query = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_QUERY ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			$query = (string) wp_parse_url( WPST_Request::uri( '' ), PHP_URL_QUERY );
 			wp_safe_redirect( $target . ( '' !== $query ? '?' . $query : '' ), 301 );
 			exit;
 		}
@@ -1154,7 +1162,7 @@ class WPST_SEO_Site {
 	 * @return string
 	 */
 	public static function request_path(): string {
-		$uri       = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$uri       = (string) wp_parse_url( WPST_Request::uri( '' ), PHP_URL_PATH );
 		$home_path = trim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
 		$uri       = ltrim( rawurldecode( $uri ), '/' );
 		if ( '' !== $home_path && 0 === strpos( $uri, $home_path . '/' ) ) {

@@ -19,6 +19,13 @@ class WPST_Admin {
 	private WPST_Loader $loader;
 
 	/**
+	 * Hook suffixes of the plugin's admin pages.
+	 *
+	 * @var array<int, string>
+	 */
+	private array $page_hooks = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param WPST_Loader $loader Loader instance.
@@ -58,7 +65,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function register_menus(): void {
-		add_menu_page(
+		$this->page_hooks[] = (string) add_menu_page(
 			__( 'WP Super Toolkit 超级工具箱', 'wp-super-toolkit' ),
 			__( '超级工具箱', 'wp-super-toolkit' ),
 			'manage_options',
@@ -82,7 +89,7 @@ class WPST_Admin {
 		);
 
 		foreach ( $submenus as $slug => $label ) {
-			add_submenu_page(
+			$this->page_hooks[] = (string) add_submenu_page(
 				'wp-super-toolkit',
 				$label,
 				$label,
@@ -100,7 +107,7 @@ class WPST_Admin {
 	 * @return string
 	 */
 	public function admin_body_class( $classes ): string {
-		$page = sanitize_key( (string) ( $_GET['page'] ?? '' ) );
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- admin page slug, only compared.
 		if ( 0 === strpos( $page, 'wp-super-toolkit' ) ) {
 			$classes .= ' wpst-screen';
 		}
@@ -114,8 +121,10 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function enqueue_assets( string $hook ): void {
+		// Only the plugin's own screens (the hook suffixes add_menu_page()/add_submenu_page()
+		// returned) and the Media Library, which shows the image optimizer column.
 		$is_media = ( 'upload.php' === $hook );
-		$is_wpst  = ( strpos( $hook, 'wp-super-toolkit' ) !== false );
+		$is_wpst  = in_array( $hook, $this->page_hooks, true );
 
 		if ( ! $is_wpst && ! $is_media ) {
 			return;
@@ -169,7 +178,7 @@ class WPST_Admin {
 				'id'     => 'wpst-clear-cache',
 				'parent' => 'wpst-toolbar',
 				'title'  => __( '清除所有页面缓存', 'wp-super-toolkit' ),
-				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_all' ),
+				'href'   => wp_nonce_url( admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_all' ), 'wpst_quick_purge_all' ),
 			)
 		);
 
@@ -178,7 +187,7 @@ class WPST_Admin {
 				'id'     => 'wpst-preload-cache',
 				'parent' => 'wpst-toolbar',
 				'title'  => __( '立即预加载站点缓存', 'wp-super-toolkit' ),
-				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=preload' ),
+				'href'   => wp_nonce_url( admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=preload' ), 'wpst_quick_preload' ),
 			)
 		);
 
@@ -187,7 +196,7 @@ class WPST_Admin {
 				'id'     => 'wpst-purge-preload-cache',
 				'parent' => 'wpst-toolbar',
 				'title'  => __( '清除并预加载缓存', 'wp-super-toolkit' ),
-				'href'   => admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_preload' ),
+				'href'   => wp_nonce_url( admin_url( 'admin.php?page=wp-super-toolkit-performance&wpst_quick=purge_preload' ), 'wpst_quick_purge_preload' ),
 			)
 		);
 
@@ -207,7 +216,7 @@ class WPST_Admin {
 	 * @return string
 	 */
 	public function resolve_active_tab(): string {
-		$page = sanitize_key( (string) ( $_GET['page'] ?? 'wp-super-toolkit' ) );
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : 'wp-super-toolkit'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- admin page slug, only compared.
 		$map  = array(
 			'wp-super-toolkit'             => 'overview',
 			'wp-super-toolkit-snippets'    => 'snippets',
@@ -252,7 +261,10 @@ class WPST_Admin {
 		}
 
 		// Handle admin bar quick actions safely.
-		$quick = sanitize_key( (string) ( $_GET['wpst_quick'] ?? '' ) );
+		$quick = isset( $_GET['wpst_quick'] ) ? sanitize_key( wp_unslash( (string) $_GET['wpst_quick'] ) ) : '';
+		if ( '' !== $quick && ! wp_verify_nonce( isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['_wpnonce'] ) ) : '', 'wpst_quick_' . $quick ) ) {
+			$quick = '';
+		}
 		if ( 'purge_all' === $quick && isset( $this->loader->modules['page_cache'] ) ) {
 			$this->loader->modules['page_cache']->purge_all( true );
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( '已清除所有静态页面缓存与压缩静态资源。', 'wp-super-toolkit' ) . '</p></div>';
@@ -280,7 +292,7 @@ class WPST_Admin {
 		}
 		$sec_settings  = null !== $sec_module ? $sec_module->get_settings() : array_merge( WPST_Security::defaults(), (array) get_option( WPST_Security::OPTION, array() ) );
 		$sec_lockouts  = null !== $sec_module ? $sec_module->get_lockouts() : array();
-		$sec_client_ip = null !== $sec_module ? $sec_module->get_client_ip() : (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
+		$sec_client_ip = null !== $sec_module ? $sec_module->get_client_ip() : WPST_Request::ip();
 
 		if ( ! class_exists( 'WPST_SEO' ) ) {
 			require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo.php';
@@ -388,12 +400,11 @@ class WPST_Admin {
 	}
 
 	/**
-	 * Verify AJAX nonce and administrator capability.
+	 * Verify administrator capability (each handler checks the nonce itself first).
 	 *
 	 * @return void
 	 */
 	private function verify_ajax(): void {
-		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_send_json_error( array( 'message' => __( '权限不足。', 'wp-super-toolkit' ) ), 403 );
 		}
@@ -405,10 +416,11 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_save_settings(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 
-		$group = sanitize_key( (string) ( $_POST['group'] ?? '' ) );
-		$raw   = (string) wp_unslash( $_POST['data'] ?? '{}' );
+		$group = isset( $_POST['group'] ) ? sanitize_key( wp_unslash( (string) $_POST['group'] ) ) : '';
+		$raw   = isset( $_POST['data'] ) ? wp_unslash( (string) $_POST['data'] ) : '{}'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON; every field is sanitized after decoding (sanitize_settings() and the per-group sanitizers).
 		$data  = json_decode( $raw, true );
 		if ( ! is_array( $data ) ) {
 			wp_send_json_error( array( 'message' => __( '无效的配置格式。', 'wp-super-toolkit' ) ), 400 );
@@ -448,6 +460,13 @@ class WPST_Admin {
 			$data = $this->sanitize_security_settings( $data );
 		} elseif ( 'seo' === $group ) {
 			$data = $this->sanitize_seo_settings( $data );
+		} else {
+			$known = WPST_Installer::default_options()[ $option_map[ $group ] ] ?? array();
+			if ( 'general' === $group ) {
+				$known['auto_update_self'] = false;
+			}
+			$stored = get_option( $option_map[ $group ], array() );
+			$data   = self::sanitize_settings( $data, $known, is_array( $stored ) ? $stored : array() );
 		}
 
 		if ( 'seo' === $group || 'modules' === $group ) {
@@ -527,6 +546,52 @@ class WPST_Admin {
 				'htaccess' => $htaccess ?? null,
 			)
 		);
+	}
+
+	/**
+	 * Settings that hold several lines of plain text (one entry per line).
+	 */
+	private const MULTILINE_SETTINGS = array( 'ignored_query_args', 'excluded_urls', 'excluded_cookies', 'rucss_safelist', 'defer_js_exclude', 'delay_js_exclude', 'dns_prefetch', 'preconnect', 'preload_fonts', 'self_host_assets_exclude', 'cdn_dirs', 'blocklist_terms', 'skip_domains', 'exclude_classes' );
+
+	/**
+	 * Whitelist and type-clean a settings payload against the defaults of its option. Keys that
+	 * are neither defaults nor already stored are dropped; each value is cast to the type of its
+	 * default and text goes through the matching WordPress sanitizer.
+	 *
+	 * @param array<string, mixed> $data   Raw settings from the form (decoded JSON).
+	 * @param array<string, mixed> $known  Default values (the schema).
+	 * @param array<string, mixed> $stored Currently stored values.
+	 * @return array<string, mixed>
+	 */
+	public static function sanitize_settings( array $data, array $known, array $stored = array() ): array {
+		$out = array();
+		foreach ( $data as $key => $value ) {
+			$key = (string) $key;
+			if ( $key !== sanitize_key( $key ) || ( ! array_key_exists( $key, $known ) && ! array_key_exists( $key, $stored ) ) ) {
+				continue;
+			}
+			$type = array_key_exists( $key, $known ) ? $known[ $key ] : $stored[ $key ];
+			if ( is_bool( $type ) ) {
+				$out[ $key ] = filter_var( $value, FILTER_VALIDATE_BOOLEAN );
+			} elseif ( is_int( $type ) ) {
+				$out[ $key ] = is_numeric( $value ) ? (int) $value : $type;
+			} elseif ( is_float( $type ) ) {
+				$out[ $key ] = is_numeric( $value ) ? (float) $value : $type;
+			} elseif ( is_array( $type ) ) {
+				$out[ $key ] = is_array( $value ) ? array_values( array_filter( array_map( static fn( $v ): string => sanitize_key( is_scalar( $v ) ? (string) $v : '' ), $value ) ) ) : array();
+			} elseif ( ! is_scalar( $value ) ) {
+				continue;
+			} elseif ( 'template' === $key ) {
+				$out[ $key ] = wp_kses_post( (string) $value );
+			} elseif ( 'critical_css' === $key ) {
+				$out[ $key ] = trim( wp_strip_all_tags( (string) $value ) );
+			} elseif ( in_array( $key, self::MULTILINE_SETTINGS, true ) ) {
+				$out[ $key ] = sanitize_textarea_field( (string) $value );
+			} else {
+				$out[ $key ] = sanitize_text_field( (string) $value );
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -656,6 +721,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_seo_action(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		$missing = self::missing_files(
 			array(
@@ -680,7 +746,7 @@ class WPST_Admin {
 				wp_send_json_error( array( 'message' => __( '数据库里没有找到 Rank Math 的设置。', 'wp-super-toolkit' ) ) );
 			}
 			$n = $seo->import_from_rank_math();
-			wp_send_json_success( array( 'message' => sprintf( __( '已从 Rank Math 导入 %d 项设置。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已从 Rank Math 导入 %d 项设置。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
 		}
 
 		if ( 'compare' === $op ) {
@@ -706,7 +772,7 @@ class WPST_Admin {
 			if ( $r['found'] < 0 ) {
 				wp_send_json_error( array( 'message' => __( '数据库里没有 Rank Math 的重定向表。', 'wp-super-toolkit' ) ) );
 			}
-			wp_send_json_success( array( 'message' => sprintf( __( '已导入 %1$d 条重定向，跳过 %2$d 条已存在的。请到「重定向与 404」查看，并确认该模块已启用。', 'wp-super-toolkit' ), $r['imported'], $r['skipped'] ) ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %1$d, %2$d: value shown in the message. */ __( '已导入 %1$d 条重定向，跳过 %2$d 条已存在的。请到「重定向与 404」查看，并确认该模块已启用。', 'wp-super-toolkit' ), $r['imported'], $r['skipped'] ) ) );
 		}
 		if ( 'export' === $op ) {
 			wp_send_json_success( array( 'json' => WPST_SEO_Tools::export_settings(), 'filename' => 'wpst-seo-settings-' . gmdate( 'Ymd' ) . '.json' ) );
@@ -721,7 +787,7 @@ class WPST_Admin {
 			update_option( WPST_SEO::OPTION, array_merge( is_array( $existing ) ? $existing : array(), $clean ) );
 			update_option( 'wpst_seo_flush_rewrite', 1, false );
 			$seo->flush_settings();
-			wp_send_json_success( array( 'message' => sprintf( __( '已导入 %d 项设置。', 'wp-super-toolkit' ), count( $clean ) ), 'reload' => true ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已导入 %d 项设置。', 'wp-super-toolkit' ), count( $clean ) ), 'reload' => true ) );
 		}
 
 		if ( in_array( $op, array( 'htaccess_get', 'htaccess_save', 'htaccess_restore' ), true ) ) {
@@ -732,7 +798,7 @@ class WPST_Admin {
 			if ( 'htaccess_get' === $op ) {
 				wp_send_json_success( WPST_SEO_Htaccess::state() );
 			}
-			if ( empty( $_POST['confirm'] ) || 'true' !== (string) $_POST['confirm'] ) {
+			if ( ! isset( $_POST['confirm'] ) || 'true' !== sanitize_key( wp_unslash( (string) $_POST['confirm'] ) ) ) {
 				wp_send_json_error( array( 'message' => __( '请先勾选「我了解修改 .htaccess 的风险」。', 'wp-super-toolkit' ) ) );
 			}
 			$result = 'htaccess_save' === $op
@@ -770,7 +836,7 @@ class WPST_Admin {
 			$ours = $seo->resolve_post( $post );
 			$url  = (string) get_permalink( $post );
 			$live = array( 'title' => '', 'description' => '' );
-			$res  = wp_remote_get( add_query_arg( 'wpst_nocache', (string) time(), $url ), array( 'timeout' => 10, 'redirection' => 3, 'sslverify' => false ) );
+			$res  = wp_remote_get( add_query_arg( 'wpst_nocache', (string) time(), $url ), array( 'timeout' => 10, 'redirection' => 3 ) );
 			if ( ! is_wp_error( $res ) ) {
 				$live = self::parse_head( (string) wp_remote_retrieve_body( $res ) );
 			}
@@ -845,6 +911,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_security_action(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		if ( ! isset( $this->loader->modules['security'] ) ) {
 			wp_send_json_error( array( 'message' => __( '安全防护模块未启用。', 'wp-super-toolkit' ) ) );
@@ -852,7 +919,7 @@ class WPST_Admin {
 		$op = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
 		if ( 'unlock_all' === $op ) {
 			$count = $this->loader->modules['security']->unlock_all();
-			wp_send_json_success( array( 'message' => sprintf( __( '已解锁 %d 个 IP，并清空所有失败记录。', 'wp-super-toolkit' ), $count ) ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已解锁 %d 个 IP，并清空所有失败记录。', 'wp-super-toolkit' ), $count ) ) );
 		}
 		wp_send_json_error( array( 'message' => __( '未知的操作。', 'wp-super-toolkit' ) ) );
 	}
@@ -863,6 +930,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_bulk_featured(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		if ( ! isset( $this->loader->modules['auto_featured_image'] ) ) {
 			wp_send_json_error( array( 'message' => __( '自动特色图片模块未启用。', 'wp-super-toolkit' ) ) );
@@ -881,6 +949,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_bulk_optimize_images(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		if ( ! isset( $this->loader->modules['image_optimizer'] ) ) {
 			wp_send_json_error( array( 'message' => __( '图片优化模块未启用。', 'wp-super-toolkit' ) ) );
@@ -901,6 +970,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_single_optimize_image(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		$id = absint( $_POST['id'] ?? 0 );
 		if ( $id <= 0 || ! isset( $this->loader->modules['image_optimizer'] ) ) {
@@ -919,6 +989,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_restore_image(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		$id = absint( $_POST['id'] ?? 0 );
 		if ( $id <= 0 || ! isset( $this->loader->modules['image_optimizer'] ) ) {
@@ -934,6 +1005,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_cache_action(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		$act = sanitize_key( (string) ( $_POST['cache_action'] ?? '' ) );
 
@@ -941,7 +1013,7 @@ class WPST_Admin {
 			$cnt = $this->loader->modules['page_cache']->purge_all( true );
 			wp_send_json_success(
 				array(
-					'message' => sprintf( __( '已清除 %d 个缓存与压缩资源文件。', 'wp-super-toolkit' ), $cnt ),
+					'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已清除 %d 个缓存与压缩资源文件。', 'wp-super-toolkit' ), $cnt ),
 					'stats'   => $this->loader->modules['page_cache']->get_cache_stats(),
 				)
 			);
@@ -993,16 +1065,16 @@ class WPST_Admin {
 			$gf = $this->loader->modules['google_fonts'];
 			if ( 'gfonts_clear' === $act ) {
 				$n = $gf->clear();
-				wp_send_json_success( array( 'message' => sprintf( __( '已删除 %d 个本地字体文件，页面会暂时改回 Google 地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+				wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已删除 %d 个本地字体文件，页面会暂时改回 Google 地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
 			}
 			$res = $gf->regenerate();
 			if ( 0 === $res['total'] ) {
 				wp_send_json_success( array( 'message' => __( '还没有发现 Google Fonts。开启后访问一次网站前台，插件会自动识别并下载。', 'wp-super-toolkit' ), 'reload' => true ) );
 			}
 			if ( $res['failed'] > 0 ) {
-				wp_send_json_error( array( 'message' => sprintf( __( '已重新生成 %1$d 项，%2$d 项下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
+				wp_send_json_error( array( 'message' => sprintf( /* translators: %1$d, %2$d: value shown in the message. */ __( '已重新生成 %1$d 项，%2$d 项下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
 			}
-			wp_send_json_success( array( 'message' => sprintf( __( '已重新下载 %d 项 Google Fonts，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已重新下载 %d 项 Google Fonts，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
 		}
 
 		if ( in_array( $act, array( 'ga_refresh', 'ga_clear' ), true ) ) {
@@ -1018,7 +1090,7 @@ class WPST_Admin {
 			if ( ! $res['ok'] ) {
 				wp_send_json_error( array( 'message' => __( '下载失败（页面继续使用 Google 原地址，稍后自动重试）：', 'wp-super-toolkit' ) . $res['message'] ) );
 			}
-			wp_send_json_success( array( 'message' => '' !== $res['message'] ? $res['message'] : sprintf( __( '已更新本地 gtag.js（%s）。', 'wp-super-toolkit' ), size_format( $res['bytes'] ) ), 'reload' => true ) );
+			wp_send_json_success( array( 'message' => '' !== $res['message'] ? $res['message'] : sprintf( /* translators: %s: value shown in the message. */ __( '已更新本地 gtag.js（%s）。', 'wp-super-toolkit' ), size_format( $res['bytes'] ) ), 'reload' => true ) );
 		}
 
 		if ( in_array( $act, array( 'assets_clear', 'assets_regenerate' ), true ) ) {
@@ -1028,16 +1100,16 @@ class WPST_Admin {
 			$ea = $this->loader->modules['external_assets'];
 			if ( 'assets_clear' === $act ) {
 				$n = $ea->clear();
-				wp_send_json_success( array( 'message' => sprintf( __( '已删除 %d 个本地文件，页面会暂时改回原地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
+				wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已删除 %d 个本地文件，页面会暂时改回原地址，访客访问后自动重新下载。', 'wp-super-toolkit' ), $n ), 'reload' => true ) );
 			}
 			$res = $ea->regenerate();
 			if ( 0 === $res['total'] ) {
 				wp_send_json_success( array( 'message' => __( '还没有发现可本地化的外部文件。开启后访问一次网站前台，插件会自动识别并下载。', 'wp-super-toolkit' ), 'reload' => true ) );
 			}
 			if ( $res['failed'] > 0 ) {
-				wp_send_json_error( array( 'message' => sprintf( __( '已重新下载 %1$d 项，%2$d 项失败（页面继续使用原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
+				wp_send_json_error( array( 'message' => sprintf( /* translators: %1$d, %2$d: value shown in the message. */ __( '已重新下载 %1$d 项，%2$d 项失败（页面继续使用原地址，稍后自动重试）：', 'wp-super-toolkit' ), $res['ok'], $res['failed'] ) . implode( '；', array_slice( array_values( $res['errors'] ), 0, 2 ) ) ) );
 			}
-			wp_send_json_success( array( 'message' => sprintf( __( '已重新下载 %d 项外部文件，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
+			wp_send_json_success( array( 'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已重新下载 %d 项外部文件，并清除了页面缓存。', 'wp-super-toolkit' ), $res['ok'] ), 'reload' => true ) );
 		}
 
 		if ( 'deploy_dropin' === $act && isset( $this->loader->modules['page_cache'] ) ) {
@@ -1049,7 +1121,7 @@ class WPST_Admin {
 			$res = $this->loader->modules['preloader']->purge_and_preload();
 			wp_send_json_success(
 				array(
-					'message' => sprintf( __( '已清除 %1$d 个缓存文件，并加入 %2$d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['deleted'], (int) $res['queued'] ),
+					'message' => sprintf( /* translators: %1$d, %2$d: value shown in the message. */ __( '已清除 %1$d 个缓存文件，并加入 %2$d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['deleted'], (int) $res['queued'] ),
 					'stats'   => $this->loader->modules['page_cache']->get_cache_stats(),
 					'data'    => $res,
 				)
@@ -1060,7 +1132,7 @@ class WPST_Admin {
 			$res = $this->loader->modules['preloader']->start_sitemap_preload();
 			wp_send_json_success(
 				array(
-					'message' => sprintf( __( '已加入 %d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['queued'] ),
+					'message' => sprintf( /* translators: %d: value shown in the message. */ __( '已加入 %d 个页面至预加载队列。', 'wp-super-toolkit' ), (int) $res['queued'] ),
 					'data'    => $res,
 				)
 			);
@@ -1075,13 +1147,15 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_db_clean(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		if ( ! isset( $this->loader->modules['db_cleaner'] ) ) {
 			wp_send_json_error( array( 'message' => __( '数据库清理模块未启用。', 'wp-super-toolkit' ) ) );
 		}
-		$raw     = (string) wp_unslash( $_POST['targets'] ?? '[]' );
+		$raw     = isset( $_POST['targets'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['targets'] ) ) : '[]';
 		$targets = json_decode( $raw, true );
-		if ( ! is_array( $targets ) || empty( $targets ) ) {
+		$targets = is_array( $targets ) ? array_values( array_filter( array_map( static fn( $t ): string => sanitize_key( is_scalar( $t ) ? (string) $t : '' ), $targets ) ) ) : array();
+		if ( empty( $targets ) ) {
 			wp_send_json_error( array( 'message' => __( '请至少选择一项要清理的数据。', 'wp-super-toolkit' ) ) );
 		}
 		$cleaned = $this->loader->modules['db_cleaner']->clean( $targets );
@@ -1100,6 +1174,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_check_github_update(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		if ( ! isset( $this->loader->modules['github_updater'] ) ) {
 			wp_send_json_error( array( 'message' => __( 'GitHub 自动更新模块未加载。', 'wp-super-toolkit' ) ) );
@@ -1132,8 +1207,8 @@ class WPST_Admin {
 				'html_url'        => (string) $release['html_url'],
 				'published_at'    => (string) $release['published_at'],
 				'message'         => $has_update
-					? sprintf( __( '发现新版本 v%s。', 'wp-super-toolkit' ), $latest )
-					: sprintf( __( '当前已是最新版本 (v%s)。', 'wp-super-toolkit' ), WPST_VERSION ),
+					? sprintf( /* translators: %s: value shown in the message. */ __( '发现新版本 v%s。', 'wp-super-toolkit' ), $latest )
+					: sprintf( /* translators: %s: value shown in the message. */ __( '当前已是最新版本 (v%s)。', 'wp-super-toolkit' ), WPST_VERSION ),
 			)
 		);
 	}
@@ -1145,6 +1220,7 @@ class WPST_Admin {
 	 * @return void
 	 */
 	public function ajax_update_self(): void {
+		check_ajax_referer( 'wpst_admin_nonce', 'nonce' );
 		$this->verify_ajax();
 		$plugins_url = admin_url( 'plugins.php' );
 		if ( ! current_user_can( 'update_plugins' ) ) {
@@ -1182,7 +1258,7 @@ class WPST_Admin {
 		if ( ! is_object( $item ) || empty( $item->new_version ) || ! version_compare( (string) $item->new_version, WPST_VERSION, '>' ) ) {
 			wp_send_json_error(
 				array(
-					'message'     => sprintf( __( '没有找到比 v%s 更新的版本，请先点「检查新版本」。', 'wp-super-toolkit' ), WPST_VERSION ),
+					'message'     => sprintf( /* translators: %s: value shown in the message. */ __( '没有找到比 v%s 更新的版本，请先点「检查新版本」。', 'wp-super-toolkit' ), WPST_VERSION ),
 					'plugins_url' => $plugins_url,
 				)
 			);
@@ -1201,7 +1277,7 @@ class WPST_Admin {
 			wp_send_json_success(
 				array(
 					'new_version' => (string) $item->new_version,
-					'message'     => sprintf( __( '已更新到 v%s，正在刷新页面…', 'wp-super-toolkit' ), (string) $item->new_version ),
+					'message'     => sprintf( /* translators: %s: value shown in the message. */ __( '已更新到 v%s，正在刷新页面…', 'wp-super-toolkit' ), (string) $item->new_version ),
 				)
 			);
 		} elseif ( false === $result ) {
@@ -1216,7 +1292,7 @@ class WPST_Admin {
 
 		wp_send_json_error(
 			array(
-				'message'     => sprintf( __( '更新失败：%s', 'wp-super-toolkit' ), '' !== $error ? wp_strip_all_tags( $error ) : __( '未知错误', 'wp-super-toolkit' ) ),
+				'message'     => sprintf( /* translators: %s: value shown in the message. */ __( '更新失败：%s', 'wp-super-toolkit' ), '' !== $error ? wp_strip_all_tags( $error ) : __( '未知错误', 'wp-super-toolkit' ) ),
 				'plugins_url' => $plugins_url,
 			)
 		);

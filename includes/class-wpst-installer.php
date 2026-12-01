@@ -12,6 +12,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
 class WPST_Installer {
 
 	/**
@@ -71,8 +75,8 @@ class WPST_Installer {
 			$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
 			if ( file_exists( $dropin ) && is_writable( $dropin ) ) {
 				$content = (string) file_get_contents( $dropin );
-				if ( strpos( $content, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) !== false ) {
-					@unlink( $dropin );
+				if ( self::is_own_dropin( $content ) ) {
+					wp_delete_file( $dropin );
 				}
 			}
 		}
@@ -252,32 +256,14 @@ class WPST_Installer {
 	}
 
 	/**
-	 * Initialize default plugin options if they do not exist yet.
+	 * Default value of every plugin setting, by option name. Also the schema the settings
+	 * screen sanitizes against (WPST_Admin::sanitize_settings()).
 	 *
-	 * @return void
+	 * @return array<string, array<string, mixed>>
 	 */
-	public static function maybe_seed_default_options(): void {
-		// The defaults only need adding once per plugin version (each request used to build them,
-		// reading advanced-cache.php and loading two module files every time).
-		if ( WPST_VERSION === get_option( 'wpst_defaults_seeded', '' ) ) {
-			return;
-		}
-		if ( self::seed_default_options() ) {
-			update_option( 'wpst_defaults_seeded', WPST_VERSION );
-		}
-	}
-
-	/**
-	 * Initialize default plugin options if they do not exist yet.
-	 *
-	 * @return bool False when module files it needs are missing (a half-copied update); nothing is written then.
-	 */
-	public static function seed_default_options(): bool {
+	public static function default_options(): array {
 		foreach ( array( 'WPST_Last_Modified' => 'includes/modules/last-modified/class-wpst-last-modified.php', 'WPST_Antispam' => 'includes/modules/antispam/class-wpst-antispam.php' ) as $class => $file ) {
-			if ( ! class_exists( $class ) ) {
-				if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
-					return false;
-				}
+			if ( ! class_exists( $class ) && is_readable( WPST_PLUGIN_DIR . $file ) ) {
 				require_once WPST_PLUGIN_DIR . $file;
 			}
 		}
@@ -410,6 +396,40 @@ class WPST_Installer {
 		);
 
 		$defaults['wpst_antispam_settings'] = WPST_Antispam::defaults();
+		return $defaults;
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return void
+	 */
+	public static function maybe_seed_default_options(): void {
+		// The defaults only need adding once per plugin version (each request used to build them,
+		// reading advanced-cache.php and loading two module files every time).
+		if ( WPST_VERSION === get_option( 'wpst_defaults_seeded', '' ) ) {
+			return;
+		}
+		if ( self::seed_default_options() ) {
+			update_option( 'wpst_defaults_seeded', WPST_VERSION );
+		}
+	}
+
+	/**
+	 * Initialize default plugin options if they do not exist yet.
+	 *
+	 * @return bool False when module files it needs are missing (a half-copied update); nothing is written then.
+	 */
+	public static function seed_default_options(): bool {
+		foreach ( array( 'WPST_Last_Modified' => 'includes/modules/last-modified/class-wpst-last-modified.php', 'WPST_Antispam' => 'includes/modules/antispam/class-wpst-antispam.php' ) as $class => $file ) {
+			if ( ! class_exists( $class ) ) {
+				if ( ! is_readable( WPST_PLUGIN_DIR . $file ) ) {
+					return false;
+				}
+				require_once WPST_PLUGIN_DIR . $file;
+			}
+		}
+		$defaults = self::default_options();
 
 		// Fresh install with page cache on: deploy advanced-cache.php + WP_CACHE once on
 		// the next admin request (see WPST_Page_Cache::maybe_autodeploy_advanced_cache()).
@@ -435,6 +455,32 @@ class WPST_Installer {
 	}
 
 	/**
+	 * Markers that identify an advanced-cache.php drop-in written by this plugin.
+	 */
+	public const DROPIN_MARKERS = array(
+		'WPST_ADVANCED_CACHE',
+		/* wpst-github-only:start */
+		'WP_SUPER_TOOLKIT_ADVANCED_CACHE', // Drop-ins written before 1.4.28.
+		/* wpst-github-only:end */
+	);
+
+	/**
+	 * Whether advanced-cache.php contents were written by this plugin (so it may be replaced or
+	 * removed). A drop-in of any other cache plugin is never touched.
+	 *
+	 * @param string $contents File contents.
+	 * @return bool
+	 */
+	public static function is_own_dropin( string $contents ): bool {
+		foreach ( self::DROPIN_MARKERS as $marker ) {
+			if ( false !== strpos( $contents, "'" . $marker . "'" ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Whether wp-content/advanced-cache.php exists and belongs to another plugin
 	 * (WP Rocket, W3TC, LiteSpeed Cache, ...). Page cache then stays off by default
 	 * so two page caches never run at once.
@@ -454,7 +500,7 @@ class WPST_Installer {
 			return false;
 		}
 		$c = (string) @file_get_contents( $dropin );
-		return strpos( $c, 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) === false;
+		return ! self::is_own_dropin( $c );
 	}
 
 	/**
@@ -587,12 +633,7 @@ class WPST_Installer {
 			WP_CONTENT_DIR . '/cache/wpst-min/js',
 		);
 
-		if ( function_exists( 'wp_upload_dir' ) ) {
-			$upload = wp_upload_dir();
-			if ( ! empty( $upload['basedir'] ) ) {
-				$dirs[] = trailingslashit( $upload['basedir'] ) . 'wpst-backup';
-			}
-		}
+		// The image backup folder is created (with a random name and deny rules) on first use.
 
 		foreach ( $dirs as $dir ) {
 			if ( ! is_dir( $dir ) ) {

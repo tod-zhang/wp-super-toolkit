@@ -24,6 +24,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WPST_HTML_Optimizer {
 
 	/**
+	 * Output buffer level opened by this class (0 when none is open).
+	 *
+	 * @var int
+	 */
+	private int $buffer_level = 0;
+
+	/**
 	 * Page cache instance.
 	 *
 	 * @var WPST_Page_Cache
@@ -122,7 +129,76 @@ class WPST_HTML_Optimizer {
 
 		if ( ! is_admin() ) {
 			add_action( 'template_redirect', array( $this, 'start_buffer' ), 2 );
+			add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_front_assets' ) );
+			add_filter( 'script_loader_tag', array( $this, 'filter_own_script_tags' ), 10, 2 );
 		}
+	}
+
+	/**
+	 * Script handles this module enqueues on the front end; they must never be delayed themselves.
+	 */
+	public const FRONT_SCRIPTS = array( 'wpst-delay-js', 'wpst-yt-facade', 'wpst-prefetch' );
+
+	/**
+	 * Enqueue the front-end helpers the enabled options need (Delay JS loader, YouTube facade
+	 * player, hover prefetcher) and the Critical CSS, all through the WordPress script/style API.
+	 *
+	 * @return void
+	 */
+	public function enqueue_front_assets(): void {
+		$settings = $this->get_settings();
+		$light    = ( function_exists( 'is_user_logged_in' ) && is_user_logged_in() )
+			|| ( class_exists( 'WPST_Loader', false ) && '' !== WPST_Loader::active_optimizer_plugin() );
+		$base     = WPST_PLUGIN_URL . 'includes/modules/performance/assets/';
+
+		if ( ! $light && ! empty( $settings['delay_js'] ) ) {
+			wp_enqueue_script( 'wpst-delay-js', $base . 'wpst-delay-js.js', array(), WPST_VERSION, true );
+		}
+		if ( ! empty( $settings['youtube_facade'] ) ) {
+			wp_enqueue_script( 'wpst-yt-facade', $base . 'wpst-yt-facade.js', array(), WPST_VERSION, true );
+		}
+		if ( ! empty( $settings['preload_hover_links'] ) ) {
+			wp_enqueue_script( 'wpst-prefetch', $base . 'wpst-prefetch.js', array(), WPST_VERSION, true );
+		}
+
+		$critical = trim( (string) ( $settings['critical_css'] ?? '' ) );
+		if ( ! $light && '' !== $critical ) {
+			wp_register_style( 'wpst-critical-css', false, array(), WPST_VERSION );
+			wp_enqueue_style( 'wpst-critical-css' );
+			wp_add_inline_style( 'wpst-critical-css', $this->minify_css_string( wp_strip_all_tags( $critical ) ) );
+		}
+	}
+
+	/**
+	 * Mark this module's own scripts so Delay JS leaves them alone, and hand the Delay JS
+	 * loader its settings as data attributes.
+	 *
+	 * @param string $tag    Script tag HTML.
+	 * @param string $handle Script handle.
+	 * @return string
+	 */
+	public function filter_own_script_tags( $tag, $handle ): string {
+		$tag = (string) $tag;
+		if ( ! in_array( $handle, self::FRONT_SCRIPTS, true ) ) {
+			return $tag;
+		}
+		$attrs = ' data-wpst-no-delay="1"';
+		if ( 'wpst-delay-js' === $handle ) {
+			$attrs .= self::delay_js_attributes( $this->get_settings() );
+		}
+		return (string) preg_replace( '#<script\b(?=[^>]*\bsrc=)#i', '<script' . $attrs, $tag, 1 );
+	}
+
+	/**
+	 * Data attributes that configure the Delay JS loader (fallback timeout, idle mode).
+	 *
+	 * @param array<string, mixed> $settings Performance settings.
+	 * @return string
+	 */
+	public static function delay_js_attributes( array $settings ): string {
+		$ms   = max( 0, (int) ( $settings['delay_js_timeout'] ?? 10 ) ) * 1000;
+		$idle = 'idle' === ( $settings['delay_js_mode'] ?? 'interaction' );
+		return ' data-timeout="' . esc_attr( (string) $ms ) . '" data-idle="' . ( $idle ? '1' : '0' ) . '"';
 	}
 
 	/**
@@ -173,11 +249,31 @@ class WPST_HTML_Optimizer {
 		if ( function_exists( 'is_feed' ) && is_feed() ) {
 			return;
 		}
-		if ( ! empty( $_SERVER['REQUEST_METHOD'] ) && 'GET' !== strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) ) {
+		if ( 'GET' !== WPST_Request::method() ) {
 			return;
 		}
 
 		ob_start( array( $this, 'process_buffer' ) );
+		$this->buffer_level = ob_get_level();
+		add_action( 'shutdown', array( $this, 'end_buffer' ), 0 );
+	}
+
+	/**
+	 * Close the buffer opened by start_buffer() (and any buffer opened inside it) when WordPress
+	 * shuts down, so the processed page is flushed before WordPress's own wp_ob_end_flush_all().
+	 *
+	 * @return void
+	 */
+	public function end_buffer(): void {
+		if ( $this->buffer_level < 1 ) {
+			return;
+		}
+		while ( ob_get_level() >= $this->buffer_level ) {
+			if ( ! ob_end_flush() ) {
+				break;
+			}
+		}
+		$this->buffer_level = 0;
 	}
 
 	/**
@@ -241,7 +337,8 @@ class WPST_HTML_Optimizer {
 	public function optimize_html( string $html, ?array $context = null ): string {
 		$settings = $this->get_settings();
 		$site_url = rtrim( (string) ( $context['site_url'] ?? home_url() ), '/' );
-		$abspath  = rtrim( (string) ( $context['abspath'] ?? ABSPATH ), '/\\' );
+		// '' = map URLs with WordPress's own directory/URL pairs (see WPST_Paths); tests pass a root.
+		$abspath  = rtrim( (string) ( $context['abspath'] ?? '' ), '/\\' );
 		$uploads  = $context['uploads'] ?? null;
 		$light    = ! empty( $context['light'] );
 		// NitroPack / WP Rocket / Perfmatters already rewrite scripts and styles.
@@ -266,7 +363,7 @@ class WPST_HTML_Optimizer {
 		// 0c. Fonts: font-display: swap everywhere ("system fonts first") and automatic preload.
 		if ( ! $light && class_exists( 'WPST_Font_Optimizer', false ) && ( ! empty( $settings['font_display_swap'] ) || ! empty( $settings['preload_fonts_auto'] ) ) ) {
 			$min_dir = '' !== $this->min_dir_override ? $this->min_dir_override : WP_CONTENT_DIR . '/cache/wpst-min';
-			$fonts   = new WPST_Font_Optimizer( rtrim( $min_dir, '/\\' ) . '/css', $site_url . '/wp-content/cache/wpst-min/css' );
+			$fonts   = new WPST_Font_Optimizer( rtrim( $min_dir, '/\\' ) . '/css', $this->min_url( 'css' ) );
 			if ( ! empty( $settings['font_display_swap'] ) ) {
 				$html = $fonts->apply_font_display( $html, $site_url, $abspath );
 			}
@@ -323,10 +420,6 @@ class WPST_HTML_Optimizer {
 			if ( '' !== $head_hints && stripos( $html, '</head>' ) !== false ) {
 				$html = self::rx( '#</head>#i', $head_hints . "\n</head>", $html, 1 );
 			}
-			$hover_js = $this->preloader->build_hover_prefetch_script();
-			if ( '' !== $hover_js && stripos( $html, '</body>' ) !== false ) {
-				$html = self::rx( '#</body>#i', $hover_js . "\n</body>", $html, 1 );
-			}
 		}
 
 		// Our own resource hints (step 8) may preload a Google font or list the Google hosts: localize / drop them too.
@@ -373,6 +466,16 @@ class WPST_HTML_Optimizer {
 	}
 
 	/**
+	 * Public URL of the minified CSS / JS folder (wp-content/cache/wpst-min/{type}).
+	 *
+	 * @param string $type 'css' or 'js'.
+	 * @return string
+	 */
+	private function min_url( string $type ): string {
+		return WPST_Paths::cache_url( 'wpst-min/' . $type );
+	}
+
+	/**
 	 * Add missing `width` and `height` attributes to local <img> tags to eliminate CLS.
 	 *
 	 * @param string $html     HTML document.
@@ -395,16 +498,12 @@ class WPST_HTML_Optimizer {
 				if ( ! preg_match( '/\bsrc=["\']([^"\']+)["\']/i', $tag, $sm ) ) {
 					return $tag;
 				}
-				$src = strtok( $sm[1], '?' ) ?: $sm[1];
-				if ( str_starts_with( $src, $site_url ) ) {
-					$rel = substr( $src, strlen( $site_url ) );
-				} elseif ( str_starts_with( $src, '/' ) && ! str_starts_with( $src, '//' ) ) {
-					$rel = $src;
-				} else {
+				$file = WPST_Paths::local_file( html_entity_decode( $sm[1], ENT_QUOTES ), $site_url, $abspath );
+				if ( '' === $file ) {
 					return $tag;
 				}
 
-				$info = $this->get_image_dimensions( $abspath . $rel );
+				$info = $this->get_image_dimensions( $file );
 				if ( null === $info ) {
 					return $tag;
 				}
@@ -489,11 +588,7 @@ class WPST_HTML_Optimizer {
 			$html
 		);
 
-		if ( $replaced && stripos( $html, '</body>' ) !== false ) {
-			$script = '<script data-wpst-no-delay="1">(function(){document.addEventListener("click",function(e){var box=e.target.closest&&e.target.closest(".wpst-yt-facade");if(!box)return;var f=document.createElement("iframe");f.src=box.getAttribute("data-src");f.setAttribute("frameborder","0");f.setAttribute("allow","accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture");f.setAttribute("allowfullscreen","1");f.style.cssText="position:absolute;inset:0;width:100%;height:100%;border:0;";box.innerHTML="";box.appendChild(f);});})();</script>';
-			$html   = self::rx( '#</body>#i', $script . "\n</body>", $html, 1 );
-		}
-
+		// The click handler that swaps in the player is the enqueued wpst-yt-facade script.
 		return $html;
 	}
 
@@ -659,7 +754,7 @@ class WPST_HTML_Optimizer {
 		// A failed scan would look like "nothing is used" and strip every rule: give up instead
 		// (the page buffer then serves the page untouched and does not cache it).
 		if ( false === $n_tags || false === $n_ids || false === $n_cls ) {
-			throw new \RuntimeException( 'RUCSS: could not scan the page (' . preg_last_error_msg() . ')' );
+			throw new \RuntimeException( 'RUCSS: could not scan the page (' . esc_html( preg_last_error_msg() ) . ')' );
 		}
 
 		ksort( $used_tags );
@@ -674,10 +769,25 @@ class WPST_HTML_Optimizer {
 	}
 
 	/**
-	 * Read a cached RUCSS result, or compute and store it.
+	 * File name (in the rucss cache folder) of the trimmed stylesheet for a key, '' when it
+	 * could not be written.
 	 *
-	 * @param string   $key     Cache key (already unique for input CSS + used selectors + safelist).
-	 * @param callable $compute Produces the trimmed CSS on a miss.
+	 * @param string   $key     Cache key.
+	 * @param callable $compute Produces the CSS.
+	 * @return string
+	 */
+	private function rucss_cached_file( string $key, callable $compute ): string {
+		$dir  = ( '' !== $this->min_dir_override ? rtrim( $this->min_dir_override, '/\\' ) : WP_CONTENT_DIR . '/cache/wpst-min' ) . '/rucss';
+		$name = md5( $key ) . '.css';
+		$this->rucss_cached( $key, $compute );
+		return is_readable( $dir . '/' . $name ) ? $name : '';
+	}
+
+	/**
+	 * Trimmed CSS for a key, computed once and kept as a file in wp-content/cache/wpst-min/rucss.
+	 *
+	 * @param string   $key     Cache key.
+	 * @param callable $compute Produces the CSS.
 	 * @return string
 	 */
 	private function rucss_cached( string $key, callable $compute ): string {
@@ -688,9 +798,9 @@ class WPST_HTML_Optimizer {
 		}
 		$out = (string) $compute();
 		if ( is_dir( $dir ) || @mkdir( $dir, 0755, true ) ) {
-			$tmp = $file . '.tmp.' . uniqid( '', true );
+			$tmp = $dir . '/.wpst-tmp-' . bin2hex( random_bytes( 8 ) );
 			if ( false !== @file_put_contents( $tmp, $out ) && ! @rename( $tmp, $file ) ) {
-				@unlink( $tmp );
+				wp_delete_file( $tmp );
 			}
 		}
 		return $out;
@@ -854,7 +964,7 @@ class WPST_HTML_Optimizer {
 		$async_css  = ! empty( $settings['async_css'] );
 		$safelist   = array_values( array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) ( $settings['rucss_safelist'] ?? '' ) ) ?: array() ) ) );
 		$used       = $rucss ? $this->extract_used_selectors( $html ) : null;
-		$used_hash  = null !== $used ? md5( serialize( $used ) . '|' . implode( "\n", $safelist ) ) : '';
+		$used_hash  = null !== $used ? md5( (string) wp_json_encode( $used ) . '|' . implode( "\n", $safelist ) ) : '';
 
 		// Apply RUCSS / minification to inline <style> tags when enabled.
 		if ( $rucss || $minify_css ) {
@@ -887,7 +997,7 @@ class WPST_HTML_Optimizer {
 		if ( ( $minify_css || $rucss || $async_css ) && stripos( $html, '<link' ) !== false ) {
 			$min_dir  = '' !== $this->min_dir_override ? $this->min_dir_override : WP_CONTENT_DIR . '/cache/wpst-min';
 			$css_dir  = rtrim( $min_dir, '/\\' ) . '/css';
-			$css_url  = $site_url . '/wp-content/cache/wpst-min/css';
+			$css_url  = $this->min_url( 'css' );
 
 			$html = self::rx_cb(
 				'#<link\b[^>]*rel=["\']stylesheet["\'][^>]*>#i',
@@ -900,23 +1010,23 @@ class WPST_HTML_Optimizer {
 					$clean = strtok( $href, '?' ) ?: $href;
 
 					// Handle local files for minify / RUCSS.
-					$local_file = '';
-					if ( str_starts_with( $clean, $site_url ) ) {
-						$local_file = $abspath . substr( $clean, strlen( $site_url ) );
-					} elseif ( str_starts_with( $clean, '/' ) && ! str_starts_with( $clean, '//' ) ) {
-						$local_file = $abspath . $clean;
-					}
+					$local_file = WPST_Paths::local_file( $clean, $site_url, $abspath );
 
 					if ( '' !== $local_file && is_readable( $local_file ) && str_ends_with( strtolower( $local_file ), '.css' ) ) {
 						if ( $rucss ) {
-							$trimmed = $this->rucss_cached(
+							// The trimmed stylesheet is a cached .css file linked in place of the original
+							// (relative url() references are rewritten to absolute ones by the minifier).
+							$rucss_name = $this->rucss_cached_file(
 								'file|' . $local_file . '|' . (string) @filemtime( $local_file ) . '|' . $used_hash,
 								function () use ( $local_file, $safelist, $used, $clean ): string {
 									$raw = (string) file_get_contents( $local_file );
 									return $this->minify_css_string( $this->filter_unused_css( $raw, '', $safelist, $used ), dirname( $clean ) );
 								}
 							);
-							return '<style class="wpst-rucss" data-orig="' . esc_attr( basename( $local_file ) ) . '">' . $trimmed . '</style>';
+							if ( '' !== $rucss_name ) {
+								return str_replace( $hm[1], esc_url( $this->min_url( 'rucss' ) . '/' . $rucss_name ), $tag );
+							}
+							return $tag;
 						}
 
 						if ( $minify_css && ! str_ends_with( strtolower( $local_file ), '.min.css' ) ) {
@@ -951,13 +1061,7 @@ class WPST_HTML_Optimizer {
 			);
 		}
 
-		// Inject Critical CSS into <head> if provided.
-		$critical = trim( (string) ( $settings['critical_css'] ?? '' ) );
-		if ( '' !== $critical && stripos( $html, '</head>' ) !== false ) {
-			$critical_min = $this->minify_css_string( $critical );
-			$html         = self::rx( '#</head>#i', '<style id="wpst-critical-css">' . $critical_min . '</style></head>', $html, 1 );
-		}
-
+		// Critical CSS is added with wp_add_inline_style() (see enqueue_front_assets()).
 		return $html;
 	}
 
@@ -1057,8 +1161,6 @@ class WPST_HTML_Optimizer {
 		$minify_js     = ! empty( $settings['minify_js'] );
 		$defer_js      = ! empty( $settings['defer_js'] );
 		$delay_js      = ! empty( $settings['delay_js'] );
-		$delay_timeout = max( 0, (int) ( $settings['delay_js_timeout'] ?? 10 ) );
-		$delay_idle    = 'idle' === ( $settings['delay_js_mode'] ?? 'interaction' );
 		// Scope "third_party": only scripts from other domains (plus known tracker snippets) are delayed.
 		$third_only  = 'third_party' === ( $settings['delay_js_scope'] ?? 'all' );
 		$first_hosts = $third_only ? self::first_party_hosts( $site_url, $settings ) : array();
@@ -1068,7 +1170,7 @@ class WPST_HTML_Optimizer {
 
 		$min_dir = '' !== $this->min_dir_override ? $this->min_dir_override : WP_CONTENT_DIR . '/cache/wpst-min';
 		$js_dir  = rtrim( $min_dir, '/\\' ) . '/js';
-		$js_url  = $site_url . '/wp-content/cache/wpst-min/js';
+		$js_url  = $this->min_url( 'js' );
 
 		$has_delayed = false;
 
@@ -1133,12 +1235,7 @@ class WPST_HTML_Optimizer {
 				// 1. Minify local external JS file when enabled.
 				if ( $minify_js && '' !== $src ) {
 					$clean      = strtok( $src, '?' ) ?: $src;
-					$local_file = '';
-					if ( str_starts_with( $clean, $site_url ) ) {
-						$local_file = $abspath . substr( $clean, strlen( $site_url ) );
-					} elseif ( str_starts_with( $clean, '/' ) && ! str_starts_with( $clean, '//' ) ) {
-						$local_file = $abspath . $clean;
-					}
+					$local_file = WPST_Paths::local_file( $clean, $site_url, $abspath );
 
 					if ( '' !== $local_file && is_readable( $local_file ) && str_ends_with( strtolower( $local_file ), '.js' ) && ! str_ends_with( strtolower( $local_file ), '.min.js' ) ) {
 						if ( ! is_dir( $js_dir ) ) {
@@ -1204,7 +1301,7 @@ class WPST_HTML_Optimizer {
 						// deferred `wp-i18n-js` ("wp is not defined"). A data: URL script with `defer`
 						// runs right after it instead.
 						$attrs = self::rx( '/\s*\btype=["\'][^"\']*["\']/i', '', $attrs );
-						return '<script' . $attrs . ' src="data:text/javascript;base64,' . base64_encode( $body ) . '" defer></script>';
+						return '<script' . $attrs . ' src="data:text/javascript;base64,' . base64_encode( $body ) . '" defer></script>'; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the page's own inline script as a data: URI so it can be deferred.
 					}
 				}
 
@@ -1213,13 +1310,7 @@ class WPST_HTML_Optimizer {
 			$html
 		);
 
-		// Inject compact interaction-driven Delay JS bootstrapper before </body>.
-		if ( $has_delayed && stripos( $html, '</body>' ) !== false ) {
-			$ms     = $delay_timeout * 1000;
-			$loader = '<script data-wpst-no-delay="1">' . $this->delay_js_loader( $ms, $delay_idle ) . '</script>';
-			$html   = self::rx( '#</body>#i', $loader . "\n</body>", $html, 1 );
-		}
-
+		// The loader that runs delayed scripts is the enqueued wpst-delay-js script.
 		return $html;
 	}
 
@@ -1242,7 +1333,7 @@ class WPST_HTML_Optimizer {
 	 * @return bool
 	 */
 	private static function filter_bool( string $hook, bool $default ): bool {
-		return function_exists( 'apply_filters' ) ? (bool) apply_filters( $hook, $default ) : $default;
+		return function_exists( 'apply_filters' ) ? (bool) apply_filters( $hook, $default ) : $default; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- callers pass wpst_* hook names.
 	}
 
 	/**
@@ -1289,7 +1380,7 @@ class WPST_HTML_Optimizer {
 			if ( ! preg_match( '#^(?:https?:)?//#i', $url ) ) {
 				$url = 'https://' . $url;
 			}
-			$host = strtolower( (string) parse_url( $url, PHP_URL_HOST ) );
+			$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
 			if ( '' !== $host ) {
 				$bare    = preg_replace( '/^www\./', '', $host );
 				$hosts[] = $bare;
@@ -1388,47 +1479,6 @@ class WPST_HTML_Optimizer {
 				|| ( null !== $first_hosts && ! self::is_third_party_script( html_entity_decode( $sm[1], ENT_QUOTES ), '', $first_hosts ) );
 		}
 		return $handles;
-	}
-
-	/**
-	 * Interaction-driven Delay JS bootstrapper (inline JS, no wrapper tag).
-	 *
-	 * - Any first interaction (scroll, pointer, touch, key, mouse move) runs the delayed
-	 *   scripts immediately and in document order; `$ms` > 0 adds a no-interaction fallback.
-	 *   Chrome fires a synthetic zero-movement `mousemove` after load (also in Lighthouse),
-	 *   which is ignored so it does not count as an interaction.
-	 * - Delayed scripts usually run after `DOMContentLoaded`/`load` already fired. Handlers
-	 *   they register for those events would never run, so while they execute, such
-	 *   registrations are captured and invoked once all delayed scripts have finished.
-	 *   Events that have not fired yet are left to fire normally (no double calls).
-	 *
-	 * - Idle mode (`$idle`): the scripts also start once the page has loaded and the browser is
-	 *   idle (`requestIdleCallback`), without waiting for an interaction; an earlier interaction
-	 *   still starts them right away.
-	 *
-	 * @param int  $ms   Fallback timeout in milliseconds (0 = interaction only).
-	 * @param bool $idle Run when the browser is idle after load.
-	 * @return string
-	 */
-	private function delay_js_loader( int $ms, bool $idle = false ): string {
-		$js = <<<'JS'
-(function(){var loaded=false,winLoaded=document.readyState==="complete",ev=["keydown","mousedown","mousemove","pointerdown","touchmove","touchstart","touchend","wheel","scroll"],queue=[],patched=[];
-window.addEventListener("load",function(){winLoaded=true;});
-function fired(t,n){if(n==="DOMContentLoaded")return document.readyState!=="loading";if(n==="load"&&t===window)return winLoaded;return false;}
-function patch(t){var orig=t.addEventListener;patched.push([t,orig]);t.addEventListener=function(n,f,o){if(f&&fired(t,n)){queue.push([t,n,f]);return;}return orig.call(this,n,f,o);};}
-function unpatch(){patched.forEach(function(p){p[0].addEventListener=p[1];});}
-function flush(){for(var i=0;i<queue.length;i++){var q=queue[i];try{var e=new Event(q[1]);if(typeof q[2]==="function"){q[2].call(q[0],e);}else if(q[2].handleEvent){q[2].handleEvent(e);}}catch(err){setTimeout(function(){throw err;});}}queue=[];unpatch();window.dispatchEvent(new Event("wpst-scripts-loaded"));}
-function trigger(e){if(e&&e.type==="mousemove"&&!e.movementX&&!e.movementY)return;run();}
-function run(){if(loaded)return;loaded=true;ev.forEach(function(e){window.removeEventListener(e,trigger,{passive:true});});patch(document);patch(window);var list=Array.prototype.slice.call(document.querySelectorAll("script[type='wpstlazyloadscript']"));(function next(i){if(i>=list.length){flush();return;}var old=list[i],s=document.createElement("script");Array.prototype.forEach.call(old.attributes,function(a){if(a.name==="type")return;if(a.name==="data-wpst-type"){s.type=a.value;return;}if(a.name==="data-wpst-src"){s.src=a.value;}else{s.setAttribute(a.name,a.value);}});if(s.src){s.async=false;s.onload=s.onerror=function(){next(i+1);};old.parentNode.replaceChild(s,old);}else{s.text=old.textContent;old.parentNode.replaceChild(s,old);next(i+1);}})(0);}
-ev.forEach(function(e){window.addEventListener(e,trigger,{passive:true});});
-JS;
-		$js = str_replace( "\n", '', $js );
-		if ( $idle ) {
-			$js .= 'function idle(){(window.requestIdleCallback||function(f){setTimeout(f,1);})(run,{timeout:3000});}if(winLoaded){idle();}else{window.addEventListener("load",idle);}';
-		} elseif ( $ms > 0 ) {
-			$js .= 'setTimeout(run,' . $ms . ');';
-		}
-		return $js . '})();';
 	}
 
 	/**

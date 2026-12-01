@@ -26,7 +26,7 @@ define( 'WPST_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
 // A half-written plugin folder (an update still copying, or one that stopped midway) must not
 // fatal every request: skip loading and say so in the admin until the files are complete.
-foreach ( array( 'class-wpst-installer.php', 'class-wpst-github-updater.php', 'class-wpst-update-emails.php', 'class-wpst-loader.php' ) as $wpst_core_file ) {
+foreach ( array( 'class-wpst-request.php', 'class-wpst-paths.php', 'class-wpst-installer.php', 'class-wpst-update-emails.php', 'class-wpst-loader.php' ) as $wpst_core_file ) {
 	if ( ! is_readable( WPST_PLUGIN_DIR . 'includes/' . $wpst_core_file ) ) {
 		add_action(
 			'admin_notices',
@@ -41,8 +41,14 @@ foreach ( array( 'class-wpst-installer.php', 'class-wpst-github-updater.php', 'c
 }
 unset( $wpst_core_file );
 
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-request.php';
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-paths.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
-require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
+/* wpst-github-only:start */
+if ( is_readable( WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php' ) ) {
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
+}
+/* wpst-github-only:end */
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-update-emails.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-loader.php';
 

@@ -41,7 +41,7 @@ if ( ! function_exists( 'wpst_current_url' ) ) {
 	 * @return string
 	 */
 	function wpst_current_url(): string {
-		$path = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$path = (string) wp_parse_url( WPST_Request::uri(), PHP_URL_PATH );
 		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) . '://' . (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
 		return esc_url_raw( $home . ( '' !== $path ? $path : '/' ) );
 	}

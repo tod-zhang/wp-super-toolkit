@@ -12,6 +12,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// SQL here interpolates only table names ($wpdb tables and this plugin's own), integer IDs that went
+// through absint()/intval(), and fixed conditions; every other value is passed through $wpdb->prepare().
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
 class WPST_DB_Cleaner {
 
 	/**

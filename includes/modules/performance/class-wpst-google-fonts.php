@@ -265,7 +265,7 @@ class WPST_Google_Fonts {
 		if ( str_starts_with( $url, '//' ) ) {
 			$url = 'https:' . $url;
 		}
-		$p = parse_url( $url );
+		$p = wp_parse_url( $url );
 		if ( ! is_array( $p ) || empty( $p['host'] ) || self::CSS_HOST !== strtolower( $p['host'] ) ) {
 			return null;
 		}
@@ -287,7 +287,7 @@ class WPST_Google_Fonts {
 		if ( str_starts_with( $url, '//' ) ) {
 			$url = 'https:' . $url;
 		}
-		$p = parse_url( $url );
+		$p = wp_parse_url( $url );
 		if ( ! is_array( $p ) || empty( $p['host'] ) || self::FONT_HOST !== strtolower( $p['host'] ) || empty( $p['path'] ) ) {
 			return null;
 		}
@@ -326,7 +326,7 @@ class WPST_Google_Fonts {
 	 * @return string
 	 */
 	public static function font_file_name( string $remote, string $format = '' ): string {
-		$path = (string) parse_url( $remote, PHP_URL_PATH );
+		$path = (string) wp_parse_url( $remote, PHP_URL_PATH );
 		$ext  = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 		if ( ! in_array( $ext, array( 'woff2', 'woff', 'ttf', 'otf', 'eot', 'svg' ), true ) ) {
 			$map = array( 'woff2' => 'woff2', 'woff' => 'woff', 'truetype' => 'ttf', 'opentype' => 'otf', 'embedded-opentype' => 'eot', 'svg' => 'svg' );
@@ -640,7 +640,7 @@ class WPST_Google_Fonts {
 			return false;
 		}
 		if ( ! @rename( $tmp, $path ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return false;
 		}
 		return true;
@@ -710,7 +710,7 @@ class WPST_Google_Fonts {
 		$base    = $this->base_dir();
 		foreach ( array( 'css', 'fonts' ) as $sub ) {
 			foreach ( glob( $base . '/' . $sub . '/*' ) ?: array() as $f ) {
-				if ( is_file( $f ) && @unlink( $f ) ) {
+				if ( is_file( $f ) && ( wp_delete_file( $f ) || ! file_exists( $f ) ) ) {
 					++$deleted;
 				}
 			}
@@ -750,7 +750,7 @@ class WPST_Google_Fonts {
 		foreach ( array( 'css', 'fonts' ) as $sub ) {
 			foreach ( glob( $base . '/' . $sub . '/*' ) ?: array() as $f ) {
 				if ( is_file( $f ) ) {
-					@unlink( $f );
+					wp_delete_file( $f );
 				}
 			}
 		}

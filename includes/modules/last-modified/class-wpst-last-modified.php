@@ -291,7 +291,7 @@ class WPST_Last_Modified {
 
 		if ( 'human' === $settings['time_format_mode'] && function_exists( 'human_time_diff' ) && $mod_ts ) {
 			$now          = function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : time();
-			$modified_str = sprintf( self::is_chinese_locale() ? '%s前' : __( '%s ago', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
+			$modified_str = sprintf( self::is_chinese_locale() ? '%s前' : /* translators: %s: value shown in the message. */ __( '%s ago', 'wp-super-toolkit' ), human_time_diff( $mod_ts, $now ) );
 		} else {
 			$modified_str = $mod_ts ? date_i18n( $date_fmt, $mod_ts ) : (string) $post->post_modified;
 		}
@@ -588,9 +588,15 @@ class WPST_Last_Modified {
 			'url'           => function_exists( 'get_permalink' ) ? (string) get_permalink( $post ) : '',
 		);
 
-		$html = "\n<script type=\"application/ld+json\" class=\"wpst-last-modified-schema\">" . wp_json_encode( $schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "</script>\n";
-		echo $html;
-		return $html;
+		// Default slash escaping plus hex-escaped <, >, & keep a "</script>" in a post title from
+		// ever closing the tag; WordPress builds the tag itself.
+		$json  = (string) wp_json_encode( $schema, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP );
+		$attrs = array(
+			'type'  => 'application/ld+json',
+			'class' => 'wpst-last-modified-schema',
+		);
+		wp_print_inline_script_tag( $json, $attrs );
+		return wp_get_inline_script_tag( $json, $attrs );
 	}
 
 	/**
@@ -623,7 +629,7 @@ class WPST_Last_Modified {
 		$editor    = $editor_id > 0 && function_exists( 'get_the_author_meta' ) ? (string) get_the_author_meta( 'display_name', $editor_id ) : '';
 		echo esc_html( (string) $post->post_modified );
 		if ( '' !== $editor ) {
-			echo '<br><small style="color:#646970;">' . esc_html( sprintf( __( '编辑者：%s', 'wp-super-toolkit' ), $editor ) ) . '</small>';
+			echo '<br><small style="color:#646970;">' . esc_html( sprintf( /* translators: %s: value shown in the message. */ __( '编辑者：%s', 'wp-super-toolkit' ), $editor ) ) . '</small>';
 		}
 	}
 

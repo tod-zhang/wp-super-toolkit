@@ -359,7 +359,8 @@ class WPST_Loader {
 	 * @return void
 	 */
 	public function maybe_teardown_page_cache(): void {
-		if ( ! defined( 'WP_CONTENT_DIR' ) || ! file_exists( rtrim( WP_CONTENT_DIR, '/\\' ) . '/cache/wpst-cache/config.php' ) ) {
+		$cache_root = defined( 'WP_CONTENT_DIR' ) ? rtrim( WP_CONTENT_DIR, '/\\' ) . '/cache/wpst-cache/' : '';
+		if ( '' === $cache_root || ( ! file_exists( $cache_root . 'config.json' ) && ! file_exists( $cache_root . 'config.php' ) ) ) {
 			return;
 		}
 		$files = array(

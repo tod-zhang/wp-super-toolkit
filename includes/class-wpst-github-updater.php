@@ -447,7 +447,7 @@ class WPST_GitHub_Updater {
 		$state['in_progress']    = false;
 		$state['failed_at']      = time();
 		$state['failed_version'] = '' !== $version ? $version : (string) $state['failed_version'];
-		$state['last_error']     = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $message ) : strip_tags( $message );
+		$state['last_error']     = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $message ) : wp_strip_all_tags( $message );
 		if ( ! $again ) {
 			$state['failures'] = (int) $state['failures'] + 1;
 		}
@@ -841,7 +841,7 @@ class WPST_GitHub_Updater {
 		}
 		$actual = (string) @hash_file( 'sha256', $file );
 		if ( ! hash_equals( $sha256, $actual ) ) {
-			@unlink( $file );
+			wp_delete_file( $file );
 			return new WP_Error( 'wpst_gh_checksum', __( '下载的安装包校验失败（SHA-256 与 GitHub 发布的不一致），已取消本次更新。', 'wp-super-toolkit' ) );
 		}
 		return $file;

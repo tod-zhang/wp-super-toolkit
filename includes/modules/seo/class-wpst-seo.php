@@ -497,7 +497,7 @@ class WPST_SEO {
 			$ctx   = array(
 				'id'               => (int) $term->term_id,
 				'term'             => html_entity_decode( (string) $term->name, ENT_QUOTES, 'UTF-8' ),
-				'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( (string) ( $term->description ?? '' ) ) ) ),
+				'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) ( $term->description ?? '' ) ) ) ),
 				'count'            => (int) ( $term->count ?? 0 ),
 			);
 			$label = $ctx['term'];
@@ -549,7 +549,7 @@ class WPST_SEO {
 	 * @return string
 	 */
 	public static function serp_breadcrumb( string $url ): string {
-		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : wp_parse_url( $url );
 		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
 			return $url;
 		}
@@ -1204,7 +1204,7 @@ class WPST_SEO {
 		}
 		$text = (string) preg_replace( '/<!--.*?-->/s', '', $text );
 		$text = (string) preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', '', $text );
-		$text = html_entity_decode( strip_tags( $text ), ENT_QUOTES, 'UTF-8' );
+		$text = html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES, 'UTF-8' );
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
 		if ( '' !== trim( $excerpt ) ) {
 			return $text;
@@ -1373,14 +1373,17 @@ class WPST_SEO {
 		}
 		$pt_obj = function_exists( 'get_post_type_object' ) ? get_post_type_object( $pt ) : null;
 		$parent = ! empty( $post->post_parent ) ? get_post( (int) $post->post_parent ) : null;
-		$focus  = (string) get_post_meta( $pid, 'rank_math_focus_keyword', true );
+		$focus     = (string) get_post_meta( $pid, 'rank_math_focus_keyword', true );
+		$protected = '' !== (string) ( $post->post_password ?? '' );
 
 		return array(
 			'id'               => $pid,
 			'title'            => html_entity_decode( (string) $post->post_title, ENT_QUOTES, 'UTF-8' ),
 			'parent_title'     => is_object( $parent ) ? (string) $parent->post_title : '',
-			'excerpt'          => self::auto_excerpt( (string) ( $post->post_excerpt ?? '' ), (string) ( $post->post_content ?? '' ) ),
-			'excerpt_only'     => trim( wpst_strip_all_tags( (string) ( $post->post_excerpt ?? '' ) ) ),
+			// A password-protected post never leaks its excerpt or content into meta tags, schema
+			// or the REST field (the head is the same for visitors with and without the password).
+			'excerpt'          => $protected ? '' : self::auto_excerpt( (string) ( $post->post_excerpt ?? '' ), (string) ( $post->post_content ?? '' ) ),
+			'excerpt_only'     => $protected ? '' : trim( wpst_strip_all_tags( (string) ( $post->post_excerpt ?? '' ) ) ),
 			'category'         => null !== $primary ? (string) $primary->name : ( $cats[0] ?? '' ),
 			'categories'       => implode( ', ', $cats ),
 			'tag'              => $tags[0] ?? '',
@@ -1432,7 +1435,7 @@ class WPST_SEO {
 		$ctx  = array(
 			'id'               => $tid,
 			'term'             => html_entity_decode( (string) $term->name, ENT_QUOTES, 'UTF-8' ),
-			'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', strip_tags( (string) ( $term->description ?? '' ) ) ) ),
+			'term_description' => trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) ( $term->description ?? '' ) ) ) ),
 			'pagenumber'       => $page,
 			'pagetotal'        => (int) ( $GLOBALS['wp_query']->max_num_pages ?? 0 ),
 			'customterm'       => static fn( string $k ): string => function_exists( 'get_term_meta' ) && is_scalar( $v = get_term_meta( $tid, $k, true ) ) ? (string) $v : '',
@@ -2006,7 +2009,7 @@ if ( ! function_exists( 'wpst_strip_all_tags' ) ) {
 	 * @return string
 	 */
 	function wpst_strip_all_tags( string $text ): string {
-		return function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $text ) : strip_tags( (string) preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', '', $text ) );
+		return function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $text ) : strip_tags( (string) preg_replace( '#<(script|style)[^>]*>.*?</\1>#is', '', $text ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback when wp_strip_all_tags() is not loaded.
 	}
 }
 

@@ -38,6 +38,7 @@ class WPST_SEO_Meta {
 		add_action( 'add_meta_boxes', array( $this, 'register_meta_box' ) );
 		add_action( 'save_post', array( $this, 'save_post' ), 10, 2 );
 		add_action( 'admin_init', array( $this, 'register_term_hooks' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_filter( 'user_contactmethods', array( $this, 'user_contact_methods' ) );
 	}
 
@@ -136,6 +137,25 @@ class WPST_SEO_Meta {
 	}
 
 	/**
+	 * Load the meta box CSS/JS on the post editor screens only.
+	 *
+	 * @param string $hook Admin page hook.
+	 * @return void
+	 */
+	public function enqueue_assets( $hook ): void {
+		if ( ! in_array( $hook, array( 'post.php', 'post-new.php' ), true ) ) {
+			return;
+		}
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( $screen && ! isset( WPST_SEO::public_post_types()[ (string) $screen->post_type ] ) ) {
+			return;
+		}
+		$base = plugin_dir_url( __FILE__ ) . 'assets/';
+		wp_enqueue_style( 'wpst-seo-metabox', $base . 'seo-metabox.css', array(), WPST_VERSION );
+		wp_enqueue_script( 'wpst-seo-metabox', $base . 'seo-metabox.js', array(), WPST_VERSION, true );
+	}
+
+	/**
 	 * Render the SEO box.
 	 *
 	 * @param WP_Post $post Post.
@@ -156,15 +176,6 @@ class WPST_SEO_Meta {
 
 		wp_nonce_field( 'wpst_seo_save', 'wpst_seo_nonce' );
 		?>
-		<style>
-			.wpst-seo-box{display:grid;gap:14px}.wpst-seo-box label{font-weight:600;display:flex;justify-content:space-between;gap:8px}
-			.wpst-seo-box input[type=text],.wpst-seo-box input[type=url],.wpst-seo-box textarea,.wpst-seo-box select{width:100%}
-			.wpst-seo-count{font-weight:400;color:#646970;font-variant-numeric:tabular-nums}.wpst-seo-count.is-over{color:#b32d2e}
-			.wpst-seo-serp{border:1px solid #dcdcde;border-radius:8px;padding:12px 14px;font-family:Arial,sans-serif;max-width:640px}
-			.wpst-seo-serp .u{color:#202124;font-size:12px;overflow-wrap:anywhere}.wpst-seo-serp .t{color:#1a0dab;font-size:19px;line-height:1.3;margin:3px 0}.wpst-seo-serp .d{color:#4d5156;font-size:13.5px}
-			.wpst-seo-tabs{display:flex;gap:4px;border-bottom:1px solid #dcdcde}.wpst-seo-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:6px 10px;cursor:pointer;margin-bottom:-1px}
-			.wpst-seo-tabs button.is-on{border-color:#2271b1;color:#2271b1;font-weight:600}.wpst-seo-pane[hidden]{display:none}.wpst-seo-hint{color:#646970;font-size:12px;margin:2px 0 0}
-		</style>
 		<div class="wpst-seo-box">
 			<div class="wpst-seo-tabs" role="tablist">
 				<button type="button" class="is-on" data-pane="general">常规</button>
@@ -247,34 +258,6 @@ class WPST_SEO_Meta {
 				</div>
 			</div>
 		</div>
-		<script>
-		(function () {
-			var box = document.getElementById('wpst-seo');
-			if (!box) return;
-			box.querySelectorAll('.wpst-seo-tabs button').forEach(function (b) {
-				b.addEventListener('click', function () {
-					box.querySelectorAll('.wpst-seo-tabs button').forEach(function (x) { x.classList.toggle('is-on', x === b); });
-					box.querySelectorAll('.wpst-seo-pane').forEach(function (p) { p.hidden = p.getAttribute('data-pane') !== b.getAttribute('data-pane'); });
-				});
-			});
-			var pvT = document.getElementById('wpst-seo-pv-title'), pvD = document.getElementById('wpst-seo-pv-desc');
-			var baseT = pvT.textContent, baseD = pvD.textContent;
-			function upd() {
-				box.querySelectorAll('.wpst-seo-count').forEach(function (c) {
-					var f = document.getElementById(c.getAttribute('data-for')), n = f.value.length, max = +c.getAttribute('data-max');
-					c.textContent = n ? n + ' / ' + max : '';
-					c.classList.toggle('is-over', n > max);
-				});
-				var t = document.getElementById('wpst-seo-title').value, d = document.getElementById('wpst-seo-desc').value;
-				pvT.textContent = t && t.indexOf('%') < 0 ? t : baseT;
-				pvD.textContent = d && d.indexOf('%') < 0 ? d : baseD;
-			}
-			box.addEventListener('input', upd);
-			var same = box.querySelector('[name="wpst_seo_tw_same"]'), tw = box.querySelector('[data-wpst-tw]');
-			same.addEventListener('change', function () { tw.hidden = same.checked; });
-			upd();
-		})();
-		</script>
 		<?php
 	}
 

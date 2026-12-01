@@ -142,26 +142,12 @@ class WPST_Preloader {
 		}
 
 		foreach ( $split( (string) ( $settings['preload_fonts'] ?? '' ) ) as $font_url ) {
-			$ext     = strtolower( (string) pathinfo( (string) parse_url( $font_url, PHP_URL_PATH ), PATHINFO_EXTENSION ) );
+			$ext     = strtolower( (string) pathinfo( (string) wp_parse_url( $font_url, PHP_URL_PATH ), PATHINFO_EXTENSION ) );
 			$mime    = 'woff2' === $ext ? 'font/woff2' : ( 'woff' === $ext ? 'font/woff' : 'font/ttf' );
 			$lines[] = '<link rel="preload" as="font" type="' . esc_attr( $mime ) . '" href="' . esc_url( $font_url ) . '" crossorigin>';
 		}
 
 		return implode( "\n", $lines );
-	}
-
-	/**
-	 * Build lightweight (<1KB) instant hover/touch link prefetcher script.
-	 *
-	 * @return string
-	 */
-	public function build_hover_prefetch_script(): string {
-		$settings = $this->page_cache->get_settings();
-		if ( empty( $settings['preload_hover_links'] ) ) {
-			return '';
-		}
-
-		return '<script data-wpst-no-delay="1">(function(){var done={},t;function pref(a){if(!a||!a.href||done[a.href])return;if(a.origin!==location.origin||a.pathname===location.pathname||a.href.indexOf("/wp-admin")!==-1||a.href.indexOf("#")!==-1)return;done[a.href]=1;var l=document.createElement("link");l.rel="prefetch";l.href=a.href;document.head.appendChild(l);}document.addEventListener("mouseover",function(e){var a=e.target.closest&&e.target.closest("a");if(!a)return;t=setTimeout(function(){pref(a);},65);},{passive:true});document.addEventListener("mouseout",function(){clearTimeout(t);},{passive:true});document.addEventListener("touchstart",function(e){var a=e.target.closest&&e.target.closest("a");if(a)pref(a);},{passive:true});})();</script>';
 	}
 
 	/**
@@ -171,11 +157,16 @@ class WPST_Preloader {
 	 * @return array{queued: int, sitemap: string}
 	 */
 	public function start_sitemap_preload( int $max_urls = 150 ): array {
-		$candidates = array(
-			home_url( '/sitemap_index.xml' ),
-			home_url( '/wp-sitemap.xml' ),
-			home_url( '/sitemap.xml' ),
-		);
+		// SEO plugins' index first, then the WordPress core sitemap index (its URL depends on the
+		// permalink structure, e.g. /?sitemap=index with plain permalinks), then /sitemap.xml.
+		$candidates = array( home_url( '/sitemap_index.xml' ) );
+		if ( function_exists( 'get_sitemap_url' ) ) {
+			$core_index = get_sitemap_url( 'index' );
+			if ( is_string( $core_index ) && '' !== $core_index ) {
+				$candidates[] = $core_index;
+			}
+		}
+		$candidates[] = home_url( '/sitemap.xml' );
 
 		$urls    = array( home_url( '/' ) );
 		$matched = '';
@@ -280,7 +271,7 @@ class WPST_Preloader {
 	 */
 	private function fetch_parallel( array $requests ): void {
 		// Same filter WordPress core uses for loopback requests (self-signed certs on staging/local).
-		$verify  = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false;
+		$verify  = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core filter (as used by spawn_cron()).
 		$options = array(
 			'timeout'         => 15,
 			'connect_timeout' => 5,
@@ -346,7 +337,7 @@ class WPST_Preloader {
 			$sitemap_url,
 			array(
 				'timeout'   => 10,
-				'sslverify' => function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false,
+				'sslverify' => function_exists( 'apply_filters' ) ? (bool) apply_filters( 'https_local_ssl_verify', false ) : false, // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core filter (as used by spawn_cron()).
 			)
 		);
 		if ( is_wp_error( $resp ) || 200 !== (int) wp_remote_retrieve_response_code( $resp ) ) {

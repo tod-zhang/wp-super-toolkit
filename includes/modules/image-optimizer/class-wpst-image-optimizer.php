@@ -16,6 +16,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WPST_Image_Optimizer {
 
 	/**
+	 * Output buffer level opened by this class (0 when none is open).
+	 *
+	 * @var int
+	 */
+	private int $buffer_level = 0;
+
+	/**
 	 * Image processing engine.
 	 *
 	 * @var WPST_Image_Engine
@@ -23,6 +30,11 @@ class WPST_Image_Optimizer {
 	public WPST_Image_Engine $engine;
 
 	/** Option holding attachment IDs waiting for background optimization. */
+	/**
+	 * Option holding the random part of the backup folder name.
+	 */
+	public const BACKUP_KEY_OPTION = 'wpst_image_backup_key';
+
 	const QUEUE_OPTION = 'wpst_image_opt_queue';
 
 	/** Option used as a lock so overlapping cron runs do not process the same queue. */
@@ -73,6 +85,7 @@ class WPST_Image_Optimizer {
 
 		// Media Library UI column.
 		if ( is_admin() ) {
+			add_action( 'admin_init', array( $this, 'protect_legacy_backup_dir' ) );
 			add_filter( 'manage_media_columns', array( $this, 'add_media_column' ) );
 			add_action( 'manage_media_custom_column', array( $this, 'render_media_column' ), 10, 2 );
 		}
@@ -239,7 +252,7 @@ class WPST_Image_Optimizer {
 
 		$upload                      = wp_upload_dir();
 		$settings['uploads_basedir'] = (string) ( $upload['basedir'] ?? '' );
-		$settings['backup_dir']      = '' !== $settings['uploads_basedir'] ? trailingslashit( $settings['uploads_basedir'] ) . 'wpst-backup' : '';
+		$settings['backup_dir']      = '' !== $settings['uploads_basedir'] ? self::backup_dir( $settings['uploads_basedir'] ) : '';
 
 		$main_res = $this->engine->optimize_file( $file, $settings );
 		if ( empty( $main_res['success'] ) ) {
@@ -411,22 +424,22 @@ class WPST_Image_Optimizer {
 		$file = get_attached_file( $attachment_id );
 		$meta = get_post_meta( $attachment_id, '_wpst_image_opt_meta', true );
 		if ( is_string( $file ) && '' !== $file ) {
-			@unlink( $file . '.webp' );
-			@unlink( $file . '.avif' );
+			wp_delete_file( $file . '.webp' );
+			wp_delete_file( $file . '.avif' );
 		}
 		if ( is_array( $meta ) ) {
 			$this->stats_apply( $meta, -1 );
 			if ( ! empty( $meta['backup_path'] ) && file_exists( (string) $meta['backup_path'] ) ) {
-				@unlink( (string) $meta['backup_path'] );
+				wp_delete_file( (string) $meta['backup_path'] );
 			}
 			if ( ! empty( $meta['thumbs'] ) && is_array( $meta['thumbs'] ) ) {
 				foreach ( $meta['thumbs'] as $t ) {
 					if ( ! empty( $t['file'] ) ) {
-						@unlink( (string) $t['file'] . '.webp' );
-						@unlink( (string) $t['file'] . '.avif' );
+						wp_delete_file( (string) $t['file'] . '.webp' );
+						wp_delete_file( (string) $t['file'] . '.avif' );
 					}
 					if ( ! empty( $t['backup_path'] ) && file_exists( (string) $t['backup_path'] ) ) {
-						@unlink( (string) $t['backup_path'] );
+						wp_delete_file( (string) $t['backup_path'] );
 					}
 				}
 			}
@@ -745,12 +758,63 @@ class WPST_Image_Optimizer {
 	}
 
 	/**
+	 * Older versions kept backups in uploads/wpst-backup (restore paths still point there): add
+	 * the same deny rules and index.php to that folder.
+	 *
+	 * @return void
+	 */
+	public function protect_legacy_backup_dir(): void {
+		$upload = wp_upload_dir( null, false );
+		$legacy = ! empty( $upload['basedir'] ) ? rtrim( (string) $upload['basedir'], '/\\' ) . '/wpst-backup' : '';
+		if ( '' !== $legacy && is_dir( $legacy ) && ! file_exists( $legacy . '/.htaccess' ) ) {
+			WPST_Image_Engine::protect_dir( $legacy );
+		}
+	}
+
+	/**
+	 * Folder for original-image backups: uploads/wpst-backup-<random key>. The key is generated
+	 * once per site, so the folder name cannot be guessed; the engine also writes a deny-all
+	 * .htaccess and an empty index.php into it.
+	 *
+	 * @param string $uploads_basedir Uploads root directory.
+	 * @return string
+	 */
+	public static function backup_dir( string $uploads_basedir ): string {
+		$key = (string) get_option( self::BACKUP_KEY_OPTION, '' );
+		if ( ! preg_match( '/^[a-f0-9]{16}$/', $key ) ) {
+			$key = bin2hex( random_bytes( 8 ) );
+			update_option( self::BACKUP_KEY_OPTION, $key, false );
+		}
+		return rtrim( $uploads_basedir, '/\\' ) . '/wpst-backup-' . $key;
+	}
+
+	/**
 	 * Start standalone output buffer when Performance module is inactive.
 	 *
 	 * @return void
 	 */
 	public function start_picture_buffer(): void {
 		ob_start( array( $this, 'picture_buffer_callback' ) );
+		$this->buffer_level = ob_get_level();
+		add_action( 'shutdown', array( $this, 'end_picture_buffer' ), 0 );
+	}
+
+	/**
+	 * Close the buffer opened by start_picture_buffer() (and any buffer opened inside it) when WordPress
+	 * shuts down, so the processed page is flushed before WordPress's own wp_ob_end_flush_all().
+	 *
+	 * @return void
+	 */
+	public function end_picture_buffer(): void {
+		if ( $this->buffer_level < 1 ) {
+			return;
+		}
+		while ( ob_get_level() >= $this->buffer_level ) {
+			if ( ! ob_end_flush() ) {
+				break;
+			}
+		}
+		$this->buffer_level = 0;
 	}
 
 	/**
@@ -1022,7 +1086,16 @@ APACHE;
 	 * @return string
 	 */
 	public function get_nginx_rewrite_rules(): string {
-		return <<<'NGINX'
+		$up   = wp_upload_dir( null, false );
+		$path = rtrim( (string) wp_parse_url( (string) ( $up['baseurl'] ?? '' ), PHP_URL_PATH ), '/' );
+		$path = '' !== $path ? $path : '/wp-content/uploads';
+		return str_replace( '/wp-content/uploads/', preg_quote( $path, '#' ) . '/', self::NGINX_TEMPLATE );
+	}
+
+	/**
+	 * Nginx rules template (the uploads path is filled in from wp_upload_dir()).
+	 */
+	private const NGINX_TEMPLATE = <<<'NGINX'
 # 在 http {} 块中添加以下 map 指令：
 map $http_accept $wpst_avif_suffix {
     default "";
@@ -1040,7 +1113,6 @@ location ~* ^/wp-content/uploads/.+\.(jpe?g|png)$ {
     try_files $uri$wpst_avif_suffix $uri$wpst_webp_suffix $uri =404;
 }
 NGINX;
-	}
 
 	/**
 	 * Add Media Library optimization status column.
@@ -1076,7 +1148,7 @@ NGINX;
 			$orig_kb = round( ( (int) $meta['original_bytes'] ) / 1024, 1 );
 			$best_kb = round( ( (int) $meta['best_bytes'] ) / 1024, 1 );
 			echo '<div class="wpst-media-stat">';
-			echo '<strong>' . esc_html( sprintf( __( '已节省 %s%%', 'wp-super-toolkit' ), $meta['percent_saved'] ) ) . '</strong><br>';
+			echo '<strong>' . esc_html( sprintf( /* translators: %s: value shown in the message. */ __( '已节省 %s%%', 'wp-super-toolkit' ), $meta['percent_saved'] ) ) . '</strong><br>';
 			echo '<small>' . esc_html( "{$orig_kb}KB → {$best_kb}KB" ) . '</small><br>';
 			echo '<small>';
 			echo ! empty( $meta['has_webp'] ) ? '<span style="color:#00a32a;">WebP ✓</span> ' : '';

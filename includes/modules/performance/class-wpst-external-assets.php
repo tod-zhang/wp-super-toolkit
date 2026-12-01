@@ -154,7 +154,7 @@ class WPST_External_Assets {
 	public static function asset_file_name( string $remote, string $type ): string {
 		// Keep the original file name (`jquery.min.js`) so Defer / Delay JS exclusion keywords still match.
 		$ext  = 'css' === $type ? 'css' : 'js';
-		$path = (string) parse_url( $remote, PHP_URL_PATH );
+		$path = (string) wp_parse_url( $remote, PHP_URL_PATH );
 		$base = strtolower( (string) preg_replace( '/\.' . $ext . '$/i', '', basename( $path ) ) );
 		$base = trim( (string) preg_replace( '/[^a-z0-9._-]+/', '-', $base ), '.-' );
 		$base = '' !== $base ? substr( $base, -60 ) : 'asset';
@@ -168,7 +168,7 @@ class WPST_External_Assets {
 	 * @return string
 	 */
 	public static function sub_file_name( string $remote ): string {
-		$path = (string) parse_url( $remote, PHP_URL_PATH );
+		$path = (string) wp_parse_url( $remote, PHP_URL_PATH );
 		$ext  = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 		if ( ! in_array( $ext, self::SUB_EXTS, true ) ) {
 			return '';
@@ -580,7 +580,7 @@ class WPST_External_Assets {
 			return 'cannot write file';
 		}
 		if ( '' !== $old && $old !== $path ) {
-			@unlink( $old );
+			wp_delete_file( $old );
 		}
 		return '';
 	}
@@ -654,7 +654,7 @@ class WPST_External_Assets {
 			return false;
 		}
 		if ( ! @rename( $tmp, $path ) ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 			return false;
 		}
 		return true;
@@ -726,7 +726,7 @@ class WPST_External_Assets {
 		$deleted = 0;
 		foreach ( array( 'css', 'js', 'files', 'avatars' ) as $sub ) {
 			foreach ( glob( $this->base_dir() . '/' . $sub . '/*' ) ?: array() as $f ) {
-				if ( is_file( $f ) && @unlink( $f ) ) {
+				if ( is_file( $f ) && ( wp_delete_file( $f ) || ! file_exists( $f ) ) ) {
 					++$deleted;
 				}
 			}

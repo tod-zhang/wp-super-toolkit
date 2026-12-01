@@ -12,6 +12,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// This view is included from WPST_Admin::render_page(): its variables are locals of that method, not globals.
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound
+
 // NOTE: keep every tab / module entry on a single line — scripts/build-wporg-zip.php strips some by regex.
 $tabs = array(
 	'overview'    => array( 'slug' => 'wp-super-toolkit', 'label' => '总览', 'icon' => 'grid', 'modules' => array() ),

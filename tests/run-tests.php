@@ -303,6 +303,16 @@ function wp_get_attachment_url( int $id ) {
 	return $wpst_mock_attachments[ $id ]['url'] ?? false;
 }
 function wp_kses_post( string $text ): string { return $text; }
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( string $url, int $component = -1 ) { return parse_url( $url, $component ); }
+}
+if ( ! function_exists( 'wp_delete_file' ) ) {
+	function wp_delete_file( string $file ): bool { return @unlink( $file ); }
+}
+function sanitize_textarea_field( string $str ): string { return trim( strip_tags( $str ) ); }
+if ( ! function_exists( 'wp_strip_all_tags' ) ) {
+	function wp_strip_all_tags( string $str ): string { return trim( strip_tags( $str ) ); }
+}
 function sanitize_text_field( string $str ): string { return trim( strip_tags( $str ) ); }
 function sanitize_key( string $str ): string { return strtolower( (string) preg_replace( '/[^a-z0-9_\-]/i', '', $str ) ); }
 function sanitize_file_name( string $str ): string { return (string) preg_replace( '/[^a-zA-Z0-9._-]/', '', $str ); }
@@ -320,7 +330,24 @@ function trailingslashit( string $str ): string { return rtrim( $str, '/\\' ) . 
 function wp_unslash( $val ) { return is_string( $val ) ? stripslashes( $val ) : $val; }
 function current_time( string $type = 'mysql' ) { return 'timestamp' === $type ? time() : gmdate( 'Y-m-d H:i:s' ); }
 function wp_json_encode( $data, int $flags = 0 ): string { return (string) json_encode( $data, $flags ); }
+function wp_get_inline_script_tag( string $data, array $attributes = array() ): string {
+	$attr = '';
+	foreach ( $attributes as $k => $v ) {
+		$attr .= ' ' . $k . '="' . htmlspecialchars( (string) $v, ENT_QUOTES ) . '"';
+	}
+	return sprintf( "<script%s>%s</script>\n", $attr, $data );
+}
+function wp_get_script_tag( array $attributes ): string {
+	$attr = '';
+	foreach ( $attributes as $k => $v ) {
+		$attr .= true === $v ? ' ' . $k : ' ' . $k . '="' . htmlspecialchars( (string) $v, ENT_QUOTES ) . '"';
+	}
+	return sprintf( "<script%s></script>\n", $attr );
+}
+function wp_print_inline_script_tag( string $data, array $attributes = array() ): void { echo wp_get_inline_script_tag( $data, $attributes ); }
 function home_url( string $path = '' ): string { return 'https://example.com' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
+function content_url( string $path = '' ): string { return 'https://example.com/wp-content' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
+function site_url( string $path = '' ): string { return 'https://example.com' . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' ); }
 function date_i18n( string $format, int $timestamp ): string { return gmdate( $format, $timestamp ); }
 function wp_parse_args( $args, array $defaults = array() ): array { return array_merge( $defaults, is_array( $args ) ? $args : array() ); }
 function maybe_serialize( $data ) { return ( is_array( $data ) || is_object( $data ) ) ? serialize( $data ) : $data; }
@@ -558,6 +585,8 @@ function wpst_admin_render_check(): array {
 
 // Child mode: only the always-loaded plugin files are present, exactly like a site with every module off.
 if ( getenv( 'WPST_ADMIN_RENDER_ONLY' ) ) {
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-request.php';
+	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-paths.php';
 	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
 	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
 	require_once WPST_PLUGIN_DIR . 'includes/class-wpst-update-emails.php';
@@ -568,6 +597,8 @@ if ( getenv( 'WPST_ADMIN_RENDER_ONLY' ) ) {
 }
 
 // Load plugin classes.
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-request.php';
+require_once WPST_PLUGIN_DIR . 'includes/class-wpst-paths.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-installer.php';
 require_once WPST_PLUGIN_DIR . 'includes/class-wpst-github-updater.php';
 require_once WPST_PLUGIN_DIR . 'includes/modules/code-snippets/class-wpst-snippets-db.php';
@@ -1319,7 +1350,7 @@ $t_meta = array(
 	'sizes'  => array( 'medium' => array( 'file' => 'with-thumbs-300x200.jpg', 'width' => 300, 'height' => 200 ) ),
 );
 $t_res = $img_opt->optimize_attachment( 911, $t_meta );
-$thumb_backup = WP_CONTENT_DIR . '/uploads/wpst-backup/2026/11/opt-tests/with-thumbs-300x200.jpg';
+$thumb_backup = WPST_Image_Optimizer::backup_dir( WP_CONTENT_DIR . '/uploads' ) . '/2026/11/opt-tests/with-thumbs-300x200.jpg';
 wpst_assert( ! empty( $t_res['success'] ) && ! file_exists( $thumb_backup ) && file_exists( $t_thumb . '.webp' ), 'Thumbnail optimized without its own backup copy (saves disk)' );
 $img_opt->restore_attachment( 911 );
 $t_dim = getimagesize( $t_thumb );
@@ -1421,9 +1452,11 @@ HTML;
 $out_html = $html_opt->optimize_html( $sample_html );
 
 wpst_assert( ! str_contains( $out_html, 'regular html comment to strip' ) && str_contains( $out_html, '<pre>  keep   spacing   in   pre  </pre>' ), 'HTML minifier removes comments while preserving <pre> whitespace' );
-wpst_assert( str_contains( $out_html, '.hero{color:red}' ) && str_contains( $out_html, '.is-open{display:block}' ) && str_contains( $out_html, '@keyframes spin' ) && ! str_contains( $out_html, '.unused-xyz' ), 'Local RUCSS preserves used classes, safelist & @keyframes while stripping .unused-xyz' );
-wpst_assert( str_contains( $out_html, 'id="wpst-critical-css"' ), 'Critical CSS injected into <head>' );
-wpst_assert( str_contains( $out_html, 'type="wpstlazyloadscript"' ) && str_contains( $out_html, 'data-wpst-src=' ) && str_contains( $out_html, 'wpst-scripts-loaded' ), 'Delay JS rewrites eligible scripts & injects interaction loader' );
+$wpst_rucss_css = preg_match( '#href="https://example.com/wp-content/cache/wpst-min/rucss/([a-f0-9]{32}\.css)"#', $out_html, $wpst_rm ) ? (string) file_get_contents( WP_CONTENT_DIR . '/cache/wpst-min/rucss/' . $wpst_rm[1] ) : '';
+wpst_assert( str_contains( $wpst_rucss_css, '.hero{color:red}' ) && str_contains( $wpst_rucss_css, '.is-open{display:block}' ) && str_contains( $wpst_rucss_css, '@keyframes spin' ) && ! str_contains( $wpst_rucss_css, '.unused-xyz' ), 'Local RUCSS preserves used classes, safelist & @keyframes while stripping .unused-xyz' );
+wpst_assert( ! str_contains( $out_html, '<style class="wpst-rucss"' ) && str_contains( $out_html, '<link rel="stylesheet"' ), 'RUCSS links a cached stylesheet file instead of printing an inline <style>' );
+wpst_assert( ! str_contains( $out_html, 'wpst-critical-css' ), 'Critical CSS is not printed into the buffer (it is enqueued with wp_add_inline_style)' );
+wpst_assert( str_contains( $out_html, 'type="wpstlazyloadscript"' ) && str_contains( $out_html, 'data-wpst-src=' ) && str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), 'wpst-scripts-loaded' ) && ! str_contains( $out_html, 'wpst-scripts-loaded' ), 'Delay JS rewrites eligible scripts; the loader is a separate enqueued file' );
 wpst_assert( str_contains( $out_html, '<script src="https://example.com/assets/jquery.min.js"></script>' ), 'Delay JS respects exclusion list (jquery.min.js untouched)' );
 
 // 6a-bis. Delay JS defaults, companion exclusion, late DOMContentLoaded/load replay, CSS minifier safety.
@@ -1439,7 +1472,7 @@ $companion_html = '<html><body>'
 $companion_out = $html_opt->optimize_js( $companion_html, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => $delay_defaults ), 'https://example.com', ABSPATH );
 wpst_assert( str_contains( $companion_out, '<script id="cookie-law-info-js-extra">' ) && str_contains( $companion_out, '<script id="cookie-law-info-js-after">' ) && str_contains( $companion_out, '<script src="https://example.com/wp-content/plugins/cookie-law-info/script.js" id="cookie-law-info-js">' ), 'Delay JS keeps an excluded script and its -js-extra/-js-after companions un-delayed' );
 wpst_assert( str_contains( $companion_out, '<script type="wpstlazyloadscript" id="theme-js-extra">' ) && str_contains( $companion_out, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ), 'Delay JS still delays non-excluded theme scripts with their companions' );
-wpst_assert( str_contains( $companion_out, 'DOMContentLoaded' ) && str_contains( $companion_out, 'pointerdown' ) && str_contains( $companion_out, 'setTimeout(run,10000)' ), 'Delay JS loader replays late DOMContentLoaded/load handlers, listens for clicks, keeps 10s fallback' );
+wpst_assert( str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), 'DOMContentLoaded' ) && str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), 'pointerdown' ) && str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), 'setTimeout(run, timeout)' ) && ' data-timeout="10000" data-idle="0"' === WPST_HTML_Optimizer::delay_js_attributes( array( 'delay_js_timeout' => 10 ) ), 'Delay JS loader replays late DOMContentLoaded/load handlers, listens for clicks, keeps 10s fallback' );
 // Module scripts keep their type; nowprocket markers opt out; handles are delayed as a unit.
 $cowseal_html = '<html><body>'
 	. '<script type="module">import { mountSeal } from "/seal.js"; mountSeal();</script>'
@@ -1457,7 +1490,7 @@ $cowseal_excl = "mountSeal\nwp.i18n";
 $cowseal_out  = $html_opt->optimize_js( $cowseal_html, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => $cowseal_excl ), 'https://example.com', ABSPATH );
 wpst_assert( str_contains( $cowseal_out, '<script type="module">import { mountSeal }' ), 'Inline module script matching an exclusion stays a module' );
 wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" data-wpst-type="module"  data-wpst-src="https://example.com/wp-content/themes/t/seal.js" id="seal-js">' ), 'Delayed module script keeps its type in data-wpst-type' );
-wpst_assert( str_contains( $cowseal_out, 'if(a.name==="data-wpst-type"){s.type=a.value;return;}' ), 'Delay JS loader restores the original script type' );
+wpst_assert( str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), "if (a.name === 'data-wpst-type') { s.type = a.value; return; }" ), 'Delay JS loader restores the original script type' );
 wpst_assert( str_contains( $cowseal_out, '<script nowprocket>window.a = 1;</script>' ) && str_contains( $cowseal_out, '<script data-nowprocket src="https://example.com/wp-content/themes/t/b.js"></script>' ), 'nowprocket / data-nowprocket scripts are not delayed' );
 wpst_assert( str_contains( $cowseal_out, '<script id="ctheme-js-after">ctheme.init();</script>' ), 'Companion of a nowprocket main script is not delayed either' );
 wpst_assert( str_contains( $cowseal_out, '<script type="wpstlazyloadscript" id="wp-i18n-js-after">' ) && str_contains( $cowseal_out, 'data-wpst-src="https://example.com/wp-includes/js/dist/i18n.min.js" id="wp-i18n-js"' ), 'Companion body matching an exclusion stays delayed with its delayed main script' );
@@ -1516,7 +1549,7 @@ wpst_assert( false === get_option( 'wpst_cache_autodeploy', false ), 'Auto-deplo
 unlink( $ad_dir . '/advanced-cache.php' );
 wpst_assert( false === WPST_Installer::foreign_advanced_cache_present( $ad_dir ), 'Missing advanced-cache.php is not foreign' );
 update_option( 'wpst_cache_autodeploy', 1 );
-wpst_assert( true === $page_cache->maybe_autodeploy_advanced_cache( $ad_dir ) && str_contains( (string) file_get_contents( $ad_dir . '/advanced-cache.php' ), 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ), 'Auto-deploy writes our drop-in when none exists' );
+wpst_assert( true === $page_cache->maybe_autodeploy_advanced_cache( $ad_dir ) && str_contains( (string) file_get_contents( $ad_dir . '/advanced-cache.php' ), "'WPST_ADVANCED_CACHE'" ), 'Auto-deploy writes our drop-in when none exists' );
 wpst_assert( false === $page_cache->maybe_autodeploy_advanced_cache( $ad_dir ), 'Auto-deploy does not run a second time' );
 update_option( 'wpst_performance_settings', $perf_backup );
 wpst_assert( str_contains( $out_html, 'fetchpriority="high"' ) && str_contains( $out_html, 'alt="BelowFold3" width="600" height="400" loading="lazy" decoding="async"' ), 'LazyLoad protects first 2 LCP images, adds fetchpriority="high" + dimensions + lazy on 3rd image' );
@@ -1525,7 +1558,11 @@ wpst_assert( str_contains( $out_html, 'rel="dns-prefetch"' ) && str_contains( $o
 
 // Static Page Cache + advanced-cache.php drop-in.
 $deploy = $page_cache->deploy_advanced_cache();
-wpst_assert( true === $deploy['ok'] && file_exists( WP_CONTENT_DIR . '/advanced-cache.php' ) && file_exists( $page_cache->get_cache_root() . '/config.php' ), 'advanced-cache.php drop-in & config.php deployed cleanly' );
+wpst_assert( true === $deploy['ok'] && file_exists( WP_CONTENT_DIR . '/advanced-cache.php' ) && file_exists( $page_cache->get_cache_root() . '/config.json' ) && ! file_exists( $page_cache->get_cache_root() . '/config.php' ), 'advanced-cache.php drop-in & config.json deployed cleanly' );
+$wpst_cfg_json = json_decode( (string) file_get_contents( $page_cache->get_cache_root() . '/config.json' ), true );
+wpst_assert( is_array( $wpst_cfg_json ) && array_key_exists( 'page_cache', $wpst_cfg_json ) && ! str_contains( (string) file_get_contents( $page_cache->get_cache_root() . '/config.json' ), '<?php' ), 'Drop-in config is stored as JSON data, not executable PHP' );
+wpst_assert( null === WPST_Page_Cache::safe_cache_path( '/a/../../etc/' ) && null === WPST_Page_Cache::safe_cache_path( '/./x/' ) && null === WPST_Page_Cache::safe_cache_path( '/a\\b/' ) && '/news/%E4%B8%AD' === WPST_Page_Cache::safe_cache_path( '/news/%E4%B8%AD/' ) && '' === WPST_Page_Cache::safe_cache_path( '/' ), 'Cache paths refuse dot segments and backslashes, keep percent-encoded slugs' );
+wpst_assert( '' === $page_cache->get_cache_file_path( '/a/../b/', 'example.com' ) && false === $page_cache->store( '<html><body>x</body></html>', '/a/../b/', 'example.com', true ), 'A traversal path is never written to the cache' );
 
 // WP_CACHE auto-toggle in wp-config.php.
 $cfg_root = $tmp_env . '/cfgtest';
@@ -1644,7 +1681,7 @@ $etag_val   = '"' . dechex( (int) filemtime( (string) $cached_file ) ) . '-' . d
 $dropin_304 = $run_dropin( $etag_val )[0];
 wpst_assert( str_contains( $dropin_304, 'CODE:304' ) && ! str_contains( $dropin_304, "\x1f\x8b" ), 'Drop-in answers 304 Not Modified with no body when ETag matches' );
 wpst_assert( str_contains( (string) file_get_contents( WP_CONTENT_DIR . '/advanced-cache.php' ), 'WPST_DROPIN_VERSION ' . WPST_Page_Cache::DROPIN_VERSION ), 'Deployed drop-in carries current version marker' );
-file_put_contents( WP_CONTENT_DIR . '/advanced-cache.php', "<?php\n// WP_SUPER_TOOLKIT_ADVANCED_CACHE old\n" );
+file_put_contents( WP_CONTENT_DIR . '/advanced-cache.php', "<?php\ndefine( 'WP_SUPER_TOOLKIT_ADVANCED_CACHE', true );\n" );
 wpst_assert( true === $page_cache->maybe_upgrade_advanced_cache() && str_contains( (string) file_get_contents( WP_CONTENT_DIR . '/advanced-cache.php' ), 'WPST_DROPIN_VERSION' ), 'Outdated drop-in is upgraded automatically' );
 
 // 6f. RUCSS: selector extraction is shared and results are cached on disk.
@@ -3106,11 +3143,12 @@ $lf_pc = new WPST_Page_Cache( $lf_root . '/content/cache/wpst-cache' );
 
 // 1. Performance module switched off: the static cache is taken down, not left serving stale pages.
 file_put_contents( $lf_root . '/content/cache/wpst-cache/config.php', "<?php return array( 'page_cache' => true );" );
-file_put_contents( $lf_root . '/content/advanced-cache.php', "<?php\n// WP_SUPER_TOOLKIT_ADVANCED_CACHE\n" );
+file_put_contents( $lf_root . '/content/cache/wpst-cache/config.json', '{"page_cache":true}' );
+file_put_contents( $lf_root . '/content/advanced-cache.php', "<?php\ndefine( 'WPST_ADVANCED_CACHE', true );\n" );
 file_put_contents( $lf_root . '/content/cache/wpst-cache/example.com/old-post/index-https.html', '<html></html>' );
 file_put_contents( $lf_root . '/htaccess', "# BEGIN WP Super Toolkit Performance & Cache\nRewriteRule x y\n# END WP Super Toolkit Performance & Cache\n\n# BEGIN WordPress\nwp\n# END WordPress\n" );
 $lf_pc->teardown( $lf_root . '/content', $lf_root . '/htaccess' );
-wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/config.php' ) && ! file_exists( $lf_root . '/content/advanced-cache.php' ), 'Module off: drop-in and its config are removed' );
+wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/config.php' ) && ! file_exists( $lf_root . '/content/cache/wpst-cache/config.json' ) && ! file_exists( $lf_root . '/content/advanced-cache.php' ), 'Module off: drop-in and its config are removed' );
 wpst_assert( ! file_exists( $lf_root . '/content/cache/wpst-cache/example.com/old-post/index-https.html' ), 'Module off: cached pages are deleted' );
 $lf_ht = (string) file_get_contents( $lf_root . '/htaccess' );
 wpst_assert( ! str_contains( $lf_ht, 'WP Super Toolkit' ) && str_contains( $lf_ht, '# BEGIN WordPress' ), 'Module off: .htaccess static rules removed, WordPress block kept' );
@@ -3123,7 +3161,7 @@ $lf_dep = $lf_pc->deploy_advanced_cache( $lf_root . '/content' );
 wpst_assert( false === $lf_dep['ok'] && str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), 'NitroPack' ), 'Saving page cache settings never overwrites NitroPack / WP Rocket advanced-cache.php' );
 @unlink( $lf_root . '/content/advanced-cache.php' );
 $lf_dep = $lf_pc->deploy_advanced_cache( $lf_root . '/content' );
-wpst_assert( true === $lf_dep['ok'] && str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), 'WP_SUPER_TOOLKIT_ADVANCED_CACHE' ) && empty( glob( $lf_root . '/content/advanced-cache.php.tmp.*' ) ), 'Drop-in is written atomically (no temp file left behind)' );
+wpst_assert( true === $lf_dep['ok'] && str_contains( (string) file_get_contents( $lf_root . '/content/advanced-cache.php' ), "'WPST_ADVANCED_CACHE'" ) && empty( glob( $lf_root . '/content/.wpst-tmp-*' ) ), 'Drop-in is written atomically (no temp file left behind)' );
 
 // 13. Only this site's host gets cached.
 $lf_host_bak = $_SERVER['HTTP_HOST'] ?? null;
@@ -3236,6 +3274,13 @@ delete_option( 'wpst_defaults_seeded' );
 // 2. Partial plugin folder: sub-files a module loads later are checked too.
 wpst_assert( false === $wpst_partial_loader->require_files( 'demo3', array( 'includes/class-wpst-installer.php' ), array( 'includes/modules/seo/missing-sub.php' ) ) && in_array( 'includes/modules/seo/missing-sub.php', $wpst_partial_loader->missing_files['demo3'], true ), 'Loader also checks files a module loads later (SEO sub-classes, compat shims)' );
 wpst_assert( array( 'admin/views/nope.php' ) === WPST_Admin::missing_files( array( 'admin/views/dashboard.php', 'admin/views/nope.php' ) ), 'Admin page lists missing files instead of fataling' );
+
+$wpst_clean = WPST_Admin::sanitize_settings(
+	array( 'page_cache' => 'false', 'cache_lifespan_hrs' => '12', 'excluded_urls' => "/cart/*\n<b>/x</b>", 'cdn_cname' => '<script>x</script>cdn.example.com', 'bogus' => 'drop', 'Bad Key' => 1, 'kept_old' => 'a<b>' ),
+	array( 'page_cache' => true, 'cache_lifespan_hrs' => 10, 'excluded_urls' => '', 'cdn_cname' => '' ),
+	array( 'kept_old' => '' )
+);
+wpst_assert( false === $wpst_clean['page_cache'] && 12 === $wpst_clean['cache_lifespan_hrs'] && ! isset( $wpst_clean['bogus'] ) && ! isset( $wpst_clean['Bad Key'] ) && false === strpos( $wpst_clean['cdn_cname'], '<' ) && 'a' === $wpst_clean['kept_old'] && false !== strpos( $wpst_clean['excluded_urls'], "\n" ), 'Settings are whitelisted against the defaults and cleaned per type' );
 
 // 10. Downloaded package must match the SHA-256 GitHub published.
 $lf_zip = $tmp_env . '/pkg.zip';
@@ -3434,9 +3479,9 @@ wpst_assert( (bool) preg_match( '#<script type="wpstlazyloadscript" id="chat-js-
 $fp_tp_excl = $fp_opt->optimize_js( $fp_js_page, array_merge( $fp_tp_settings, array( 'delay_js_exclude' => 'googletagmanager.com' ) ), 'https://example.com', ABSPATH );
 wpst_assert( str_contains( $fp_tp_excl, '<script src="https://www.googletagmanager.com/gtag/js?id=G-1" async>' ), 'Third-party scope still honours the exclusion list' );
 $fp_all = $fp_opt->optimize_js( $fp_js_page, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => '' ), 'https://example.com', ABSPATH );
-wpst_assert( str_contains( $fp_all, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ) && str_contains( $fp_all, 'setTimeout(run,10000)' ) && ! str_contains( $fp_all, 'requestIdleCallback' ), 'Default scope still delays every script, interaction mode keeps the fallback timer' );
+wpst_assert( str_contains( $fp_all, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ) && ! str_contains( $fp_all, 'requestIdleCallback' ) && str_contains( WPST_HTML_Optimizer::delay_js_attributes( array() ), 'data-idle="0"' ), 'Default scope still delays every script, interaction mode keeps the fallback timer' );
 $fp_idle = $fp_opt->optimize_js( $fp_js_page, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => '', 'delay_js_mode' => 'idle' ), 'https://example.com', ABSPATH );
-wpst_assert( str_contains( $fp_idle, 'requestIdleCallback' ) && str_contains( $fp_idle, 'addEventListener("load",idle)' ) && ! str_contains( $fp_idle, 'setTimeout(run,10000)' ), 'Idle mode starts delayed scripts once the page is loaded and the browser is idle' );
+wpst_assert( str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), 'requestIdleCallback' ) && str_contains( (string) file_get_contents( WPST_PLUGIN_DIR . 'includes/modules/performance/assets/wpst-delay-js.js' ), "window.addEventListener('load', idle)" ) && str_contains( WPST_HTML_Optimizer::delay_js_attributes( array( 'delay_js_mode' => 'idle' ) ), 'data-idle="1"' ), 'Idle mode starts delayed scripts once the page is loaded and the browser is idle' );
 
 // Font display swap.
 $fp_swap = WPST_Font_Optimizer::swap_font_display( "@font-face{font-family:'Inter';src:url(a.woff2)}@font-face{font-family:B;font-display:block;src:url(b.woff2)}@font-face{font-family:C;font-display:optional;src:url(c.woff2)}@font-face{font-family:'Font Awesome 6 Free';font-display:block;src:url(fa.woff2)}@font-face{font-family:dashicons;src:url(d.woff2)}" );

@@ -111,7 +111,7 @@ class WPST_Image_Engine {
 		if ( ! in_array( $mime, array( 'image/jpeg', 'image/jpg', 'image/png', 'image/webp' ), true ) ) {
 			return array(
 				'success' => false,
-				'error'   => sprintf( __( '跳过不支持的格式：%s', 'wp-super-toolkit' ), $mime ),
+				'error'   => sprintf( /* translators: %s: value shown in the message. */ __( '跳过不支持的格式：%s', 'wp-super-toolkit' ), $mime ),
 			);
 		}
 
@@ -231,10 +231,10 @@ class WPST_Image_Engine {
 			$restored = @copy( $backup_path, $file_path );
 		}
 		if ( file_exists( $file_path . '.webp' ) ) {
-			@unlink( $file_path . '.webp' );
+			wp_delete_file( $file_path . '.webp' );
 		}
 		if ( file_exists( $file_path . '.avif' ) ) {
-			@unlink( $file_path . '.avif' );
+			wp_delete_file( $file_path . '.avif' );
 		}
 		clearstatcache( true, $file_path );
 		return $restored;
@@ -354,10 +354,14 @@ class WPST_Image_Engine {
 			? ltrim( substr( $file_path, strlen( $uploads_basedir ) ), '/\\' )
 			: basename( $file_path );
 
+		if ( preg_match( '#(^|[/\\\\])\.\.([/\\\\]|$)#', $rel ) ) {
+			return '';
+		}
 		$target = rtrim( $backup_dir, '/\\' ) . '/' . $rel;
 		if ( file_exists( $target ) ) {
 			return $target;
 		}
+		self::protect_dir( $backup_dir );
 
 		$dir = dirname( $target );
 		if ( ! is_dir( $dir ) ) {
@@ -365,6 +369,27 @@ class WPST_Image_Engine {
 		}
 
 		return @copy( $file_path, $target ) ? $target : '';
+	}
+
+	/**
+	 * Keep a backup folder private: deny web access on Apache/LiteSpeed (.htaccess) and stop
+	 * directory listings (index.php). Nginx ignores .htaccess, which is why the folder name also
+	 * carries a random key (WPST_Image_Optimizer::backup_dir()).
+	 *
+	 * @param string $dir Backup root directory.
+	 * @return void
+	 */
+	public static function protect_dir( string $dir ): void {
+		$dir = rtrim( $dir, '/\\' );
+		if ( ! is_dir( $dir ) && ! @mkdir( $dir, 0755, true ) ) {
+			return;
+		}
+		if ( ! file_exists( $dir . '/.htaccess' ) ) {
+			@file_put_contents( $dir . '/.htaccess', "# WP Super Toolkit: original image backups are not public.\n<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tDeny from all\n</IfModule>\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+		if ( ! file_exists( $dir . '/index.php' ) ) {
+			@file_put_contents( $dir . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
 	}
 
 	/**
@@ -700,7 +725,7 @@ class WPST_Image_Engine {
 
 		foreach ( array( $tmp_plain, $tmp_quant ) as $tmp ) {
 			if ( file_exists( $tmp ) ) {
-				@unlink( $tmp );
+				wp_delete_file( $tmp );
 			}
 		}
 		return $replaced;
@@ -807,7 +832,7 @@ class WPST_Image_Engine {
 			}
 		}
 		if ( file_exists( $dst_path ) ) {
-			@unlink( $dst_path );
+			wp_delete_file( $dst_path );
 		}
 		return 0;
 	}
