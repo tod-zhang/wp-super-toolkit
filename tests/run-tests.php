@@ -1462,6 +1462,20 @@ wpst_assert( str_contains( $out_html, '<script src="https://example.com/assets/j
 // 6a-bis. Delay JS defaults, companion exclusion, late DOMContentLoaded/load replay, CSS minifier safety.
 $delay_defaults = WPST_Installer::default_delay_js_exclusions();
 wpst_assert( str_contains( $delay_defaults, 'jquery-migrate' ) && str_contains( $delay_defaults, 'cookieyes' ) && str_contains( $delay_defaults, 'complianz' ) && str_contains( $delay_defaults, 'cookiebot' ), 'Default Delay JS exclusions cover jQuery and cookie-consent banners' );
+$ga_html = '<html><body>'
+	. '<script src="https://www.googletagmanager.com/gtag/js?id=G-TEST" id="google_gtagjs-js" async></script>'
+	. '<script id="google_gtagjs-js-after">window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag("config", "G-TEST");</script>'
+	. '<script src="https://example.com/wp-content/plugins/google-site-kit/dist/assets/js/googlesitekit-events-provider-contact-form-7.js" id="googlesitekit-events-provider-contact-form-7-js"></script>'
+	. '<script src="https://example.com/wp-content/uploads/wpst-analytics/gtag-G-TEST.js" id="wpst-analytics"></script>'
+	. '<script src="https://example.com/wp-content/plugins/site-ask/assets/popup.js" id="site-ask-js"></script>'
+	. '<script id="oaiq-pixel">window.oaiq = window.oaiq || [];</script>'
+	. '<script>!function(f,b,e,v,n,t,s){t.src=v}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");fbq("init","1");</script>'
+	. '<script>(function(g,d,o){var s=d.createElement(o);s.src="https://d.line-scdn.net/n/line_tag/public/release/v1/lt.js";})(window,document,"script");</script>'
+	. '<script>(function(c,l,a,r,i,t,y){t.src="https://www.clarity.ms/tag/"+i;})(window,document,"clarity","script","abc");</script>'
+	. '<script src="https://example.com/wp-content/themes/t/app.js" id="theme-js"></script>'
+	. '</body></html>';
+$ga_out = $html_opt->optimize_js( $ga_html, array( 'delay_js' => true, 'delay_js_timeout' => 10, 'delay_js_exclude' => $delay_defaults ), 'https://example.com', ABSPATH );
+wpst_assert( 1 === substr_count( $ga_out, 'wpstlazyloadscript' ) && str_contains( $ga_out, 'data-wpst-src="https://example.com/wp-content/themes/t/app.js"' ), 'Default Delay JS exclusions keep GA4 / gtag, Site Kit events, local analytics, consult popup, oaiq / Meta / LINE pixels and Clarity un-delayed' );
 $companion_html = '<html><body>'
 	. '<script id="cookie-law-info-js-extra">var _ckyConfig = {"a":1};</script>'
 	. '<script src="https://example.com/wp-content/plugins/cookie-law-info/script.js" id="cookie-law-info-js"></script>'
@@ -1525,6 +1539,15 @@ update_option( 'wpst_performance_settings', array( 'delay_js' => false, 'delay_j
 WPST_Installer::seed_default_options();
 $perf_migrated = get_option( 'wpst_performance_settings' );
 wpst_assert( false === $perf_migrated['delay_js'] && $perf_migrated['delay_js_exclude'] === $delay_defaults, 'Upgrade keeps an existing site\'s Delay JS switch but refreshes an untouched old exclusion list' );
+$delay_1428 = "jquery.min.js\r\njquery.js\r\njquery-migrate\r\nwp-includes/js/dist\r\ncookie-law-info\r\ncookieyes\r\ncookie-notice\r\ncomplianz\r\ncmplz\r\ncookiebot\r\nconsent.cookiebot.com\r\niubenda\r\nborlabs-cookie\r\notSDKStub\r\ncookielaw.org\r\nusercentrics\r\ntermly\r\ngdpr-cookie-compliance\r\nreal-cookie-banner\r\n";
+update_option( 'wpst_performance_settings', array( 'delay_js' => true, 'delay_js_exclude' => $delay_1428 ) );
+WPST_Installer::seed_default_options();
+$perf_migrated = get_option( 'wpst_performance_settings' );
+wpst_assert( true === $perf_migrated['delay_js'] && $perf_migrated['delay_js_exclude'] === $delay_defaults, 'Upgrade refreshes an untouched 1.4.28 exclusion list (saved with CRLF) to add the analytics / conversion exclusions' );
+update_option( 'wpst_performance_settings', array( 'delay_js' => true, 'delay_js_exclude' => $delay_1428 . "my-slider" ) );
+WPST_Installer::seed_default_options();
+$perf_migrated = get_option( 'wpst_performance_settings' );
+wpst_assert( $perf_migrated['delay_js_exclude'] === $delay_1428 . "my-slider", 'Upgrade leaves a customised exclusion list alone' );
 delete_option( 'wpst_performance_settings' );
 WPST_Installer::seed_default_options();
 $perf_fresh = get_option( 'wpst_performance_settings' );

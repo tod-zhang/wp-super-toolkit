@@ -11,8 +11,8 @@
  * - `minimal` A ~2 KB script shipped with the plugin that sends GA4 page_view / user_engagement
  *             hits only. No download needed; it never depends on Google being reachable at render time.
  *
- * Delay JS: the gtag.js tags follow the normal Delay JS rules (they run on first interaction or after
- * the fallback timeout; add `wpst-analytics` to the exclusions to load them right away). The inline
+ * Delay JS: the gtag.js tags follow the normal Delay JS rules. `wpst-analytics` is in the default
+ * exclusions, so they load right away; remove it to run them on first interaction instead. The inline
  * config works in either order relative to gtag.js because it only queues calls on `dataLayer`. The
  * minimal script is tiny and async, so it opts out of Delay JS to count visitors who never interact.
  *
