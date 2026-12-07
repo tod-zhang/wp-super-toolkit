@@ -456,10 +456,11 @@ class WPST_Installer {
 		}
 
 		// Existing sites keep their Delay JS on/off choice, but an untouched exclusion
-		// list from older versions is upgraded so the consent-banner exclusions are in
-		// place whenever Delay JS is (or later gets) switched on.
+		// list from an older version is upgraded so the current default exclusions
+		// (consent banners, analytics, conversion scripts) are in place whenever Delay JS
+		// is (or later gets) switched on.
 		$perf = get_option( 'wpst_performance_settings', array() );
-		if ( is_array( $perf ) && isset( $perf['delay_js_exclude'] ) && "jquery.min.js\njquery.js\nwp-includes/js/dist" === $perf['delay_js_exclude'] ) {
+		if ( is_array( $perf ) && isset( $perf['delay_js_exclude'] ) && self::is_untouched_old_delay_js_default( (string) $perf['delay_js_exclude'] ) ) {
 			$perf['delay_js_exclude'] = self::default_delay_js_exclusions();
 			update_option( 'wpst_performance_settings', $perf );
 		}
@@ -521,40 +522,90 @@ class WPST_Installer {
 	 *
 	 * Kept conservative so Delay JS can be on by default without breaking sites:
 	 * jQuery core (inline scripts everywhere depend on it), WordPress core
-	 * packages, and cookie-consent / CMP banners, which must show and block
-	 * trackers before any interaction for GDPR compliance.
+	 * packages, cookie-consent / CMP banners (which must show and block trackers
+	 * before any interaction for GDPR compliance), GA4 / Site Kit analytics so
+	 * visits and first-click events are recorded, and conversion-critical scripts
+	 * (consult popup, ad pixel) that a call-to-action needs on the first click.
 	 *
 	 * @return string
 	 */
 	public static function default_delay_js_exclusions(): string {
 		return implode(
 			"\n",
-			array(
-				// jQuery core + migrate.
-				'jquery.min.js',
-				'jquery.js',
-				'jquery-migrate',
-				// WordPress core packages (wp.i18n, wp.hooks, ...).
-				'wp-includes/js/dist',
-				// Cookie consent / CMP banners.
-				'cookie-law-info',
-				'cookieyes',
-				'cookie-notice',
-				'complianz',
-				'cmplz',
-				'cookiebot',
-				'consent.cookiebot.com',
-				'iubenda',
-				'borlabs-cookie',
-				'otSDKStub',
-				'cookielaw.org',
-				'usercentrics',
-				'termly',
-				'gdpr-cookie-compliance',
-				'real-cookie-banner',
+			array_merge(
+				self::DELAY_JS_DEFAULTS_1_4_28,
+				array(
+					// Analytics: GA4 / gtag.js (Google's URL or the locally hosted copy) and
+					// Google Site Kit's tag and event-tracking scripts. Delaying them loses
+					// visitors who leave before interacting and events fired on first click.
+					'googletagmanager.com',
+					'gtag',
+					'wpst-analytics',
+					'google-site-kit',
+					'google-analytics.com',
+					// Ad conversion pixels / tags (Google Ads, Meta, LINE, TikTok, Microsoft
+					// Ads) and Microsoft Clarity, whose inline snippets name these hosts.
+					'googleadservices.com',
+					'connect.facebook.net',
+					'line-scdn.net/n/line_tag',
+					'analytics.tiktok.com',
+					'bat.bing.com',
+					'clarity.ms',
+					// Conversion scripts: consult popup and ad pixel, which must be ready
+					// before the first click on a call-to-action.
+					'site-ask',
+					'oaiq',
+				)
 			)
 		);
 	}
+
+	/**
+	 * Whether a saved Delay JS exclusion list is exactly a default from an older version
+	 * (whitespace and blank lines ignored), so it can be replaced by the current default
+	 * without losing anything the site owner typed.
+	 *
+	 * @param string $list Saved exclusion list.
+	 * @return bool
+	 */
+	public static function is_untouched_old_delay_js_default( string $list ): bool {
+		$lines = array_values( array_filter( array_map( 'trim', preg_split( '/\R/', $list ) ) ) );
+		foreach ( array( array( 'jquery.min.js', 'jquery.js', 'wp-includes/js/dist' ), self::DELAY_JS_DEFAULTS_1_4_28 ) as $old ) {
+			if ( $lines === $old ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Default Delay JS exclusions up to 1.4.28 (jQuery, WordPress core packages and
+	 * cookie-consent banners). Kept so an untouched list from those versions is recognised.
+	 */
+	private const DELAY_JS_DEFAULTS_1_4_28 = array(
+		// jQuery core + migrate.
+		'jquery.min.js',
+		'jquery.js',
+		'jquery-migrate',
+		// WordPress core packages (wp.i18n, wp.hooks, ...).
+		'wp-includes/js/dist',
+		// Cookie consent / CMP banners.
+		'cookie-law-info',
+		'cookieyes',
+		'cookie-notice',
+		'complianz',
+		'cmplz',
+		'cookiebot',
+		'consent.cookiebot.com',
+		'iubenda',
+		'borlabs-cookie',
+		'otSDKStub',
+		'cookielaw.org',
+		'usercentrics',
+		'termly',
+		'gdpr-cookie-compliance',
+		'real-cookie-banner',
+	);
 
 	/* wpst-github-only:start */
 	/**
