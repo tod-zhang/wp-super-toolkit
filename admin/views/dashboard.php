@@ -2104,6 +2104,41 @@ $nav_sections = array(
 				</section>
 
 				<section class="wpst-card">
+					<?php
+					$hs_page = (int) ( $seo_settings['html_sitemap_page'] ?? 0 );
+					$hs_post = $hs_page > 0 ? get_post( $hs_page ) : null;
+					$hs_live = is_object( $hs_post ) && 'page' === $hs_post->post_type && 'publish' === $hs_post->post_status;
+					?>
+					<div class="wpst-card-head<?php echo $hs_live ? ' is-split' : ''; ?>">
+						<div>
+							<h2>HTML 网站地图</h2>
+							<p>给访客看的网站地图页面，按页面、文章、分类列出链接，方便访客找内容，也给搜索引擎多一条内链入口。收录范围和上面的 XML Sitemap 一致：同样的勾选类型，排除的 ID、noindex 和密码保护的内容都不显示。XML Sitemap 仍然保留，搜索引擎靠它抓取。</p>
+						</div>
+						<?php if ( $hs_live ) : ?>
+							<a class="wpst-link" href="<?php echo esc_url( (string) get_permalink( $hs_page ) ); ?>" target="_blank" rel="noopener">查看页面<?php echo $wpst_icon( 'arrow', 'is-sm' ); // phpcs:ignore ?></a>
+						<?php endif; ?>
+					</div>
+					<?php
+					$hs_desc = '也可以在任意页面或文章里放短代码 <code>[wpst_html_sitemap]</code>';
+					/* wpst-github-only:start */
+					$hs_desc .= '（Rank Math 的 <code>[rank_math_html_sitemap]</code> 也能用）';
+					/* wpst-github-only:end */
+					$wpst_toggle_row( 'html_sitemap', ! empty( $seo_settings['html_sitemap'] ), '启用 HTML 网站地图', $hs_desc . '。' );
+					?>
+					<div data-wpst-depends="html_sitemap" class="wpst-sub">
+						<div class="wpst-row">
+							<div class="wpst-row-label"><label for="wpst-seo-hsp">显示在哪个页面</label><span>网站地图会加在这个页面正文的后面（页面里已经放了短代码就显示在短代码的位置）。选「自动创建」并保存后，会新建一个「网站地图」页面。</span></div>
+							<select id="wpst-seo-hsp" name="html_sitemap_page" class="wpst-input">
+								<option value="0" <?php selected( $hs_live, false ); ?>>自动创建</option>
+								<?php foreach ( get_pages( array( 'post_status' => 'publish', 'sort_column' => 'menu_order,post_title' ) ) as $hs_opt ) : ?>
+									<option value="<?php echo esc_attr( (string) $hs_opt->ID ); ?>" <?php selected( $hs_live && $hs_page === (int) $hs_opt->ID ); ?>><?php echo esc_html( '' !== $hs_opt->post_title ? $hs_opt->post_title : '#' . $hs_opt->ID ); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</div>
+					</div>
+				</section>
+
+				<section class="wpst-card">
 					<div class="wpst-card-head is-split">
 						<div>
 							<h2>robots.txt</h2>

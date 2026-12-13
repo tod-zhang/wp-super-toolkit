@@ -132,7 +132,7 @@ Self-hosted site toolkit: redirects and 404 log, basic SEO, last modified date, 
 = Modules =
 
 * **Redirects and 404 log**: 301/302/307/308/410 rules with exact or regular-expression matching, groups, hit counts, a 404 log, and import / export (CSV, JSON, Apache, Nginx).
-* **Basic SEO**: title and description templates, robots, canonical, Open Graph and Twitter tags, schema.org JSON-LD, breadcrumbs, an XML sitemap and site verification tags. Password-protected posts never expose their content in meta tags.
+* **Basic SEO**: title and description templates, robots, canonical, Open Graph and Twitter tags, schema.org JSON-LD, breadcrumbs, an XML sitemap, an HTML sitemap page for visitors and site verification tags. Password-protected posts never expose their content in meta tags.
 * **Last modified date**: shows when a post was last updated (before or after the content, or with the `[xiaxsito-post-modified-info]` shortcode) and outputs `dateModified`.
 * **Auto featured image**: uses the first image of a post as its featured image when it has none, with a bulk tool for older posts.
 * **Image optimizer**: compresses uploads with the server's Imagick or GD, creates WebP and AVIF copies, keeps a private backup of the original and restores it in one click.
