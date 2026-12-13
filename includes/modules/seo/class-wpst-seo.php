@@ -105,6 +105,9 @@ class WPST_SEO {
 			'sitemap_users'            => false,
 			'sitemap_exclude_ids'      => '',
 			'sitemap_exclude_terms'    => '',
+			// HTML sitemap for visitors ([wpst_html_sitemap] on the page below; 0 = create one).
+			'html_sitemap'             => true,
+			'html_sitemap_page'        => 0,
 			// robots.txt (virtual; empty keeps WordPress' default).
 			'robots_txt'               => '',
 			// Links.

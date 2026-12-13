@@ -301,6 +301,7 @@ class WPST_Loader {
 					'includes/modules/seo/class-wpst-seo-rest.php',
 					'includes/modules/seo/class-wpst-seo-site.php',
 					'includes/modules/seo/class-wpst-seo-sitemap.php',
+					'includes/modules/seo/class-wpst-seo-html-sitemap.php',
 					'includes/modules/seo/class-wpst-seo-breadcrumbs.php',
 					'includes/modules/seo/class-wpst-seo-schema.php',
 					'includes/modules/seo/class-wpst-seo-admin-list.php',
@@ -334,6 +335,10 @@ class WPST_Loader {
 				$seo_site = new WPST_SEO_Site( $seo );
 				$seo_site->init();
 				$this->modules['seo_site'] = $seo_site;
+				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-html-sitemap.php';
+				$seo_html_map = new WPST_SEO_HTML_Sitemap( $seo, $seo_site );
+				$seo_html_map->init();
+				$this->modules['seo_html_sitemap'] = $seo_html_map;
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-breadcrumbs.php';
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-schema.php';
 				require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-admin-list.php';

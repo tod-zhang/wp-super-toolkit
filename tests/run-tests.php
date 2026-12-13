@@ -551,6 +551,7 @@ function wpst_admin_render_check(): array {
 		'wp_parse_url' => static fn( $u, $c = -1 ) => parse_url( (string) $u, (int) $c ),
 		'rest_url' => static fn( ...$a ) => ( $a[0] ?? '' ),
 		'wp_strip_all_tags' => static fn( $s, $r = false ) => trim( strip_tags( (string) $s ) ),
+		'get_pages' => static fn( ...$a ) => array( (object) array( 'ID' => 5, 'post_title' => 'Sitemap' ) ),
 	) as $wpst_fn => $wpst_impl ) {
 		if ( ! function_exists( $wpst_fn ) ) {
 			$GLOBALS['wpst_admin_stub_impls'][ $wpst_fn ] = $wpst_impl;
@@ -2727,6 +2728,28 @@ wpst_assert( str_contains( $ix, '<?xml-stylesheet type="text/xsl" href="https://
 $us = WPST_SEO_Sitemap::urlset_xml( array( array( 'loc' => 'https://example.com/?a=1&b=2', 'lastmod' => '2026-01-02T00:00:00+00:00' ), array( 'loc' => '' ) ), 'x.xsl' );
 wpst_assert( 1 === substr_count( $us, '<url>' ) && str_contains( $us, '<loc>https://example.com/?a=1&amp;b=2</loc>' ) && false !== simplexml_load_string( $us ), 'URL set XML is valid and escaped' );
 wpst_assert( false !== simplexml_load_string( WPST_SEO_Sitemap::xsl() ), 'Sitemap stylesheet is valid XML' );
+
+// HTML sitemap for visitors.
+require_once WPST_PLUGIN_DIR . 'includes/modules/seo/class-wpst-seo-html-sitemap.php';
+wpst_assert( true === WPST_SEO::defaults()['html_sitemap'] && 0 === WPST_SEO::defaults()['html_sitemap_page'], 'HTML sitemap is on by default and creates its own page' );
+$hs_tree = WPST_SEO_HTML_Sitemap::tree_html(
+	array(
+		array( 'id' => 1, 'parent' => 0, 'title' => 'About', 'url' => 'https://example.com/about/' ),
+		array( 'id' => 2, 'parent' => 1, 'title' => 'Team <b>&</b>', 'url' => 'https://example.com/about/team/?a=1&b=2' ),
+		array( 'id' => 3, 'parent' => 99, 'title' => '', 'url' => 'https://example.com/orphan/' ),
+	)
+);
+wpst_assert( '<ul><li><a href="https://example.com/about/">About</a><ul><li><a href="https://example.com/about/team/?a=1&amp;b=2">Team &lt;b&gt;&amp;&lt;/b&gt;</a></li></ul></li><li><a href="https://example.com/orphan/">https://example.com/orphan/</a></li></ul>' === $hs_tree, 'HTML sitemap nests children, escapes titles and URLs, and lists items with a missing parent at the top' );
+$hs_html = WPST_SEO_HTML_Sitemap::sections_html(
+	array(
+		array( 'key' => 'pt-page', 'label' => 'Pages', 'items' => array( array( 'id' => 1, 'parent' => 0, 'title' => 'About', 'url' => 'https://example.com/about/' ) ) ),
+		array( 'key' => 'pt-post', 'label' => 'Posts', 'items' => array() ),
+		array( 'key' => 'tax-category"x', 'label' => 'Categories', 'items' => array( array( 'id' => 7, 'parent' => 0, 'title' => 'News', 'url' => 'https://example.com/news/' ) ) ),
+	)
+);
+wpst_assert( str_starts_with( $hs_html, '<div class="wpst-html-sitemap">' ) && 2 === substr_count( $hs_html, '<section' ) && str_contains( $hs_html, '<h2>Pages</h2>' ) && ! str_contains( $hs_html, 'Posts' ) && str_contains( $hs_html, 'wpst-html-sitemap-tax-categoryx"' ), 'HTML sitemap has one section per non-empty type with a heading' );
+wpst_assert( WPST_SEO_HTML_Sitemap::has_shortcode( 'x [wpst_html_sitemap] y' ) && WPST_SEO_HTML_Sitemap::has_shortcode( '[rank_math_html_sitemap]' ) && ! WPST_SEO_HTML_Sitemap::has_shortcode( '[wpst_html_sitemap_other]' ), 'HTML sitemap spots its shortcode on the page so it is not shown twice' );
+wpst_assert( 'Tom’s & Jerry' === WPST_SEO_HTML_Sitemap::plain( 'Tom&#8217;s &amp; <em>Jerry</em>' ), 'HTML sitemap turns stored titles back into plain text before escaping once' );
 update_option( WPST_SEO::OPTION, array( 'sitemap_pt_page' => false, 'noindex_tax_post_tag' => true, 'sitemap_exclude_ids' => '7,8', 'sitemap_exclude_terms' => '9' ) );
 $seo  = new WPST_SEO();
 $site = new WPST_SEO_Site( $seo );

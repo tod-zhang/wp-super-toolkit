@@ -506,6 +506,11 @@ class WPST_Admin {
 		}
 		update_option( $opt_name, $merged );
 
+		// HTML sitemap on with "create a page" picked: create it on the next admin page load.
+		if ( 'seo' === $group && ! empty( $merged['html_sitemap'] ?? true ) && empty( $merged['html_sitemap_page'] ) && array_key_exists( 'html_sitemap_page', $data ) ) {
+			delete_option( 'wpst_html_sitemap_page_created' );
+		}
+
 		// Sitemap settings changed: clear sitemap copies held by SiteGround / Cloudflare.
 		if ( 'seo' === $group && self::sitemap_settings_changed( is_array( $existing ) ? $existing : array(), $merged ) && empty( self::missing_files( array( 'includes/modules/seo/class-wpst-seo-sitemap.php' ) ) ) ) {
 			if ( ! class_exists( 'WPST_SEO_Sitemap' ) ) {
